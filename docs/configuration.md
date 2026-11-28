@@ -379,18 +379,18 @@ team_budget_windows:
       days: [mon, tue, wed, thu, fri]
       start: "08:00"
       end: "13:00"
-      budget: 40               # every team's cap here; leave out for unlimited
+      default_team_budget: 40  # every team's cap here; leave out for unlimited
     - id: weekday-afternoon
       days: [mon, tue, wed, thu, fri]
       start: "13:00"
       end: "18:00"
-      budget: 40
+      default_team_budget: 40
     - id: weekend
       days: [sat, sun]         # any days: weekends, one day, every day
       start: "00:00"
       end: "00:00"             # the same start and end is a whole day
-      budget: 10
-  teams:                       # only teams whose caps differ
+      default_team_budget: 10
+  team_budget_overrides:       # only teams whose caps differ
     product:
       weekday-morning: 15
     research:
@@ -402,60 +402,85 @@ team_budget_windows:
   the id on hover.
 - `days` defaults to every day. An end at or before the start wraps past
   midnight.
-- `budget` is the cap every team gets in that window. Without it, the window is
-  unlimited.
-- `teams` overrides the cap for specific team IDs, listing only the windows that
-  differ; `null` is unlimited. Every other window keeps its `budget`.
+- `default_team_budget` is the cap every team gets in that window. Without it,
+  the window is unlimited.
+- `team_budget_overrides` sets the cap for specific team IDs, listing only the
+  windows that differ; `null` is unlimited. Every other window keeps its
+  `default_team_budget`.
 
 A team's cap in a window comes from, in order:
 
-1. Its entry under `teams`. These are read-only in the admin UI, and API changes
+1. Its entry under `team_budget_overrides`. These are read-only in the admin UI, and API changes
    to them return `409`.
 2. A custom cap or unlimited chosen in the team dialog or with the team API.
-3. The window's `budget`.
+3. The window's `default_team_budget`.
 
 `timezone` takes an IANA name (`Europe/Berlin`, `America/New_York`, `UTC`) or
 a whole-hour offset from `UTC-12` to `UTC+14` (`UTC+2`, `UTC-5`). An offset is a
-fixed clock that never changes for daylight saving; LiteGate sends it to
-LiteLLM as the matching `Etc/GMT` zone (`UTC+2` becomes `Etc/GMT-2`, since
-`Etc/GMT` inverts the sign). Use an IANA name when windows should follow
+fixed clock that never changes for daylight saving; LiteGate uses the matching
+`Etc/GMT` zone (`UTC+2` becomes `Etc/GMT-2`, since `Etc/GMT` inverts the
+sign). Use an IANA name when windows should follow
 daylight saving. Half-hour offsets such as `UTC+5:30` are not supported.
 
-Startup validates the schedule with LiteLLM's rules (a known timezone, `HH:MM`
-times, no overlapping windows) and rejects duplicate ids and `teams` entries
-that name an unknown window.
+Startup validates the schedule (a known timezone, `HH:MM`
+times, no overlapping windows) and rejects duplicate ids and `team_budget_overrides`
+entries that name an unknown window.
 
-This needs a LiteLLM build with
-[BerriAI/litellm#54147](https://github.com/BerriAI/litellm/pull/54147). LiteLLM
-enforces each window as a team `budget_limits` entry with a `schedule`. Windows
-never reset a team's or key's total spend.
+LiteGate enforces the windows on any LiteLLM version, through the team
+`max_budget` LiteLLM already enforces:
+
+- When a window opens, LiteGate records the team's spend and sets its
+  `max_budget` to that spend plus the window's cap, so the team can spend
+  exactly its cap in the window. An unlimited window, and the time outside every
+  window, clear `max_budget`. Spend left in one window does not carry over.
+- LiteGate stores the open window and the spend at its start in the team's
+  LiteLLM metadata (`litegate_window_state`); there is no extra database.
+  Restarting LiteGate never refills a window, and edges missed while it was
+  down are applied when it starts. Until then the previous cap stays in force.
+- Changing a team's cap while its window is open keeps the spend already used
+  in that window, including a change from or to Unlimited.
+- While windows are on they are the authority: every team's own reset period
+  is cleared (organization groups included, so a group's spend on the
+  Organization page becomes all-time spend), its own `max_budget` is hidden in
+  the team dialog, and `max_budget`, `budget_duration` or `budget_limits` in a
+  team create or update return `422`.
+- LiteLLM records spend in batches, so a team can go slightly over its cap
+  before it is blocked, as with any LiteLLM budget. A cap changed directly in
+  LiteLLM is corrected at the next window edge, team save or restart.
+- Windows never reset a team's or key's total spend, and they cap the team as a
+  whole. Per-person allowances keep their own budgets and reset periods; a
+  person is blocked by whichever limit they reach first.
 
 - In the team dialog, each window offers **Config** (the configured cap),
-  **Custom** (an amount) or **Unlimited**; windows `teams` overrides for the
-  team show "Set in config for this team" instead. The team API takes the same
+  **Custom** (an amount) or **Unlimited**; windows that `team_budget_overrides`
+  sets for the team show "Set in config for this team" instead. The team API takes the same
   choice as `window_budgets`, keyed by window id, for example
   `{"weekday-morning": 15, "weekday-afternoon": "config", "weekend": null}`.
   Custom choices are stored in the team's LiteLLM metadata under
-  `litegate_window_budgets`; LiteGate keeps no extra state.
+  `litegate_window_budgets`.
 - The Teams page lists every window with the one open now highlighted (or, outside
   every window, when the next one opens), with each window's budget and the
   time until the open one resets. Each team row shows only the open window:
   spend of its cap, what is left, when it resets, and a `config` or `custom`
   tag. Outside every window, the row says so and names the next window and the
   team's cap in it. The team dialog shows the cap each choice gives the team.
-  While windows are on, a team's own reset period is not shown. Organization-
-  managed teams get the same team-level window caps on top of their per-user key
-  budgets.
-- At startup, LiteGate rewrites every team whose caps differ from the
-  configuration and its custom choices, audited as `team.budget_windows_synced`.
-  That applies changed `budget` and `teams` values, removes windows that are no
-  longer configured, and gives teams created outside LiteGate (directly in
-  LiteLLM or by the organization sync) their configured caps. Team IDs under
-  `teams` that LiteLLM does not have are logged as a warning.
-- Plain `budget_limits` entries a team already has are kept. Raw `budget_limits`
-  in Advanced settings is rejected while windows are configured.
-- If LiteLLM lacks the feature, team saves fail with an error naming the
-  required LiteLLM change.
+  While windows are on, a team's own budget and reset period are not shown.
+  Organization-managed teams get the same team-level window caps on top of their
+  per-user key budgets.
+- At startup and at every window edge, LiteGate puts every team on the open
+  window, writing only the teams that differ. This applies changed
+  `default_team_budget` and `team_budget_overrides` values and gives teams
+  created outside LiteGate (directly in LiteLLM or by the organization sync)
+  their caps. Failed writes are retried every minute until the next edge. Each
+  pass is audited once as `team.budget_windows_applied`. Team IDs under
+  `team_budget_overrides` that LiteLLM does not have are logged as a warning.
+- Scheduled `budget_limits` entries written by earlier nightly builds are
+  removed at startup; plain `budget_limits` entries are kept.
+- Removing `team_budget_windows` clears, at the next start, the `max_budget`
+  LiteGate set on each team and its window state. The team's earlier budget and
+  reset period are not restored.
+- LiteGate runs the window timer in its own process, so run one replica (as
+  production already requires).
 
 This setting is in nightly `dev-*` images only.
 

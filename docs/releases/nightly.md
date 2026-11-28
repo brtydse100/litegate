@@ -9,8 +9,10 @@
 
 - **Scheduled team budget windows.** One schedule of windows (for example
   weekday mornings or weekends), each with its own budget, that every team
-  shares. Spend starts at $0 when a window opens. A short `teams` block
-  overrides caps for the teams that differ, and admins can set a custom cap or
+  shares. Spend starts at $0 when a window opens. LiteGate enforces the windows
+  itself, on any LiteLLM version, by moving each team's budget at the window
+  edges. A short
+  `team_budget_overrides` block overrides caps for the teams that differ, and admins can set a custom cap or
   unlimited per team.
 - The Teams page shows the open window on every team: spend of its cap, what
   is left and when it resets. See
@@ -18,9 +20,9 @@
 
 ## Upgrade Notes
 
-- Budget windows need a LiteLLM build with
-  [BerriAI/litellm#54147](https://github.com/BerriAI/litellm/pull/54147).
-  They are off unless `team_budget_windows` (`TEAM_BUDGET_WINDOWS`, Helm
+- Budget windows work on stock LiteLLM. While they are on, every team's own
+  budget and reset period are replaced by the windows (organization group spend
+  becomes all-time spend). Run a single replica. They are off unless `team_budget_windows` (`TEAM_BUDGET_WINDOWS`, Helm
   `config.teamBudgetWindows`) is set.
 - Nightly images otherwise use the same configuration as the stable release
   they are based on.

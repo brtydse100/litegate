@@ -156,20 +156,24 @@ Helm-managed team budget changes, deletion, and member moves receive `409`.
 When `TEAM_BUDGET_WINDOWS` is set (nightly), team create and update accept
 `window_budgets` (`{"weekday-morning": amount, null or "config"}`, keyed by
 window id; null = unlimited, `"config"` = follow the configuration). This also
-works on Helm-managed teams. LiteGate turns it into scheduled `budget_limits`
-entries and records custom choices in the team's LiteLLM metadata
-(`litegate_window_budgets`); a created team gets every configured cap it does
-not override. Changing a window that the configuration's `teams` block sets for
-that team returns `409`. Unknown windows, raw `budget_limits`, or
-`window_budgets` without a configured schedule return `422`. Team list responses
+works on Helm-managed teams. LiteGate records custom choices in the team's
+LiteLLM metadata (`litegate_window_budgets`) and sets the team's `max_budget`
+for the open window (its spend when the window opened plus the cap; null when
+unlimited), with the window state in `litegate_window_state`; a created team
+gets every configured cap it does not override. Changing a window that the configuration's `team_budget_overrides` block sets for
+that team returns `409`. Unknown windows, `window_budgets` without a configured
+schedule, and `max_budget`, `budget_duration` or `budget_limits` while windows
+are configured return `422`. Team list responses
 include each team's custom choices as `window_budgets` and its
 configuration-set caps as `window_config`. `GET /api/v1/budget-windows`
-(administrators) returns the schedule with each window's `id` and `budget`.
+(administrators) returns the schedule with each window's `id` and
+`default_team_budget`.
 `GET /api/v1/teams/{team_id}/budget-windows` (administrators) returns each
 window's `max_budget`, `source` (`config` or `custom`), `locked` (set by
-`teams`), `current_spend`, `active` and `next_start`. `GET /api/portal-config`
+`team_budget_overrides`), `current_spend` (spend since the open window opened;
+0 for other windows), `active` and `next_start` (when the window next opens). `GET /api/portal-config`
 returns the schedule without caps as `team_budget_windows`; its `timezone` is
-as configured (for example `UTC+2`) and `zone` is the IANA zone LiteLLM uses
+as configured (for example `UTC+2`) and `zone` is the IANA zone LiteGate uses
 (`Etc/GMT-2`).
 Bulk-key budget or team changes report per-item failures for managed keys.
 Personal `/api/keys` responses can add `organization_managed`, `user_budget`,

@@ -102,7 +102,7 @@ class Settings(BaseSettings):
     key_max_parallel_requests: Optional[int] = Field(default=None, ge=1)
     key_duration: Optional[str] = None
     key_team_id: Optional[str] = None
-    # Nightly: one schedule of budget windows shared by every team (LiteLLM #54147).
+    # Nightly: one schedule of budget windows shared by every team (enforced by LiteGate).
     team_budget_windows: Optional[BudgetWindows] = None
     save_api_keys_in_db: bool = False
     organization_access_designations: dict[str, list[str]] = Field(default_factory=dict)

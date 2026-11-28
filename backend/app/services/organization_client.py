@@ -9,6 +9,7 @@ import httpx
 from fastapi import HTTPException
 
 from app.config import settings
+from app.services.team_window_policy import team_policy
 from app.organization import OrganizationNode
 from app.services import key_cleanup, key_secrets, litellm
 from app.services.litellm_client import cached_teams, client, headers, transport_error
@@ -42,7 +43,7 @@ async def team_info(team_id: str) -> dict:
 
 async def sync_root(root: OrganizationNode) -> dict:
     existing = await litellm.get_team(root.team_id)
-    policy = {"max_budget": None, "budget_duration": root.duration}
+    policy = team_policy(root.duration)
     if existing is None:
         from app.services import organization_bindings, organization_retirement
 

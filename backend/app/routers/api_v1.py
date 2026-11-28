@@ -257,7 +257,7 @@ async def api_create_team(payload: TeamCreateRequest, actor: ApiActor = Depends(
     check_key_rate_limit(actor.user.user_id)
     changes = await policy_schemas.merge_settings("team_create", payload)
     changes = await team_budget_windows.apply(None, changes, changes.pop("window_budgets", None))
-    created = await team_budget_windows.guarded(llm.create_team(changes), changes)
+    created = await llm.create_team(changes)
     await _record_audit(
         actor,
         "team.create",
@@ -279,9 +279,9 @@ async def api_update_team(
     window_budgets = changes.pop("window_budgets", None)
     organization_sync.guard_team(team_id, changes)
     check_key_rate_limit(actor.user.user_id)
-    changes = await team_budget_windows.apply(team_id, changes, window_budgets)
-    update = policy_team_update.update(team_id, changes) if payload.advanced_settings else llm.update_team(team_id, changes)
-    updated = await team_budget_windows.guarded(update, changes)
+    async with team_budget_windows.team_lock(team_id):
+        changes = await team_budget_windows.apply(team_id, changes, window_budgets)
+        updated = await (policy_team_update.update(team_id, changes) if payload.advanced_settings else llm.update_team(team_id, changes))
     await _record_audit(actor, "team.update", team_id, details={"setting_fields": sorted(changes)})
     return _decorate_team(updated)
 

@@ -218,7 +218,8 @@ export interface TeamUpdatePayload {
 }
 
 /** Per scheduled budget window id: an amount, null for unlimited, or
- * "config" to follow the configuration (the teams block, else the window's budget). */
+ * "config" to follow the configuration (team_budget_overrides, else the
+ * window's default_team_budget). */
 export type WindowBudgets = Record<string, number | null | "config">;
 
 /** One window of the installation-wide schedule (TEAM_BUDGET_WINDOWS). */
@@ -231,7 +232,7 @@ export interface BudgetWindow {
   /** LiteLLM's budget_duration label for this window. */
   label: string;
   /** Default cap for teams that do not override it (admin view only). */
-  budget?: number | null;
+  default_team_budget?: number | null;
 }
 
 export interface BudgetWindowSchedule {

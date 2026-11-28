@@ -13,7 +13,7 @@ import { card, cardHeader, cardTitle, toneDot } from "./ui";
 import { metricValue } from "./OrganizationCharts";
 import { NumericPolicyInput } from "./PolicySettings";
 
-// Scheduled budget windows (nightly; needs LiteLLM with BerriAI/litellm#54147).
+// Scheduled budget windows (nightly; enforced by LiteGate on stock LiteLLM).
 
 const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAY_MINUTES = 24 * 60;
@@ -203,15 +203,17 @@ export function BudgetWindowsBanner({
                   {hoursLabel(window, shared)}
                   {isOpen && <span className="sr-only"> (open now)</span>}
                 </span>
-                {(window.budget !== undefined || isOpen) && (
+                {(window.default_team_budget !== undefined || isOpen) && (
                   <span
                     className={`text-[11px] ${isOpen ? "text-ink-3" : "text-ink-4"}`}
                   >
-                    {window.budget !== undefined &&
-                      (window.budget == null
+                    {window.default_team_budget !== undefined &&
+                      (window.default_team_budget == null
                         ? "Unlimited"
-                        : metricValue(window.budget, "spend"))}
-                    {window.budget !== undefined && isOpen && " · "}
+                        : metricValue(window.default_team_budget, "spend"))}
+                    {window.default_team_budget !== undefined &&
+                      isOpen &&
+                      " · "}
                     {isOpen && open && `${formatLeft(open.minutesLeft)} left`}
                   </span>
                 )}
@@ -401,8 +403,8 @@ function teamCap(window: BudgetWindow, choice: WindowChoice): string {
   if (choice.mode === "custom")
     return choice.amount.trim() === ""
       ? "Enter a custom cap"
-      : `Team cap ${metricValue(Number(choice.amount), "spend")} · config ${capText(window.budget)}`;
-  return `Team cap ${capText(window.budget)} · from config`;
+      : `Team cap ${metricValue(Number(choice.amount), "spend")} · config ${capText(window.default_team_budget)}`;
+  return `Team cap ${capText(window.default_team_budget)} · from config`;
 }
 
 function capText(cap: number | null | undefined): string {

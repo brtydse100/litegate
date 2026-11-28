@@ -7,6 +7,7 @@ from time import monotonic
 from fastapi import HTTPException
 
 from app.config import settings
+from app.services.team_window_policy import policy_mismatch
 from app.services import litellm, litellm_snapshot, organization_client as upstream, organization_discovery as discovery
 from app.services import organization_members as members
 from app.services.organization_access import GLOBAL_SCOPE, OrganizationScope
@@ -104,7 +105,7 @@ async def group_detail(node_id: str, scope: OrganizationScope = GLOBAL_SCOPE) ->
         info = await upstream.team_info(node.team_id)
         team = info.get("team_info", {})
         result["group_spend"] = upstream.finite_number(team.get("spend"))
-        if team.get("max_budget") is not None or team.get("budget_duration") != node.duration:
+        if policy_mismatch(team, node.duration):
             result["sync_error"] = "LiteLLM's team policy migration is pending"
     except HTTPException as exc:
         result["sync_error"] = str(exc.detail) if scope.global_admin else "Could not read group status"
@@ -125,8 +126,7 @@ async def overview(scope: OrganizationScope = GLOBAL_SCOPE) -> dict:
         listed = {}
 
     def team_status(root, team: dict) -> dict:
-        policy = {"max_budget": None, "budget_duration": root.duration}
-        mismatch = any(team.get(key) != value for key, value in policy.items())
+        mismatch = policy_mismatch(team, root.duration)
         return {
             "spend": upstream.finite_number(team.get("spend")),
             "error": "LiteLLM's team policy migration is pending" if mismatch else None,

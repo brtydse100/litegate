@@ -1,26 +1,39 @@
 """Each team's caps for the shared scheduled budget windows (nightly).
 
-LiteGate owns the schedule (``TEAM_BUDGET_WINDOWS``). A team's cap in a window
-comes from, in order: the team's entry in the configuration's ``teams`` block
-(read-only in the UI), a custom cap or unlimited an administrator chose, or the
-window's ``budget``. Windows are keyed by their configured ``id``. Custom choices live in the team's
-LiteLLM metadata under ``OVERRIDES``. A cap becomes a LiteLLM team
-``budget_limits`` entry with that window's ``schedule``; no entry means
-unlimited in that window. Plain (unscheduled) ``budget_limits`` entries a team
-already has are always kept. Requires a LiteLLM build with BerriAI/litellm#54147.
+LiteGate owns the schedule (``TEAM_BUDGET_WINDOWS``) and enforces it on stock
+LiteLLM by moving each team's ``max_budget`` (see ``team_window_state``). A
+team's cap in a window comes from, in order: the team's entry in the
+configuration's ``team_budget_overrides`` block (read-only in the UI), a custom
+cap or unlimited an administrator chose, or the window's
+``default_team_budget``. Windows are keyed by their configured ``id``. Custom
+choices live in the team's LiteLLM metadata under ``OVERRIDES``. While windows
+are on they are the authority: a team's own ``max_budget``, reset period and
+``budget_limits`` cannot be set.
 """
 
-from collections.abc import Awaitable
+import asyncio
+from collections import defaultdict
+from datetime import datetime, timezone
 
 from fastapi import HTTPException
 
 from app.budget_windows import SCHEDULE_PREFIX
 from app.config import settings
-from app.services import organization_client as upstream
+from app.services import organization_client as upstream, team_window_state
 
-UNSUPPORTED = "LiteLLM rejected the scheduled budget windows; they need a LiteLLM build with BerriAI/litellm#54147"
 OVERRIDES = "litegate_window_budgets"
 CONFIG = "config"
+MANAGED_FIELDS = ("max_budget", "budget_duration", "budget_limits")
+_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+
+def team_lock(team_id: str) -> asyncio.Lock:
+    """Serializes LiteGate's read-and-write of one team's window cap (single replica)."""
+    return _locks[team_id]
+
+
+def clock() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def entries(team: dict) -> list[dict]:
@@ -33,53 +46,35 @@ def metadata(team: dict) -> dict:
 
 
 def scheduled(entry: dict) -> bool:
+    """A LiteLLM #54147 scheduled entry, written by earlier nightly builds."""
     return entry.get("schedule") is not None or str(entry.get("budget_duration") or "").startswith(SCHEDULE_PREFIX)
-
-
-def amounts(team: dict) -> dict[str, float | None]:
-    """The cap LiteLLM enforces per configured window; None is unlimited."""
-    config = settings.team_budget_windows
-    if config is None:
-        return {}
-    limits = {entry.get("budget_duration"): entry.get("max_budget") for entry in entries(team)}
-    return {window.id: limits.get(config.label(window)) for window in config.windows}
 
 
 def configured(team_id: str | None) -> dict[str, float | None]:
     """Windows whose cap configuration sets for this team (read-only in the UI)."""
-    return dict(settings.team_budget_windows.teams.get(team_id or "", {}))
+    return dict(settings.team_budget_windows.team_budget_overrides.get(team_id or "", {}))
 
 
 def overrides(team: dict) -> dict[str, float | None]:
     """Windows where an administrator chose a custom cap (None is unlimited)."""
     names = {window.id for window in settings.team_budget_windows.windows}
     stored = metadata(team).get(OVERRIDES)
-    if isinstance(stored, dict):
-        return {
-            name: value
-            for name, value in stored.items()
-            if name in names and (value is None or (isinstance(value, (int, float)) and not isinstance(value, bool)))
-        }
-    # A team capped before defaults existed keeps those caps as its own.
-    return {name: cap for name, cap in amounts(team).items() if cap is not None}
+    if not isinstance(stored, dict):
+        return {}
+    return {
+        name: value
+        for name, value in stored.items()
+        if name in names and (value is None or (isinstance(value, (int, float)) and not isinstance(value, bool)))
+    }
 
 
 def caps(chosen: dict[str, float | None], team_id: str | None = None) -> dict[str, float | None]:
     """Each window's cap: configuration for this team, else the custom choice, else the default."""
     fixed = configured(team_id)
     return {
-        window.id: fixed[window.id] if window.id in fixed else chosen.get(window.id, window.budget) for window in settings.team_budget_windows.windows
+        window.id: fixed[window.id] if window.id in fixed else chosen.get(window.id, window.default_team_budget)
+        for window in settings.team_budget_windows.windows
     }
-
-
-def merge(team: dict, wanted: dict[str, float | None]) -> list[dict]:
-    """New budget_limits: plain entries kept, one scheduled entry per capped window."""
-    config = settings.team_budget_windows
-    limits = [{name: value for name, value in entry.items() if value is not None} for entry in entries(team) if not scheduled(entry)]
-    for window in config.windows:
-        if wanted.get(window.id) is not None:
-            limits.append({"max_budget": wanted[window.id], "schedule": config.schedule(window)})
-    return limits
 
 
 def choose(team: dict, changes: dict[str, float | str | None]) -> dict[str, float | None]:
@@ -100,42 +95,25 @@ def choose(team: dict, changes: dict[str, float | str | None]) -> dict[str, floa
     return chosen
 
 
-def synced(team: dict, chosen: dict[str, float | None], base: dict | None = None) -> dict:
-    """The budget_limits and metadata that make LiteLLM enforce these choices."""
-    return {
-        "budget_limits": merge(team, caps(chosen, team.get("team_id"))),
-        "metadata": {**(metadata(team) if base is None else base), OVERRIDES: chosen},
-    }
-
-
 async def apply(team_id: str | None, changes: dict, window_budgets: dict | None) -> dict:
-    """Write a create (team_id None) or update request's window choices into budget_limits."""
+    """Add the open window's cap and state to a create (team_id None) or update request."""
     if settings.team_budget_windows is None:
         if window_budgets:
             raise HTTPException(status_code=422, detail="Scheduled budget windows are not configured (TEAM_BUDGET_WINDOWS)")
         return changes
-    if "budget_limits" in changes:
-        raise HTTPException(status_code=422, detail="budget_limits is managed by the scheduled budget windows; set window amounts instead")
+    for field in MANAGED_FIELDS:
+        if field in changes:
+            raise HTTPException(status_code=422, detail=f"{field} is managed by the budget windows")
     # An update touching neither leaves the team's windows and metadata as they are.
     if team_id is not None and window_budgets is None and "metadata" not in changes:
         return changes
     if team_id is None:
-        team = {"team_id": changes.get("team_id")}
+        team = {"team_id": changes.get("team_id"), "spend": 0}
     else:
         team = {"team_id": team_id, **((await upstream.team_info(team_id)).get("team_info") or {})}
-    base = changes["metadata"] if isinstance(changes.get("metadata"), dict) else None
-    return {**changes, **synced(team, choose(team, window_budgets or {}), base)}
-
-
-async def guarded(operation: Awaitable[dict], changes: dict) -> dict:
-    """Name the missing LiteLLM feature when LiteLLM rejects a scheduled entry."""
-    try:
-        return await operation
-    except HTTPException as exc:
-        rejected = isinstance(exc.detail, str) and exc.detail.startswith("LiteLLM team operation returned 4")
-        if rejected and any(scheduled(entry) for entry in changes.get("budget_limits") or []):
-            raise HTTPException(status_code=exc.status_code, detail=f"{UNSUPPORTED}. {exc.detail}") from exc
-        raise
+    if isinstance(changes.get("metadata"), dict):
+        team["metadata"] = changes["metadata"]
+    return {**changes, **team_window_state.changes(team, clock(), choose(team, window_budgets or {}))}
 
 
 def decorate(team: dict) -> dict:
@@ -148,28 +126,33 @@ def decorate(team: dict) -> dict:
 
 
 async def usage(team_id: str) -> dict:
-    """Each window's cap, where it comes from, current-period spend and next start."""
+    """Each window's cap, where it comes from, spend in the open window and next start."""
     config = settings.team_budget_windows
     if config is None:
         raise HTTPException(status_code=404, detail="Scheduled budget windows are not configured")
     info = (await upstream.team_info(team_id)).get("team_info")
     if not isinstance(info, dict):
         raise HTTPException(status_code=404, detail="Team not found")
-    enforced, chosen, fixed = amounts(info), overrides(info), configured(team_id)
-    spent = info.get("budget_limits_usage") if isinstance(info.get("budget_limits_usage"), dict) else {}
+    now = clock()
+    chosen, fixed = overrides(info), configured(team_id)
+    limits, starts = caps(chosen, team_id), config.next_starts(now)
+    open_now = config.occurrence(now)
+    open_id = open_now[0].id if open_now else None
+    # Spend counts only once the timer has recorded the open window.
+    recorded = team_window_state.state(info).get("window") == open_id
     windows = []
     for window in config.public()["windows"]:
         name = window["id"]
-        current = spent.get(window["label"]) if isinstance(spent.get(window["label"]), dict) else {}
+        active = name == open_id
         windows.append(
             {
                 **window,
-                "max_budget": enforced[name],
+                "max_budget": limits[name],
                 "source": "custom" if name in chosen and name not in fixed else CONFIG,
                 "locked": name in fixed,
-                "current_spend": current.get("current_spend"),
-                "active": current.get("active"),
-                "next_start": current.get("next_start"),
+                "current_spend": team_window_state.window_spend(info) if active and recorded else 0,
+                "active": active,
+                "next_start": starts[name].isoformat(),
             }
         )
     return {"team_id": team_id, "timezone": config.timezone, "zone": config.zone, "windows": windows}

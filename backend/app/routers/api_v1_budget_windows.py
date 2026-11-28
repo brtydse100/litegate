@@ -13,7 +13,7 @@ router = APIRouter(prefix="/v1", tags=["api-v1"])
 
 @router.get("/budget-windows")
 async def api_budget_windows(actor: Annotated[ApiActor, Depends(get_api_actor)]):
-    """The shared schedule with each window's budget."""
+    """The shared schedule with each window's default team budget."""
     require_api_admin(actor)
     if settings.team_budget_windows is None:
         raise HTTPException(status_code=404, detail="Scheduled budget windows are not configured")

@@ -30,8 +30,8 @@ async def lifespan(_: FastAPI):
     # One pass that switches known people to LiteLLM's view-only role; it runs
     # beside startup, and anyone it misses switches at their next sign-in.
     roles_task = asyncio.create_task(litellm_roles.restrict_known_users())
-    # One pass that removes team windows dropped from TEAM_BUDGET_WINDOWS.
-    windows_task = asyncio.create_task(team_budget_window_sync.sync_team_windows())
+    # Keeps every team's LiteLLM cap on the open budget window (or removes the caps).
+    windows_task = asyncio.create_task(team_budget_window_sync.run())
     try:
         if settings.organization_hierarchy.levels or settings.organization_cleanup_enabled:
             started = await organization_sync.reconciliation_attempt()
