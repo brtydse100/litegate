@@ -1,14 +1,15 @@
-"""Installation-wide scheduled team budget windows (nightly; BerriAI/litellm#54147).
+"""Installation-wide scheduled team budget windows (nightly).
 
 One schedule is shared by every team. Each window has an ``id``, its days and
-hours, and an optional ``budget``: the cap every team gets in that window. The
-``teams`` block overrides that cap for specific teams by window id, listing only
-what differs. LiteLLM stores a window as a team ``budget_limits`` entry with a
-``schedule`` and names it by a derived label; the rules here mirror LiteLLM's so
-a configuration it would reject never starts.
+hours, and an optional ``default_team_budget``: the cap every team gets in that
+window. The ``team_budget_overrides`` block overrides that cap for specific
+teams by window id, listing only what differs. LiteGate enforces the windows
+(see ``services/team_window_state``); each window keeps a derived label in
+LiteLLM's scheduled-window format for the UI.
 """
 
 import re
+from datetime import datetime, time, timedelta
 from typing import Annotated, Literal, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -51,8 +52,8 @@ class BudgetWindow(BaseModel):
     days: list[Weekday] = Field(default_factory=lambda: list(WEEKDAYS), min_length=1)
     start: str
     end: str
-    # Every team's cap in this window unless ``teams`` overrides it; None is unlimited.
-    budget: Optional[Cap] = None
+    # Every team's cap in this window unless ``team_budget_overrides`` sets it; None is unlimited.
+    default_team_budget: Optional[Cap] = None
 
     @field_validator("days")
     @classmethod
@@ -87,8 +88,8 @@ class BudgetWindows(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     timezone: str
     windows: list[BudgetWindow] = Field(min_length=1, max_length=24)
-    # Per team ID, only the windows whose cap differs from the window's budget.
-    teams: dict[TeamId, dict[WindowId, Optional[Cap]]] = Field(default_factory=dict, max_length=1000)
+    # Per team ID, only the windows whose cap differs from the window's default_team_budget.
+    team_budget_overrides: dict[TeamId, dict[WindowId, Optional[Cap]]] = Field(default_factory=dict, max_length=1000)
 
     @field_validator("timezone")
     @classmethod
@@ -110,7 +111,7 @@ class BudgetWindows(BaseModel):
         for (_, first_end, first), (second_start, _, second) in zip(intervals, intervals[1:]):
             if second_start < first_end:
                 raise ValueError(f"Budget windows overlap: {first} and {second}")
-        for team, caps in self.teams.items():
+        for team, caps in self.team_budget_overrides.items():
             unknown = sorted(set(caps) - set(ids))
             if unknown:
                 raise ValueError(f"Team '{team}' overrides unknown budget windows: {', '.join(unknown)}")
@@ -120,6 +121,40 @@ class BudgetWindows(BaseModel):
     def zone(self) -> str:
         """The IANA zone LiteLLM receives, e.g. "Etc/GMT-2" for "UTC+2"."""
         return utc_offset_zone(self.timezone)
+
+    def _occurrences(self, now: datetime) -> list[tuple[BudgetWindow, datetime, datetime]]:
+        """Each window's (start, end) around ``now``, as wall-clock times in the zone."""
+        zone = ZoneInfo(self.zone)
+        today = now.astimezone(zone).date()
+        found = []
+        for offset in range(-2, 9):
+            day = today + timedelta(days=offset)
+            for window in self.windows:
+                if WEEKDAYS[day.weekday()] not in window.days:
+                    continue
+                start = datetime.combine(day, time.fromisoformat(window.start))
+                end = start + timedelta(minutes=window.length())
+                found.append((window, start.replace(tzinfo=zone), end.replace(tzinfo=zone)))
+        return found
+
+    def occurrence(self, now: datetime) -> Optional[tuple[BudgetWindow, datetime]]:
+        """The window open at ``now`` and when this occurrence of it started."""
+        for window, start, end in self._occurrences(now):
+            if start <= now < end:
+                return window, start
+        return None
+
+    def next_starts(self, now: datetime) -> dict[str, datetime]:
+        """When each window next opens after ``now``."""
+        starts: dict[str, datetime] = {}
+        for window, start, _ in self._occurrences(now):
+            if start > now and (window.id not in starts or start < starts[window.id]):
+                starts[window.id] = start
+        return starts
+
+    def next_edge(self, now: datetime) -> datetime:
+        """The next instant after ``now`` at which any window starts or ends."""
+        return min(edge for _, start, end in self._occurrences(now) for edge in (start, end) if edge > now)
 
     def label(self, window: BudgetWindow) -> str:
         """The budget_duration LiteLLM derives for this window's schedule."""
@@ -133,7 +168,7 @@ class BudgetWindows(BaseModel):
 
         Team overrides reach the UI only on each team (team_budget_windows.decorate).
         """
-        exclude = None if caps else {"budget"}
+        exclude = None if caps else {"default_team_budget"}
         return {
             "timezone": self.timezone,
             "zone": self.zone,

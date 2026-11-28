@@ -5,6 +5,7 @@ import asyncio
 from fastapi import HTTPException
 
 from app.config import settings
+from app.services.team_window_policy import policy_mismatch, team_policy
 from app.organization import OrganizationNode, MembershipConflict
 from app.services import budget_enforcement, litellm, organization_client as upstream, organization_store as store
 
@@ -106,12 +107,12 @@ async def finish_team(node: OrganizationNode) -> dict:
     team = info.get("team_info")
     if not isinstance(team, dict) or "max_budget" not in team:
         raise HTTPException(status_code=502, detail="Could not verify the managed team's policy")
-    changes = {field: value for field, value in {"max_budget": None, "budget_duration": node.duration}.items() if team.get(field) != value}
+    changes = {field: value for field, value in team_policy(node.duration).items() if team.get(field) != value}
     if upstream.default_member_budget(info) is not None:
         changes["team_member_budget"] = None
     if not changes:
         return info
-    if team["max_budget"] is not None or "team_member_budget" in changes:
+    if "max_budget" in changes or "team_member_budget" in changes:
         for page in range(1, 51):
             result = await litellm.list_keys(page=page, size=100, team_id=node.team_id)
             for key in result["keys"]:
@@ -139,12 +140,7 @@ async def finish_team(node: OrganizationNode) -> dict:
     await litellm.update_team(node.team_id, changes)
     verified = await upstream.team_info(node.team_id)
     actual = verified.get("team_info")
-    if (
-        not isinstance(actual, dict)
-        or actual.get("max_budget") is not None
-        or actual.get("budget_duration") != node.duration
-        or upstream.default_member_budget(verified) is not None
-    ):
+    if not isinstance(actual, dict) or policy_mismatch(actual, node.duration) or upstream.default_member_budget(verified) is not None:
         raise HTTPException(status_code=502, detail="LiteLLM did not remove the managed team's old shared budget")
     return verified
 

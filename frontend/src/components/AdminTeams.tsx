@@ -172,7 +172,8 @@ function TeamEditor({
       const maxBudget = optionalNumber(budget);
       const tpmLimit = optionalNumber(tpm);
       const rpmLimit = optionalNumber(rpm);
-      if (maxBudget !== undefined) payload.max_budget = maxBudget;
+      if (!budgetWindows && maxBudget !== undefined)
+        payload.max_budget = maxBudget;
       if (!budgetWindows && budgetDuration.trim())
         payload.budget_duration = budgetDuration.trim();
       if (tpmLimit !== undefined) payload.tpm_limit = tpmLimit;
@@ -195,13 +196,12 @@ function TeamEditor({
       ...advancedPayload,
       team_alias: alias.trim(),
       models: modelList,
-      ...(!state.team.organization_managed
+      // With budget windows on, the windows set the team's budget: the team's
+      // own budget and reset period are not shown or sent.
+      ...(!state.team.organization_managed && !budgetWindows
         ? {
             max_budget: nullableNumber(budget),
-            // With budget windows on, the old reset period is not shown or sent.
-            ...(!budgetWindows
-              ? { budget_duration: budgetDuration.trim() || null }
-              : {}),
+            budget_duration: budgetDuration.trim() || null,
           }
         : {}),
       ...(windowBudgets ? { window_budgets: windowBudgets } : {}),
@@ -258,7 +258,7 @@ function TeamEditor({
             </h4>
             <CurrentPolicySettings
               settings={existing}
-              hideReset={!!budgetWindows}
+              hideBudget={!!budgetWindows}
             />
           </section>
         )}
@@ -297,7 +297,7 @@ function TeamEditor({
               step="any"
               placeholder="Configured value"
             />
-          ) : (
+          ) : budgetWindows ? null : (
             <NumericPolicyInput
               label="Maximum budget (USD)"
               disabled={existing?.organization_managed}
@@ -724,7 +724,7 @@ export default function AdminTeams({
                   team.mapped_groups.length > 0 ||
                   team.default_key_team;
                 const used =
-                  team.max_budget && team.spend != null
+                  !budgetWindows && team.max_budget && team.spend != null
                     ? (team.spend / team.max_budget) * 100
                     : null;
                 return (
@@ -781,11 +781,13 @@ export default function AdminTeams({
                         <span className="font-semibold text-ink">
                           {metricValue(team.spend ?? 0, "spend")}
                         </span>{" "}
-                        <span className="text-ink-4">
-                          {team.max_budget != null
-                            ? `of ${metricValue(team.max_budget, "spend")}`
-                            : "· Unlimited"}
-                        </span>
+                        {!budgetWindows && (
+                          <span className="text-ink-4">
+                            {team.max_budget != null
+                              ? `of ${metricValue(team.max_budget, "spend")}`
+                              : "· Unlimited"}
+                          </span>
+                        )}
                       </p>
                       {used != null && <UsageBar percent={used} />}
                       {!budgetWindows && team.budget_duration && (

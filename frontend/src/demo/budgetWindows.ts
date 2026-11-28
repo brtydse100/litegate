@@ -14,7 +14,7 @@ function window(
   days: string[],
   start: string,
   end: string,
-  budget: number | null,
+  defaultTeamBudget: number | null,
 ) {
   return {
     id,
@@ -22,11 +22,11 @@ function window(
     start,
     end,
     label: `sched:Etc/GMT-2:${days.join(",")}:${start}-${end}`,
-    budget,
+    default_team_budget: defaultTeamBudget,
   };
 }
 
-/** Administrator view, with each window's budget. Weekday nights have no window. */
+/** Administrator view, with each window's default team budget. Weekday nights have no window. */
 export const demoAdminBudgetWindows: BudgetWindowSchedule = {
   timezone: "UTC+2",
   zone: "Etc/GMT-2",
@@ -89,7 +89,11 @@ export function demoWindowUsage(team: TeamInfo): TeamBudgetWindowUsage {
       const locked = item.id in fixed;
       const custom = !locked && item.id in own;
       const cap =
-        (locked ? fixed[item.id] : custom ? own[item.id] : item.budget) ?? null;
+        (locked
+          ? fixed[item.id]
+          : custom
+            ? own[item.id]
+            : item.default_team_budget) ?? null;
       const active = item.id === open?.id;
       return {
         ...item,

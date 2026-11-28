@@ -227,7 +227,8 @@ class ApiKeyCreateRequest(BaseModel):
 
 
 # Per scheduled budget window id: an amount, null for unlimited, or "config"
-# to follow the configuration (the teams block, else the window's budget).
+# to follow the configuration (team_budget_overrides, else the window's
+# default_team_budget).
 WindowBudgets = dict[str, Union[Annotated[float, Field(ge=0, allow_inf_nan=False)], Literal["config"], None]]
 
 

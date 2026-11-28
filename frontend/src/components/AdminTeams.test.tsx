@@ -360,9 +360,9 @@ describe("scheduled budget windows", () => {
       timezone: "UTC+2",
       zone: "Etc/GMT-2",
       windows: [
-        { ...windows[0], budget: 40 },
-        { ...windows[1], budget: 40 },
-        { ...windows[2], budget: null },
+        { ...windows[0], default_team_budget: 40 },
+        { ...windows[1], default_team_budget: 40 },
+        { ...windows[2], default_team_budget: null },
       ],
     });
     vi.mocked(api.teamBudgetWindows).mockResolvedValue({
@@ -412,6 +412,9 @@ describe("scheduled budget windows", () => {
         {
           team_id: "research",
           team_alias: "Research",
+          spend: 182.6,
+          // LiteGate's window timer sets this; it is not shown to people.
+          max_budget: 222.6,
           budget_duration: "30d",
           window_budgets: { morning: 5 },
           window_config: { afternoon: 12 },
@@ -507,6 +510,28 @@ describe("scheduled budget windows", () => {
     await waitFor(() => expect(api.updateTeam).toHaveBeenCalled());
     const sent = vi.mocked(api.updateTeam).mock.calls[0][1];
     expect(sent.window_budgets).toEqual({ morning: "config", evening: 3 });
+    expect(sent).not.toHaveProperty("budget_duration");
+  });
+
+  it("hides the team's own budget while windows are the authority", async () => {
+    renderTeams(true);
+    expect(await screen.findByText("$182.60")).toBeVisible();
+    expect(screen.queryByText(/222\.60/)).not.toBeInTheDocument();
+    expect(screen.queryByText("· Unlimited")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit team" });
+    expect(
+      within(dialog).queryByLabelText("Maximum budget (USD)"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByText("Maximum budget"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Save changes" }),
+    );
+    await waitFor(() => expect(api.updateTeam).toHaveBeenCalled());
+    const sent = vi.mocked(api.updateTeam).mock.calls[0][1];
+    expect(sent).not.toHaveProperty("max_budget");
     expect(sent).not.toHaveProperty("budget_duration");
   });
 

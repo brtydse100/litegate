@@ -183,17 +183,17 @@ function limit(value: number | null | undefined, money = false) {
 
 export function CurrentPolicySettings({
   settings,
-  hideReset = false,
+  hideBudget = false,
 }: {
   settings: KeyInfo | TeamInfo;
-  /** Scheduled budget windows replace the reset period on the Teams page. */
-  hideReset?: boolean;
+  /** Scheduled budget windows replace the team's own budget and reset period. */
+  hideBudget?: boolean;
 }) {
   const entries = [
-    ["Maximum budget", limit(settings.max_budget, true)],
-    ...(hideReset
+    ...(hideBudget
       ? []
       : [
+          ["Maximum budget", limit(settings.max_budget, true)],
           [
             "Budget reset",
             settings.budget_duration === undefined

@@ -194,7 +194,7 @@ config:
   # Uncomment only the limits LiteGate should apply.
   # keyMaxBudget: "10.0"
   # keyBudgetDuration: "30d"
-  # Nightly: budget windows every team shares (needs LiteLLM #54147).
+  # Nightly: budget windows every team shares, enforced by LiteGate.
   # timezone: an IANA name (Europe/Berlin) or a whole-hour offset (UTC+2).
   # teamBudgetWindows:
   #   timezone: UTC+2
@@ -203,13 +203,13 @@ config:
   #       days: [mon, tue, wed, thu, fri]
   #       start: "08:00"
   #       end: "13:00"
-  #       budget: 40
+  #       default_team_budget: 40
   #     - id: weekend
   #       days: [sat, sun]
   #       start: "00:00"
   #       end: "00:00"
-  #       budget: 10
-  #   teams:
+  #       default_team_budget: 10
+  #   team_budget_overrides:
   #     product:
   #       weekday-morning: 15
   # keyModels: '["gpt-4","gpt-3.5-turbo"]'
