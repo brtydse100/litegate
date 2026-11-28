@@ -125,7 +125,8 @@ describe("organization dashboard contracts", () => {
         ).toBeGreaterThan(calls),
       { timeout: 5000 },
     );
-  });
+    // The test's own limit must exceed the inner wait above.
+  }, 15000);
 
   it("shows discovery conflicts even when no user could be adopted", async () => {
     vi.mocked(api.organizationChildren).mockResolvedValue({
