@@ -47,6 +47,8 @@ export interface BudgetActor {
   userId: string;
   /** Whether a group is inside the actor's organization scope. */
   allows: (groupId: string) => boolean;
+  /** Budget windows are on: member budgets are set per window instead. */
+  windows?: boolean;
 }
 
 type State = typeof state;
@@ -146,6 +148,13 @@ export function budgetView(actor: BudgetActor): BudgetView {
         per_user_override:
           group.id in state.perUser ? state.perUser[group.id] : null,
         can_edit_per_user: actor.admin,
+        // With budget windows, members are split per window instead.
+        member_budgets_in: actor.windows
+          ? actor.admin
+            ? "member-split"
+            : "my-teams"
+          : null,
+        team_id: `demo-${group.id}`,
         users: Object.entries(row.users).map(([userId, value]) => ({
           user_id: userId,
           email:
@@ -162,7 +171,7 @@ export function budgetView(actor: BudgetActor): BudgetView {
                 : "fixed",
           used: null,
           remaining: null,
-          can_edit: actor.admin || userId !== actor.userId,
+          can_edit: !actor.windows && (actor.admin || userId !== actor.userId),
         })),
       };
     });
@@ -250,6 +259,11 @@ export function setOverride(
   payload: Record<string, unknown>,
 ): Result {
   if (!actor.allows(groupId)) return fail(404, "Organization group not found");
+  if (actor.windows)
+    return fail(
+      409,
+      "Budget windows are on: set this member's budget per window in My teams",
+    );
   const amount = payload.amount == null ? null : toCents(payload.amount);
   if (amount !== null && (!Number.isFinite(amount) || amount < 0))
     return fail(422, "Enter an allowance of zero or more");

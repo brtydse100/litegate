@@ -1,5 +1,11 @@
-"""Team leaders split each budget window among their team's members (nightly)."""
+"""Team leaders split each budget window among their team's members (nightly).
 
+Leaders are LiteLLM team admins of a team and organization team owners for
+every team in their scope (their group and all sub-teams); LiteGate
+administrators manage every team.
+"""
+
+import asyncio
 from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path
@@ -7,7 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import settings
 from app.routers.api_actor import ApiActor, get_api_actor, record_audit
-from app.services import litellm, organization_client as upstream, team_budget_window_sync, team_window_split as split_state
+from app.services import litellm, organization_access, organization_client as upstream, team_budget_window_sync
+from app.services import team_window_split as split_state
 from app.services.team_budget_windows import caps, clock, metadata, overrides, team_lock
 
 router = APIRouter(prefix="/v1", tags=["api-v1"])
@@ -36,8 +43,21 @@ def _leads(full: dict, user_id: str) -> bool:
     return any(member["user_id"] == user_id and member.get("role") == "admin" for member in _members(full))
 
 
+async def owned(actor: ApiActor) -> dict[str, list[str]]:
+    """Organization teams a team owner manages, by LiteLLM team ID, with their paths."""
+    if actor.is_admin or not settings.organization_hierarchy.levels:
+        return {}
+    try:
+        scope = await organization_access.resolve_scope(actor)
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        return {}
+    return {node.team_id: scope.path(node) for node in settings.organization_hierarchy.nodes.values() if scope.allows(node)}
+
+
 async def _team(team_id: str, actor: ApiActor) -> tuple[dict, dict]:
-    """The team's full ``/team/info`` and record, for its LiteLLM team admins and LiteGate admins."""
+    """The team's full ``/team/info`` and record, for the people who may split it."""
     _windows_on()
     if actor.proof_key and not actor.is_admin:
         raise HTTPException(status_code=403, detail="Sign in to the portal to manage your team's budget split")
@@ -45,7 +65,7 @@ async def _team(team_id: str, actor: ApiActor) -> tuple[dict, dict]:
     info = full.get("team_info")
     if not isinstance(info, dict):
         raise HTTPException(status_code=404, detail="Team not found")
-    if not actor.is_admin and not _leads(full, actor.user.user_id):
+    if not actor.is_admin and not _leads(full, actor.user.user_id) and team_id not in await owned(actor):
         raise HTTPException(status_code=403, detail="Team admin access required")
     return full, {**info, "team_id": team_id}
 
@@ -97,17 +117,42 @@ async def _save(team_id: str, actor: ApiActor, change, action: str) -> dict:
     return _view(full, team, actor)
 
 
+def _row(team_id: str, full: dict, path: Optional[list[str]]) -> dict:
+    info = {**(full.get("team_info") or {}), "team_id": team_id}
+    open_now = settings.team_budget_windows.occurrence(clock())
+    alias = info.get("team_alias") or team_id
+    return {
+        "team_id": team_id,
+        "team_alias": info.get("team_alias"),
+        "path": path or [alias],
+        "members": len(_members(full)),
+        "open_window": open_now[0].id if open_now else None,
+        "open_cap": caps(overrides(info), team_id)[open_now[0].id] if open_now else None,
+        "has_split": split_state.split(info) is not None,
+    }
+
+
 @router.get("/window-split/teams")
 async def my_split_teams(actor: Annotated[ApiActor, Depends(get_api_actor)]):
-    """Teams the signed-in user leads (LiteLLM team admin role)."""
+    """Teams the signed-in user may split: LiteLLM team admin roles and organization ownership."""
     if settings.team_budget_windows is None or actor.proof_key:
         return {"teams": []}
-    teams = []
-    for team_id in sorted(set(await litellm.list_user_team_ids(actor.user.user_id))):
-        full = await upstream.team_info(team_id)
-        if _leads(full, actor.user.user_id):
-            teams.append({"team_id": team_id, "team_alias": (full.get("team_info") or {}).get("team_alias")})
-    return {"teams": teams}
+    paths = await owned(actor)
+    candidates = sorted(set(await litellm.list_user_team_ids(actor.user.user_id)) | set(paths))
+    semaphore = asyncio.Semaphore(5)
+
+    async def read(team_id: str) -> tuple[str, Optional[dict]]:
+        async with semaphore:
+            try:
+                return team_id, await upstream.team_info(team_id)
+            except HTTPException:
+                return team_id, None  # An unreachable team is left out, not fatal.
+
+    rows = []
+    for team_id, full in await asyncio.gather(*(read(team_id) for team_id in candidates)):
+        if full and isinstance(full.get("team_info"), dict) and (team_id in paths or _leads(full, actor.user.user_id)):
+            rows.append(_row(team_id, full, paths.get(team_id)))
+    return {"teams": sorted(rows, key=lambda row: [name.casefold() for name in row["path"]])}
 
 
 @router.get("/teams/{team_id}/window-split")

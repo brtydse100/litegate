@@ -18,9 +18,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   LiteGate enforces the windows on stock LiteLLM by setting each team's
   `max_budget` at every window edge; a team's own budget and reset period are
   managed by the windows while they are on.
-- Team leaders (LiteLLM team admins) split each budget window among their
-  members on a new **My team** page, and administrators from **Member split**
-  on the Teams page. Splits are percentages of the window or dollar amounts,
+- Team leaders split each budget window among their members on a new
+  **My teams** page: LiteLLM team admins for their team, and organization team
+  owners for every team in their scope, listed with sub-teams under their
+  parent. Administrators use **Member split** on the Teams page. While windows
+  are on, the Organization page shows members' budgets read-only with a link
+  to the team's split. Splits are percentages of the window or dollar amounts,
   for every window or per window; empty members get an equal share and the
   total may exceed the window, which still caps the team. LiteGate sets each
   member's LiteLLM team-member budget at every window edge. **Reset to equal

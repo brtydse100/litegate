@@ -176,9 +176,15 @@ returns the schedule without caps as `team_budget_windows`; its `timezone` is
 as configured (for example `UTC+2`) and `zone` is the IANA zone LiteGate uses
 (`Etc/GMT-2`).
 
-Member splits (nightly) are for LiteLLM team admins of that team and LiteGate
-administrators; LiteLLM-key identities other than administrators get `403`.
-`GET /api/v1/window-split/teams` lists the teams the caller leads.
+Member splits (nightly) are for LiteLLM team admins of that team, organization
+team owners for every team in their scope, and LiteGate administrators;
+LiteLLM-key identities other than administrators get `403`.
+`GET /api/v1/window-split/teams` lists the teams the caller manages, each with
+`team_id`, `team_alias`, `path` (organization path from the owner's group),
+`members`, `open_window`, `open_cap` and `has_split`, sorted by path. While
+windows are on, `GET /api/v1/organization/budgets` reports each group's
+`member_budgets_in` (`my-teams` or `member-split`) and `team_id`, members get
+`can_edit: false`, and the member override `PATCH` returns `409`.
 `GET /api/v1/teams/{team_id}/window-split` returns `split` (`{mode, default,
 windows}` or null), `members`, each window with its `cap`, `allowances` (per
 window and member; null is no limit), `open_window`, `actor_user_id` and

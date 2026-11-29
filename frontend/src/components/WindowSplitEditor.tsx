@@ -90,6 +90,8 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
   const [confirmReset, setConfirmReset] = useState(false);
   const done = (next: TeamWindowSplitView) => {
     client.setQueryData(["window-split", teamId], next);
+    // The team list shows which teams have a split.
+    void client.invalidateQueries({ queryKey: ["window-split-teams"] });
     setDraft(null);
     setConfirmReset(false);
   };

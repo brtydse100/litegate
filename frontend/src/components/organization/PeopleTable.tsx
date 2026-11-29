@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Users } from "lucide-react";
+import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import type { BudgetGroup, BudgetUser, BudgetView } from "../../types/budgets";
 import EmailAddress from "../EmailAddress";
@@ -119,7 +120,9 @@ export default function PeopleTable({
                   ? ` ${budgets.capability.reasons.join(" ")}`
                   : ""
               }`}{" "}
-          Leave an allowance empty for an equal share of the team's budget.
+          {budgets.groups.some((group) => group.member_budgets_in)
+            ? "Budget windows are on: members' budgets are set per window, not here."
+            : "Leave an allowance empty for an equal share of the team's budget."}
         </p>
       )}
       {allocationErrors.map((group) => (
@@ -252,6 +255,19 @@ export default function PeopleTable({
                                 Save
                               </button>
                             </form>
+                          ) : plan.group.member_budgets_in ? (
+                            <Link
+                              to={
+                                plan.group.member_budgets_in === "member-split"
+                                  ? "/teams"
+                                  : `/my-teams?team=${encodeURIComponent(plan.group.team_id ?? "")}`
+                              }
+                              className="mt-1 inline-block font-medium text-blue-ink hover:underline"
+                            >
+                              {plan.group.member_budgets_in === "member-split"
+                                ? "Set per window in Member split (Teams)"
+                                : "Set per window in My teams"}
+                            </Link>
                           ) : (
                             <p className="mt-1 text-ink-4">
                               Set by a parent team or a system administrator

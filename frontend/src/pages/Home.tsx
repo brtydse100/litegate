@@ -25,7 +25,7 @@ const AdminUsers = lazy(() => import("../components/AdminUsers"));
 const AdminTeams = lazy(() => import("../components/AdminTeams"));
 const PersonalAnalytics = lazy(() => import("../components/PersonalAnalytics"));
 const AdminOrganization = lazy(() => import("../components/AdminOrganization"));
-const MyTeam = lazy(() => import("../components/MyTeam"));
+const MyTeams = lazy(() => import("../components/MyTeams"));
 import {
   AdminSidebar,
   BrandMark,
@@ -194,7 +194,7 @@ export default function Home() {
   )
     return <LoadingPage label="Checking organization access…" />;
   if (
-    section === "/my-team" &&
+    section === "/my-teams" &&
     (portal.isPending ||
       (!!config?.team_budget_windows && splitTeams.isPending))
   )
@@ -215,7 +215,7 @@ export default function Home() {
     "/status",
     "/audit",
     ...(analyticsEnabled ? ["/analytics"] : []),
-    ...(leadsTeam ? ["/my-team"] : []),
+    ...(leadsTeam ? ["/my-teams"] : []),
   ]);
   if (location.pathname === "/") return <Navigate to="/my-key" replace />;
   if (
@@ -223,7 +223,7 @@ export default function Home() {
       section !== "/my-key" &&
       !(section === "/analytics" && analyticsEnabled) &&
       !(section === "/organization" && canViewOrganization) &&
-      !(section === "/my-team" && leadsTeam)) ||
+      !(section === "/my-teams" && leadsTeam)) ||
     (isAdmin && section !== "/my-key" && !adminSections.has(section))
   ) {
     return <Navigate to="/my-key" replace />;
@@ -446,8 +446,8 @@ export default function Home() {
             >
               {demoSwitch}
               {leadsTeam && (
-                <Link to="/my-team" className={topLink}>
-                  My team
+                <Link to="/my-teams" className={topLink}>
+                  My teams
                 </Link>
               )}
               {analyticsEnabled &&
@@ -507,7 +507,7 @@ export default function Home() {
           ? [{ to: "/organization", label: "Organization", icon: LayoutGrid }]
           : []),
         ...(leadsTeam
-          ? [{ to: "/my-team", label: "My team", icon: UsersRound }]
+          ? [{ to: "/my-teams", label: "My teams", icon: UsersRound }]
           : []),
         ...(isAdmin
           ? [
@@ -572,8 +572,8 @@ export default function Home() {
               </div>
             ) : (
               <div className="mx-auto w-full max-w-6xl px-4 py-7 sm:px-8">
-                {section === "/my-team" && leadsTeam ? (
-                  <MyTeam />
+                {section === "/my-teams" && leadsTeam ? (
+                  <MyTeams />
                 ) : section === "/users" && isAdmin ? (
                   <AdminUsers localUsersEnabled={localUsersEnabled} />
                 ) : section === "/teams" && isAdmin ? (

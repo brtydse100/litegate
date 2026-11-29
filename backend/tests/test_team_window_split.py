@@ -199,7 +199,9 @@ async def test_only_team_admins_and_litegate_admins_manage_a_split(api):
         await routes.get_split("t", actor("a"))
     assert denied.value.status_code == 403
     assert (await routes.get_split("t", actor("root", role="admin")))["split"] is None
-    assert (await routes.my_split_teams(actor()))["teams"] == [{"team_id": "t", "team_alias": None}]
+    assert (await routes.my_split_teams(actor()))["teams"] == [
+        {"team_id": "t", "team_alias": None, "path": ["t"], "members": 3, "open_window": "morning", "open_cap": 100, "has_split": False}
+    ]
     assert (await routes.my_split_teams(actor("a")))["teams"] == []
 
 
@@ -245,3 +247,53 @@ def test_a_split_team_drops_hierarchy_key_caps():
     assert key_policy.key_policy(node) == {"team_id": "t", "max_budget": 20, "budget_duration": "30d"}
     split_state.remember("t", percent())
     assert key_policy.key_policy(node) == {"team_id": "t", "max_budget": None, "budget_duration": None}
+
+
+@pytest.fixture
+def owner_tree(monkeypatch):
+    from app.organization import OrganizationHierarchy
+    from app.services import organization_access
+
+    tree = OrganizationHierarchy.model_validate(
+        {
+            "levels": [
+                {"name": "Division", "groups": [{"members": [{"name": "Eng", "litellmTeamId": "eng"}]}]},
+                {"name": "Team", "groups": [{"parent": "Eng", "members": [{"name": "Platform", "litellmTeamId": "t"}]}]},
+            ]
+        }
+    )
+    monkeypatch.setattr(settings, "organization_hierarchy", tree)
+    eng = next(node for node in tree.nodes.values() if node.team_id == "eng")
+    scope = organization_access.OrganizationScope(roots=(eng.id,))
+    monkeypatch.setattr(organization_access, "resolve_scope", AsyncMock(return_value=scope))
+    return tree
+
+
+@pytest.mark.asyncio
+async def test_a_team_owner_splits_every_team_in_their_scope(api, owner_tree, monkeypatch):
+    # The owner is not an admin of the sub-team in LiteLLM, nor even a member.
+    monkeypatch.setattr(litellm, "list_user_team_ids", AsyncMock(return_value=[]))
+    owner = actor("owner")
+    teams = (await routes.my_split_teams(owner))["teams"]
+    assert [(team["team_id"], team["path"]) for team in teams] == [("eng", ["Eng"]), ("t", ["Eng", "Platform"])]
+    view = await routes.put_split("t", routes.SplitRequest(mode="percent", default={"a": 100}), owner)
+    assert view["allowances"]["morning"]["a"] == 100.0
+
+
+@pytest.mark.asyncio
+async def test_the_organization_page_defers_member_budgets_to_the_window_split(monkeypatch, owner_tree):
+    from app.routers import budgets
+    from app.services import organization_access
+
+    monkeypatch.setattr(settings, "hierarchical_budgets_enabled", True)
+    monkeypatch.setattr(budgets.native, "capabilities", AsyncMock(return_value={"supported": False, "version": None, "reasons": []}))
+    owner = actor("owner")
+    view = await budgets.budget_view(owner)
+    assert {group["member_budgets_in"] for group in view["groups"]} == {"my-teams"}
+    with pytest.raises(HTTPException) as refused:
+        await budgets.edit_override(view["groups"][1]["id"], "a", budgets.UserEdit(revision=0, amount=5), owner)
+    assert refused.value.status_code == 409
+    monkeypatch.setattr(organization_access, "resolve_scope", AsyncMock(return_value=organization_access.GLOBAL_SCOPE))
+    assert {group["member_budgets_in"] for group in (await budgets.budget_view(actor("root", role="admin")))["groups"]} == {"member-split"}
+    monkeypatch.setattr(settings, "team_budget_windows", None)
+    assert {group["member_budgets_in"] for group in (await budgets.budget_view(owner))["groups"]} == {None}

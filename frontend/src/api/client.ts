@@ -336,7 +336,7 @@ export const api = {
     ),
 
   windowSplitTeams: () =>
-    request<{ teams: { team_id: string; team_alias: string | null }[] }>(
+    request<{ teams: import("../types").WindowSplitTeam[] }>(
       "/v1/window-split/teams",
     ),
 

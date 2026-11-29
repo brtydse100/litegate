@@ -484,9 +484,13 @@ LiteGate enforces the windows on any LiteLLM version, through the team
 
 #### Member splits
 
-A team leader (anyone with the `admin` role on the LiteLLM team) splits each
-window's team budget among the team's members on the **My team** page.
-Administrators open the same editor from **Member split** on the Teams page.
+Team leaders split each window's team budget among a team's members on the
+**My teams** page: anyone with the `admin` role on a LiteLLM team, and
+organization team owners for every team in their scope (their group and all
+sub-teams). The page lists every team they manage, sub-teams under their
+parent, with each team's members, the open window's budget and whether it has
+a split; opening a team shows its editor. Administrators open the same editor
+from **Member split** on the Teams page.
 
 - A split is in **percent of the window** or **dollar amounts**. A percent
   follows each window's size (60% of a $100 window is $60, of a $50 window
@@ -510,6 +514,10 @@ Administrators open the same editor from **Member split** on the Teams page.
   team's metadata as `litegate_window_split`, the per-window starts as
   `litegate_window_members`. Saves and resets are audited as
   `team.window_split_updated` and `team.window_split_reset`.
+- While windows are on, the Organization page no longer edits members'
+  budgets: each member's allowance is shown read-only with a link to that
+  team in My teams (Member split for administrators), and the override
+  endpoint returns `409`.
 - On a team with a split, the split replaces organization per-person key caps:
   managed keys in that team are left without their own `max_budget`, and
   LiteGate stops clearing team-member budgets there.

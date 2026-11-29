@@ -142,6 +142,16 @@ function scoped<T extends ScopedGroup>(group: T): T {
   };
 }
 
+/** The demo user for member splits: owners manage every team in their scope. */
+function splitActor() {
+  const admin = demoUser.role === "admin";
+  const owned: Record<string, string[]> = {};
+  if (!admin && demoOwnerOf)
+    for (const group of organizationOverview().groups)
+      if (inOwnedScope(group)) owned[group.team_id] = scoped(group).path;
+  return { userId: demoUser.user_id, admin, owned };
+}
+
 let users: LocalUser[] = [
   {
     username: "contractor",
@@ -308,6 +318,8 @@ function budgetRoute(
     admin: demoUser.role === "admin",
     userId: demoUser.user_id,
     allows: (id) => inOwnedScope(groupById(id)),
+    // The demo always has budget windows (demoBudgetWindows).
+    windows: true,
   };
   const view = (data: ReturnType<typeof budgetView>) => ({
     ...data,
@@ -774,17 +786,16 @@ async function mockResponse(request: Request): Promise<Response> {
     });
   }
   if (path === "/api/v1/window-split/teams")
-    return json(demoSplitTeams(teams, demoUser.user_id));
+    return json(demoSplitTeams(teams, splitActor()));
   if (path.startsWith("/api/v1/teams/") && path.includes("/window-split")) {
     const team = teams.find(
       (item) => item.team_id === decodeURIComponent(path.split("/")[4]),
     );
-    const admin = demoUser.role === "admin";
     const result = path.endsWith("/reset")
-      ? demoResetSplit(team, demoUser.user_id, admin)
+      ? demoResetSplit(team, splitActor())
       : method === "PUT"
-        ? demoSaveSplit(team, demoUser.user_id, admin, await body(request))
-        : demoSplitView(team, demoUser.user_id, admin);
+        ? demoSaveSplit(team, splitActor(), await body(request))
+        : demoSplitView(team, splitActor());
     return json(result.body, result.status);
   }
   if (path === "/api/v1/budget-windows") return json(demoAdminBudgetWindows);
