@@ -335,6 +335,28 @@ export const api = {
       `/v1/teams/${encodeURIComponent(teamId)}/budget-windows`,
     ),
 
+  windowSplitTeams: () =>
+    request<{ teams: { team_id: string; team_alias: string | null }[] }>(
+      "/v1/window-split/teams",
+    ),
+
+  teamWindowSplit: (teamId: string) =>
+    request<import("../types").TeamWindowSplitView>(
+      `/v1/teams/${encodeURIComponent(teamId)}/window-split`,
+    ),
+
+  saveWindowSplit: (teamId: string, split: import("../types").WindowSplit) =>
+    request<import("../types").TeamWindowSplitView>(
+      `/v1/teams/${encodeURIComponent(teamId)}/window-split`,
+      { method: "PUT", body: JSON.stringify(split) },
+    ),
+
+  resetWindowSplit: (teamId: string) =>
+    request<import("../types").TeamWindowSplitView>(
+      `/v1/teams/${encodeURIComponent(teamId)}/window-split/reset`,
+      { method: "POST" },
+    ),
+
   deleteTeam: (teamId: string) =>
     request<{ deleted: boolean; team_id: string }>(
       `/v1/teams/${encodeURIComponent(teamId)}`,

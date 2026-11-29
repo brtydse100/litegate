@@ -7,10 +7,13 @@ from fastapi import HTTPException
 from app.config import settings
 from app.services.team_window_policy import policy_mismatch, team_policy
 from app.organization import OrganizationNode, MembershipConflict
-from app.services import budget_enforcement, litellm, organization_client as upstream, organization_store as store
+from app.services import budget_enforcement, litellm, organization_client as upstream, organization_store as store, team_window_split
 
 
 def key_policy(node: OrganizationNode) -> dict:
+    if team_window_split.replaces_key_caps(node.team_id):
+        # A leader's window split limits this team's members; keys stay uncapped.
+        return {"team_id": node.team_id, "max_budget": None, "budget_duration": None}
     return {"team_id": node.team_id, "max_budget": node.per_user, "budget_duration": node.duration}
 
 

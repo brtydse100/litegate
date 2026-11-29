@@ -8,6 +8,12 @@ import {
   demoWindowUsage,
 } from "./budgetWindows";
 import {
+  demoResetSplit,
+  demoSaveSplit,
+  demoSplitTeams,
+  demoSplitView,
+} from "./windowSplit";
+import {
   organizationOverview,
   organizationChildren,
   organizationGroup,
@@ -183,6 +189,8 @@ let teams: TeamInfo[] = [
     members_with_roles: [
       { user_id: "demo-admin", user_email: "alex@example.com", role: "admin" },
       { user_id: "priya", user_email: "priya@example.com", role: "user" },
+      { user_id: "noa", user_email: "noa@example.com", role: "user" },
+      { user_id: "lee", user_email: "lee@example.com", role: "user" },
     ],
     mapped_groups: ["engineering-platform"],
     default_key_team: true,
@@ -764,6 +772,20 @@ async function mockResponse(request: Request): Promise<Response> {
       keys_moved: 1,
       destination_membership_existed: false,
     });
+  }
+  if (path === "/api/v1/window-split/teams")
+    return json(demoSplitTeams(teams, demoUser.user_id));
+  if (path.startsWith("/api/v1/teams/") && path.includes("/window-split")) {
+    const team = teams.find(
+      (item) => item.team_id === decodeURIComponent(path.split("/")[4]),
+    );
+    const admin = demoUser.role === "admin";
+    const result = path.endsWith("/reset")
+      ? demoResetSplit(team, demoUser.user_id, admin)
+      : method === "PUT"
+        ? demoSaveSplit(team, demoUser.user_id, admin, await body(request))
+        : demoSplitView(team, demoUser.user_id, admin);
+    return json(result.body, result.status);
   }
   if (path === "/api/v1/budget-windows") return json(demoAdminBudgetWindows);
   if (path.startsWith("/api/v1/teams/") && path.endsWith("/budget-windows")) {

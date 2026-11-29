@@ -78,3 +78,41 @@ async def test_native_zero_and_parallel_multi_key_budget_contract():
             async with httpx.AsyncClient(base_url=settings.litellm_url, headers=headers(), timeout=30) as client:
                 response = await client.post("/user/delete", json={"user_ids": [user]})
                 response.raise_for_status()
+
+
+@pytest.mark.asyncio
+async def test_window_member_budget_moves_without_resetting_spend():
+    """The window split's contract: start + allowance blocks across keys, and moving it keeps spend."""
+    suffix = uuid4().hex[:12]
+    user, team = f"window-{suffix}", f"window-team-{suffix}"
+    keys = []
+    try:
+        await upstream.request("POST", "/user/new", payload={"user_id": user, "user_email": f"{user}@example.invalid"})
+        await upstream.request("POST", "/team/new", payload={"team_id": team})
+        await upstream.request("POST", "/team/member_add", payload={"team_id": team, "member": {"role": "user", "user_id": user}})
+        for _ in range(2):
+            keys.append((await upstream.request("POST", "/key/generate", payload={"user_id": user, "team_id": team}))["key"])
+        async with httpx.AsyncClient(base_url=settings.litellm_url, timeout=30) as client:
+
+            async def infer(key):
+                return await client.post(
+                    "/chat/completions",
+                    headers={"Authorization": f"Bearer {key}"},
+                    json={"model": "litegate-integration-mock", "messages": [{"role": "user", "content": "Hello"}], "max_tokens": 10},
+                )
+
+            assert (await infer(keys[0])).status_code == 200
+            spend = upstream.membership(await upstream.team_info(team), user)["spend"]
+            # A window opens: the member gets nothing beyond what they spent.
+            await upstream.request("POST", "/team/member_update", payload={"team_id": team, "user_id": user, "max_budget_in_team": spend})
+            assert all((await infer(key)).status_code == 422 for key in keys)
+            assert upstream.membership(await upstream.team_info(team), user)["spend"] == spend
+            # The next window gives a fresh allowance on top of the same spend.
+            await upstream.request("POST", "/team/member_update", payload={"team_id": team, "user_id": user, "max_budget_in_team": spend + 1})
+            assert (await infer(keys[1])).status_code == 200
+    finally:
+        if keys:
+            await upstream.request("POST", "/key/delete", payload={"keys": keys})
+        await upstream.request("POST", "/team/delete", payload={"team_ids": [team]})
+        async with httpx.AsyncClient(base_url=settings.litellm_url, headers=headers(), timeout=30) as client:
+            await client.post("/user/delete", json={"user_ids": [user]})

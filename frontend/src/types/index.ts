@@ -259,6 +259,30 @@ export interface TeamBudgetWindowUsage {
   })[];
 }
 
+/** A team leader's split of each budget window among members. */
+export interface WindowSplit {
+  mode: "percent" | "dollars";
+  /** Used in every window without its own split. Missing members get an equal share. */
+  default: Record<string, number>;
+  /** Per window id: replaces the default in that window. */
+  windows: Record<string, Record<string, number>>;
+}
+
+export interface TeamWindowSplitView {
+  team_id: string;
+  team_alias: string | null;
+  /** Null until a leader saves one: then only the team cap applies. */
+  split: WindowSplit | null;
+  members: { user_id: string; email: string; role: string }[];
+  windows: (BudgetWindow & { cap: number | null })[];
+  /** Per window id and member: the limit, or null for no limit. */
+  allowances: Record<string, Record<string, number | null>>;
+  open_window: string | null;
+  actor_user_id: string;
+  /** LiteGate admins may raise their own budget; team admins may not. */
+  can_edit_own: boolean;
+}
+
 export interface TeamMemberMovePayload {
   user_id: string;
   destination_team_id: string;

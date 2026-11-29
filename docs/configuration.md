@@ -482,6 +482,40 @@ LiteGate enforces the windows on any LiteLLM version, through the team
 - LiteGate runs the window timer in its own process, so run one replica (as
   production already requires).
 
+#### Member splits
+
+A team leader (anyone with the `admin` role on the LiteLLM team) splits each
+window's team budget among the team's members on the **My team** page.
+Administrators open the same editor from **Member split** on the Teams page.
+
+- A split is in **percent of the window** or **dollar amounts**. A percent
+  follows each window's size (60% of a $100 window is $60, of a $50 window
+  $30). Switching between them clears the amounts.
+- One split applies to **every window**; a window can have **its own split**
+  that replaces it there. Members left empty get an equal share
+  (window budget ÷ members).
+- Splits may add up to more than the window budget. The team's window cap still
+  applies, so once the team reaches it nobody on the team can spend until the
+  next window. Unlimited windows and the time between windows have no member
+  limits.
+- Until a leader saves a split, only the team's window cap applies. **Reset to
+  equal split** clears every amount, per-window splits included, so each member
+  gets an equal share.
+- Leaders cannot raise their own limit in any window, including through a
+  reset; LiteGate administrators can.
+- Each member's limit is a LiteLLM team-member budget (`max_budget_in_team`),
+  shared by all their keys in that team. At every window edge LiteGate records
+  each member's team spend and sets their limit to that spend plus their
+  allowance, so a restart never refills a window. The split is stored in the
+  team's metadata as `litegate_window_split`, the per-window starts as
+  `litegate_window_members`. Saves and resets are audited as
+  `team.window_split_updated` and `team.window_split_reset`.
+- On a team with a split, the split replaces organization per-person key caps:
+  managed keys in that team are left without their own `max_budget`, and
+  LiteGate stops clearing team-member budgets there.
+- Like team caps, a member limit can be passed by requests already in flight
+  when it is reached.
+
 This setting is in nightly `dev-*` images only.
 
 ## Portal integration settings

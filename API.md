@@ -175,6 +175,19 @@ window's `max_budget`, `source` (`config` or `custom`), `locked` (set by
 returns the schedule without caps as `team_budget_windows`; its `timezone` is
 as configured (for example `UTC+2`) and `zone` is the IANA zone LiteGate uses
 (`Etc/GMT-2`).
+
+Member splits (nightly) are for LiteLLM team admins of that team and LiteGate
+administrators; LiteLLM-key identities other than administrators get `403`.
+`GET /api/v1/window-split/teams` lists the teams the caller leads.
+`GET /api/v1/teams/{team_id}/window-split` returns `split` (`{mode, default,
+windows}` or null), `members`, each window with its `cap`, `allowances` (per
+window and member; null is no limit), `open_window`, `actor_user_id` and
+`can_edit_own`. `PUT` with `{mode: "percent" | "dollars", default, windows}`
+saves a split and applies the open window at once; percentages above 100,
+negative amounts, unknown windows and non-members return `422`, and a team
+admin raising their own limit in any window returns `403`.
+`POST /api/v1/teams/{team_id}/window-split/reset` clears every amount so each
+member gets an equal share (same `403` rule). Both are audited.
 Bulk-key budget or team changes report per-item failures for managed keys.
 Personal `/api/keys` responses can add `organization_managed`, `user_budget`,
 `user_spend`, `user_budget_available`, `organization_path`, and `policy_error`.
