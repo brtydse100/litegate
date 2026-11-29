@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from app.config import settings
 from app.services.team_window_policy import policy_mismatch
 from app.services import litellm, litellm_snapshot, organization_client as upstream, organization_discovery as discovery
-from app.services import organization_members as members
+from app.services import organization_members as members, team_window_split
 from app.services.organization_access import GLOBAL_SCOPE, OrganizationScope
 
 _usage_cache: dict[tuple, tuple[float, list[dict]]] = {}
@@ -218,6 +218,8 @@ async def users(node_id: str | list[str] | None, page: int, size: int, scope: Or
                 "email": identity["email"],
                 "path": scope.path(node),
                 "per_user": node.per_user,
+                # A team's window split replaces this per-key allowance (nightly).
+                "window_split": team_window_split.replaces_key_caps(node.team_id),
                 "duration": node.duration,
                 "budget_spend": litellm.total_key_spend(keys) if keys is not None else None,
                 "sync_error": (

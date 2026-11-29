@@ -24,7 +24,7 @@ import type {
   ModelSelection,
 } from "../types";
 import TeamMembersDialog from "./TeamMembersDialog";
-import { WindowSplitDialog } from "./MyTeams";
+import WindowSplitDialog from "./WindowSplitDialog";
 import DismissibleMessage from "./DismissibleMessage";
 import { Callout, PageHeader, Pill, UsageBar } from "./Page";
 import {

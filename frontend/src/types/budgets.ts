@@ -27,8 +27,8 @@ export interface BudgetGroup {
   per_user_config: number | null;
   per_user_override: number | null;
   can_edit_per_user: boolean;
-  /** While budget windows are on, member budgets are set per window there. */
-  member_budgets_in?: "my-teams" | "member-split" | null;
+  /** "window-split" while budget windows are on: members are split per window instead. */
+  member_budgets_in?: "window-split" | null;
   team_id?: string;
   users: BudgetUser[];
 }

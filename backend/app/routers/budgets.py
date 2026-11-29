@@ -44,14 +44,9 @@ def _can_edit_envelope(node, scope):
 
 
 def _split_page(scope) -> str | None:
-    """Where member budgets are set while budget windows are on, else None.
-
-    Everyone who sees a group here can split its windows: administrators in
-    Member split, team owners (for every group in their scope) in My teams.
-    """
-    if settings.team_budget_windows is None:
-        return None
-    return "member-split" if scope.global_admin else "my-teams"
+    """``window-split`` while budget windows are on: members' budgets are then
+    set per window in each team's split, not as overrides here."""
+    return None if settings.team_budget_windows is None else "window-split"
 
 
 def _view(state, scope, actor):
@@ -171,7 +166,7 @@ async def edit_override(node_id: str, user_id: str, body: UserEdit, actor: ApiAc
     scope = await _scope(actor)
     _node(node_id, scope)
     if _split_page(scope) is not None:
-        raise HTTPException(409, "Budget windows are on: set this member's budget per window in My teams")
+        raise HTTPException(409, "Budget windows are on: set this member's budget per window in the team's split")
     amount = allocation.units(body.amount) if body.amount is not None else None
 
     def change(state, members):

@@ -159,14 +159,3 @@ def targets(info: dict, now: datetime, saved: Optional[dict], caps: dict[str, Op
         starts[user] = spend if start is None or spend < start else start
         result[user] = starts[user] + allowance(saved, caps[window.id], window.id, user, len(members))
     return result, {"window": window.id, "opened_at": opened_at, "start": starts}
-
-
-def own_raised(before: Optional[dict], after: Optional[dict], caps: dict[str, Optional[float]], members: list[str], user: str) -> bool:
-    """Whether a change gives ``user`` a higher limit in any window (no limit is the highest)."""
-    for name, cap in caps.items():
-        old = allowance(before, cap, name, user, len(members))
-        new = allowance(after, cap, name, user, len(members))
-        old, new = math.inf if old is None else old, math.inf if new is None else new
-        if new > old + 1e-9:
-            return True
-    return False

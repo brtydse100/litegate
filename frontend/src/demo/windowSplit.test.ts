@@ -1,9 +1,9 @@
 import { beforeEach, expect, it } from "vitest";
 import type { TeamInfo } from "../types";
 import {
+  demoHasSplit,
   demoResetSplit,
   demoSaveSplit,
-  demoSplitTeams,
   demoSplitView,
   resetDemoWindowSplits,
   type SplitActor,
@@ -17,48 +17,36 @@ const team = {
     { user_id: "a", user_email: "a@example.com", role: "user" },
   ],
 } as TeamInfo;
-const sub = {
-  team_id: "sub",
-  team_alias: "Sub",
-  members_with_roles: [{ user_id: "a", role: "user" }],
-} as TeamInfo;
 
-const leader: SplitActor = { userId: "lead", admin: false, owned: {} };
-const member: SplitActor = { userId: "a", admin: false, owned: {} };
-const admin: SplitActor = { userId: "root", admin: true, owned: {} };
-const owner: SplitActor = {
-  userId: "owner",
-  admin: false,
-  owned: { t: ["Team"], sub: ["Team", "Sub"] },
-};
+const leader: SplitActor = { userId: "lead", admin: false, owned: [] };
+const member: SplitActor = { userId: "a", admin: false, owned: [] };
+const memberOwner: SplitActor = { userId: "a", admin: false, owned: ["t"] };
+const parentOwner: SplitActor = { userId: "boss", admin: false, owned: ["t"] };
+const admin: SplitActor = { userId: "a", admin: true, owned: [] };
 
 beforeEach(resetDemoWindowSplits);
 
-it("lists and opens the teams a user leads or owns", () => {
-  expect(
-    demoSplitTeams([team, sub], leader).teams.map((row) => row.team_id),
-  ).toEqual(["t"]);
-  expect(demoSplitTeams([team, sub], member).teams).toEqual([]);
-  const owned = demoSplitTeams([sub, team], owner).teams;
-  expect(owned.map((row) => row.path)).toEqual([["Team"], ["Team", "Sub"]]);
-  expect(owned[1]).toMatchObject({ members: 1, has_split: false });
+const canEdit = (actor: SplitActor) =>
+  (demoSplitView(team, actor).body as { can_edit: boolean }).can_edit;
+
+it("lets parent owners and admins edit, and shows a member's own team read-only", () => {
   expect(demoSplitView(team, member).status).toBe(403);
-  expect(demoSplitView(sub, owner).status).toBe(200);
-  expect(demoSplitView(team, admin).status).toBe(200);
+  expect(canEdit(leader)).toBe(false);
+  expect(canEdit(memberOwner)).toBe(false);
+  expect(canEdit(parentOwner)).toBe(true);
+  expect(canEdit(admin)).toBe(true);
+  expect(demoSaveSplit(team, leader, { mode: "percent" }).status).toBe(403);
+  expect(demoResetSplit(team, memberOwner).status).toBe(403);
 });
 
-it("follows the backend's rules for leaders", () => {
+it("follows the backend's validation and reset", () => {
   const save = (payload: Record<string, unknown>) =>
-    demoSaveSplit(team, leader, payload).status;
+    demoSaveSplit(team, parentOwner, payload).status;
   expect(save({ mode: "percent", default: { a: 101 } })).toBe(422);
   expect(save({ mode: "percent", default: { zed: 10 } })).toBe(422);
-  expect(save({ mode: "percent", default: { a: 100, lead: 10 } })).toBe(200);
-  expect(demoSplitTeams([team], leader).teams[0].has_split).toBe(true);
-  expect(save({ mode: "percent", default: { a: 100, lead: 90 } })).toBe(403);
-  // Reset would raise the leader's own lowered share.
-  expect(demoResetSplit(team, leader).status).toBe(403);
-  const reset = demoResetSplit(team, admin);
-  expect(reset.status).toBe(200);
+  expect(save({ mode: "percent", default: { a: 100 } })).toBe(200);
+  expect(demoHasSplit("t")).toBe(true);
+  const reset = demoResetSplit(team, parentOwner);
   expect((reset.body as { split: unknown }).split).toEqual({
     mode: "percent",
     default: {},

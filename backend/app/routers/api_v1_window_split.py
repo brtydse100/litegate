@@ -1,11 +1,11 @@
-"""Team leaders split each budget window among their team's members (nightly).
+"""Each budget window's team cap split among the team's members (nightly).
 
-Leaders are LiteLLM team admins of a team and organization team owners for
-every team in their scope (their group and all sub-teams); LiteGate
-administrators manage every team.
+The split is edited from a level above the team: LiteGate administrators edit
+every team, and organization team owners edit the teams in their scope (their
+group and all sub-teams) that they are not members of. Owners and LiteLLM team
+admins who belong to a team see its split read-only.
 """
 
-import asyncio
 from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path
@@ -43,21 +43,21 @@ def _leads(full: dict, user_id: str) -> bool:
     return any(member["user_id"] == user_id and member.get("role") == "admin" for member in _members(full))
 
 
-async def owned(actor: ApiActor) -> dict[str, list[str]]:
-    """Organization teams a team owner manages, by LiteLLM team ID, with their paths."""
+async def owned(actor: ApiActor) -> set[str]:
+    """LiteLLM team IDs of the organization groups a team owner manages."""
     if actor.is_admin or not settings.organization_hierarchy.levels:
-        return {}
+        return set()
     try:
         scope = await organization_access.resolve_scope(actor)
     except HTTPException as exc:
         if exc.status_code != 403:
             raise
-        return {}
-    return {node.team_id: scope.path(node) for node in settings.organization_hierarchy.nodes.values() if scope.allows(node)}
+        return set()
+    return {node.team_id for node in settings.organization_hierarchy.nodes.values() if scope.allows(node)}
 
 
-async def _team(team_id: str, actor: ApiActor) -> tuple[dict, dict]:
-    """The team's full ``/team/info`` and record, for the people who may split it."""
+async def _team(team_id: str, actor: ApiActor) -> tuple[dict, dict, bool]:
+    """The team's full ``/team/info``, its record and whether the actor may edit its split."""
     _windows_on()
     if actor.proof_key and not actor.is_admin:
         raise HTTPException(status_code=403, detail="Sign in to the portal to manage your team's budget split")
@@ -65,12 +65,16 @@ async def _team(team_id: str, actor: ApiActor) -> tuple[dict, dict]:
     info = full.get("team_info")
     if not isinstance(info, dict):
         raise HTTPException(status_code=404, detail="Team not found")
-    if not actor.is_admin and not _leads(full, actor.user.user_id) and team_id not in await owned(actor):
+    user = actor.user.user_id
+    member = user in split_state.roster(full)
+    manages = team_id in await owned(actor)
+    if not actor.is_admin and not manages and not _leads(full, user):
         raise HTTPException(status_code=403, detail="Team admin access required")
-    return full, {**info, "team_id": team_id}
+    # Nobody but an administrator edits a team they belong to.
+    return full, {**info, "team_id": team_id}, actor.is_admin or (manages and not member)
 
 
-def _view(full: dict, team: dict, actor: ApiActor) -> dict:
+def _view(full: dict, team: dict, can_edit: bool, actor: ApiActor) -> dict:
     config = settings.team_budget_windows
     saved = split_state.split(team)
     limits = caps(overrides(team), team["team_id"])
@@ -88,23 +92,24 @@ def _view(full: dict, team: dict, actor: ApiActor) -> dict:
         "allowances": split_state.allowances(saved, limits, members),
         "open_window": open_now[0].id if open_now else None,
         "actor_user_id": actor.user.user_id,
-        "can_edit_own": actor.is_admin,
+        "can_edit": can_edit,
     }
 
 
 async def _save(team_id: str, actor: ApiActor, change, action: str) -> dict:
     """Validate and store a split under the team's lock, then apply it to the open window."""
     async with team_lock(team_id):
-        full, team = await _team(team_id, actor)
+        full, team, can_edit = await _team(team_id, actor)
+        if not can_edit:
+            raise HTTPException(
+                status_code=403, detail="You can't change the split of a team you belong to; a parent team owner or administrator can"
+            )
         before = split_state.split(team)
         after = change(before)
         members = split_state.roster(full)
         strangers = sorted({user for values in (after["default"], *after["windows"].values()) for user in values} - set(members))
         if strangers:
             raise HTTPException(status_code=422, detail=f"Not members of this team: {', '.join(strangers)}")
-        user = actor.user.user_id
-        if not actor.is_admin and user in members and split_state.own_raised(before, after, caps(overrides(team), team_id), members, user):
-            raise HTTPException(status_code=403, detail="A team admin cannot raise their own window budget; ask a LiteGate administrator")
         await litellm.update_team(team_id, {"metadata": {**metadata(team), split_state.SPLIT: after}})
         split_state.remember(team_id, after)
     # Move the members' limits for the open window now rather than at the next edge.
@@ -113,52 +118,12 @@ async def _save(team_id: str, actor: ApiActor, change, action: str) -> dict:
     except HTTPException as exc:
         team_budget_window_sync._logger.warning("Window split for team %s saved; limits retry next minute: %s", team_id, exc.detail)
     await record_audit(actor, action, team_id, details={"mode": after["mode"], "windows": sorted(after["windows"])})
-    full, team = await _team(team_id, actor)
-    return _view(full, team, actor)
-
-
-def _row(team_id: str, full: dict, path: Optional[list[str]]) -> dict:
-    info = {**(full.get("team_info") or {}), "team_id": team_id}
-    open_now = settings.team_budget_windows.occurrence(clock())
-    alias = info.get("team_alias") or team_id
-    return {
-        "team_id": team_id,
-        "team_alias": info.get("team_alias"),
-        "path": path or [alias],
-        "members": len(_members(full)),
-        "open_window": open_now[0].id if open_now else None,
-        "open_cap": caps(overrides(info), team_id)[open_now[0].id] if open_now else None,
-        "has_split": split_state.split(info) is not None,
-    }
-
-
-@router.get("/window-split/teams")
-async def my_split_teams(actor: Annotated[ApiActor, Depends(get_api_actor)]):
-    """Teams the signed-in user may split: LiteLLM team admin roles and organization ownership."""
-    if settings.team_budget_windows is None or actor.proof_key:
-        return {"teams": []}
-    paths = await owned(actor)
-    candidates = sorted(set(await litellm.list_user_team_ids(actor.user.user_id)) | set(paths))
-    semaphore = asyncio.Semaphore(5)
-
-    async def read(team_id: str) -> tuple[str, Optional[dict]]:
-        async with semaphore:
-            try:
-                return team_id, await upstream.team_info(team_id)
-            except HTTPException:
-                return team_id, None  # An unreachable team is left out, not fatal.
-
-    rows = []
-    for team_id, full in await asyncio.gather(*(read(team_id) for team_id in candidates)):
-        if full and isinstance(full.get("team_info"), dict) and (team_id in paths or _leads(full, actor.user.user_id)):
-            rows.append(_row(team_id, full, paths.get(team_id)))
-    return {"teams": sorted(rows, key=lambda row: [name.casefold() for name in row["path"]])}
+    return _view(*await _team(team_id, actor), actor=actor)
 
 
 @router.get("/teams/{team_id}/window-split")
 async def get_split(team_id: TeamId, actor: Annotated[ApiActor, Depends(get_api_actor)]):
-    full, team = await _team(team_id, actor)
-    return _view(full, team, actor)
+    return _view(*await _team(team_id, actor), actor=actor)
 
 
 @router.put("/teams/{team_id}/window-split")

@@ -18,17 +18,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   LiteGate enforces the windows on stock LiteLLM by setting each team's
   `max_budget` at every window edge; a team's own budget and reset period are
   managed by the windows while they are on.
-- Team leaders split each budget window among their members on a new
-  **My teams** page: LiteLLM team admins for their team, and organization team
-  owners for every team in their scope, listed with sub-teams under their
-  parent. Administrators use **Member split** on the Teams page. While windows
-  are on, the Organization page shows members' budgets read-only with a link
-  to the team's split. Splits are percentages of the window or dollar amounts,
-  for every window or per window; empty members get an equal share and the
-  total may exceed the window, which still caps the team. LiteGate sets each
-  member's LiteLLM team-member budget at every window edge. **Reset to equal
-  split** clears the amounts. Leaders cannot raise their own limit. On teams
-  with a split it replaces organization per-person key caps.
+- Each budget window's team budget can be split among the team's members on
+  the Organization page: a team of people shows its split editor directly, and
+  a group with sub-teams lists its teams as collapsed, nested sections. Splits
+  are edited from a level above the team, by organization team owners and
+  administrators; a team's own owners and LiteLLM team admins see it
+  read-only. Administrators also have **Member split** on the Teams page.
+  Splits are percentages of the window or dollar amounts, for every window or
+  per window; empty members get an equal share and the total may exceed the
+  window, which still caps the team, summed up in one collapsible warning.
+  LiteGate sets each member's LiteLLM team-member budget at every window edge.
+  **Reset to equal split** clears the amounts. On teams with a split it
+  replaces organization per-person key caps.
 
 ## [2.23.2] - 2026-11-25
 

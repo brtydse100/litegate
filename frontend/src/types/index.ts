@@ -268,19 +268,6 @@ export interface WindowSplit {
   windows: Record<string, Record<string, number>>;
 }
 
-/** A team the caller may split: they lead it in LiteLLM or own it in the organization. */
-export interface WindowSplitTeam {
-  team_id: string;
-  team_alias: string | null;
-  /** Organization path from the owner's own group, or just the team's name. */
-  path: string[];
-  members: number;
-  open_window: string | null;
-  /** The open window's team budget; null is unlimited or no open window. */
-  open_cap: number | null;
-  has_split: boolean;
-}
-
 export interface TeamWindowSplitView {
   team_id: string;
   team_alias: string | null;
@@ -292,8 +279,8 @@ export interface TeamWindowSplitView {
   allowances: Record<string, Record<string, number | null>>;
   open_window: string | null;
   actor_user_id: string;
-  /** LiteGate admins may raise their own budget; team admins may not. */
-  can_edit_own: boolean;
+  /** False on a team the viewer belongs to: a parent owner or administrator edits it. */
+  can_edit: boolean;
 }
 
 export interface TeamMemberMovePayload {

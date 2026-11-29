@@ -176,22 +176,20 @@ returns the schedule without caps as `team_budget_windows`; its `timezone` is
 as configured (for example `UTC+2`) and `zone` is the IANA zone LiteGate uses
 (`Etc/GMT-2`).
 
-Member splits (nightly) are for LiteLLM team admins of that team, organization
-team owners for every team in their scope, and LiteGate administrators;
-LiteLLM-key identities other than administrators get `403`.
-`GET /api/v1/window-split/teams` lists the teams the caller manages, each with
-`team_id`, `team_alias`, `path` (organization path from the owner's group),
-`members`, `open_window`, `open_cap` and `has_split`, sorted by path. While
-windows are on, `GET /api/v1/organization/budgets` reports each group's
-`member_budgets_in` (`my-teams` or `member-split`) and `team_id`, members get
-`can_edit: false`, and the member override `PATCH` returns `409`.
-`GET /api/v1/teams/{team_id}/window-split` returns `split` (`{mode, default,
-windows}` or null), `members`, each window with its `cap`, `allowances` (per
-window and member; null is no limit), `open_window`, `actor_user_id` and
-`can_edit_own`. `PUT` with `{mode: "percent" | "dollars", default, windows}`
-saves a split and applies the open window at once; percentages above 100,
-negative amounts, unknown windows and non-members return `422`, and a team
-admin raising their own limit in any window returns `403`.
+Member splits (nightly): `GET /api/v1/teams/{team_id}/window-split` is for
+LiteGate administrators, organization team owners of that team, and its
+LiteLLM team admins; LiteLLM-key identities other than administrators get
+`403`. It returns `split` (`{mode, default, windows}` or null), `members`, each
+window with its `cap`, `allowances` (per window and member; null is no limit),
+`open_window`, `actor_user_id` and `can_edit`. Only administrators and owners
+who are not members of the team may edit (`can_edit: true`): `PUT` with
+`{mode: "percent" | "dollars", default, windows}` saves a split and applies the
+open window at once; percentages above 100, negative amounts, unknown windows
+and non-members return `422`, and editing a team you belong to returns `403`.
+While windows are on, `GET /api/v1/organization/budgets` reports each group's
+`member_budgets_in: "window-split"` and `team_id`, members get
+`can_edit: false`, the member override `PATCH` returns `409`, and organization
+user rows add `window_split: true` where a split replaces `per_user`.
 `POST /api/v1/teams/{team_id}/window-split/reset` clears every amount so each
 member gets an equal share (same `403` rule). Both are audited.
 Bulk-key budget or team changes report per-item failures for managed keys.

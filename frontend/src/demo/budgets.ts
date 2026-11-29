@@ -149,11 +149,7 @@ export function budgetView(actor: BudgetActor): BudgetView {
           group.id in state.perUser ? state.perUser[group.id] : null,
         can_edit_per_user: actor.admin,
         // With budget windows, members are split per window instead.
-        member_budgets_in: actor.windows
-          ? actor.admin
-            ? "member-split"
-            : "my-teams"
-          : null,
+        member_budgets_in: actor.windows ? "window-split" : null,
         team_id: `demo-${group.id}`,
         users: Object.entries(row.users).map(([userId, value]) => ({
           user_id: userId,
@@ -262,7 +258,7 @@ export function setOverride(
   if (actor.windows)
     return fail(
       409,
-      "Budget windows are on: set this member's budget per window in My teams",
+      "Budget windows are on: set this member's budget per window in the team's split",
     );
   const amount = payload.amount == null ? null : toCents(payload.amount);
   if (amount !== null && (!Number.isFinite(amount) || amount < 0))

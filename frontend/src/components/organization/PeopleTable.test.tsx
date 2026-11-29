@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useQuery } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
 import type { BudgetView } from "../../types/budgets";
@@ -95,9 +94,7 @@ function setup(data = view()) {
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      <MemoryRouter>
-        <Harness />
-      </MemoryRouter>
+      <Harness />
     </QueryClientProvider>,
   );
 }
@@ -235,24 +232,31 @@ it("shows fixed allowances without budget planning", async () => {
   ).not.toBeInTheDocument();
 });
 
-it("sends members' budgets to My teams while budget windows are on", async () => {
-  const windows = view();
-  windows.groups[0] = {
-    ...windows.groups[0],
-    member_budgets_in: "my-teams",
-    team_id: "eng-team",
-    users: windows.groups[0].users.map((user) => ({
-      ...user,
-      can_edit: false,
-    })),
-  };
-  setup(windows);
-  const links = await screen.findAllByRole("link", {
-    name: "Set per window in My teams",
+it("labels allowances a team's window split replaced", async () => {
+  vi.mocked(api.organizationUsers).mockResolvedValue({
+    users: [
+      {
+        user_id: "alice",
+        email: "alice@example.invalid",
+        path: ["Engineering"],
+        per_user: 100,
+        window_split: true,
+        duration: "30d",
+        budget_spend: 3,
+        sync_error: null,
+      },
+    ],
+    page: 1,
+    page_size: 25,
+    total: 1,
+    total_pages: 1,
   });
-  expect(links[0]).toHaveAttribute("href", "/my-teams?team=eng-team");
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PeopleTable nodeIds={["root"]} title="Users" />
+    </QueryClientProvider>,
+  );
   expect(
-    screen.queryByLabelText("Budget override for alice@example.invalid"),
-  ).not.toBeInTheDocument();
-  expect(screen.getByText(/set per window, not here/)).toBeInTheDocument();
+    await screen.findByText("Replaced by window split"),
+  ).toBeInTheDocument();
 });

@@ -335,11 +335,6 @@ export const api = {
       `/v1/teams/${encodeURIComponent(teamId)}/budget-windows`,
     ),
 
-  windowSplitTeams: () =>
-    request<{ teams: import("../types").WindowSplitTeam[] }>(
-      "/v1/window-split/teams",
-    ),
-
   teamWindowSplit: (teamId: string) =>
     request<import("../types").TeamWindowSplitView>(
       `/v1/teams/${encodeURIComponent(teamId)}/window-split`,

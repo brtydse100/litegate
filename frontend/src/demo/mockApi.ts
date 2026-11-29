@@ -7,12 +7,7 @@ import {
   demoBudgetWindows,
   demoWindowUsage,
 } from "./budgetWindows";
-import {
-  demoResetSplit,
-  demoSaveSplit,
-  demoSplitTeams,
-  demoSplitView,
-} from "./windowSplit";
+import { demoResetSplit, demoSaveSplit, demoSplitView } from "./windowSplit";
 import {
   organizationOverview,
   organizationChildren,
@@ -145,10 +140,12 @@ function scoped<T extends ScopedGroup>(group: T): T {
 /** The demo user for member splits: owners manage every team in their scope. */
 function splitActor() {
   const admin = demoUser.role === "admin";
-  const owned: Record<string, string[]> = {};
-  if (!admin && demoOwnerOf)
-    for (const group of organizationOverview().groups)
-      if (inOwnedScope(group)) owned[group.team_id] = scoped(group).path;
+  const owned =
+    !admin && demoOwnerOf
+      ? organizationOverview()
+          .groups.filter((group) => inOwnedScope(group))
+          .map((group) => group.team_id)
+      : [];
   return { userId: demoUser.user_id, admin, owned };
 }
 
@@ -785,8 +782,6 @@ async function mockResponse(request: Request): Promise<Response> {
       destination_membership_existed: false,
     });
   }
-  if (path === "/api/v1/window-split/teams")
-    return json(demoSplitTeams(teams, splitActor()));
   if (path.startsWith("/api/v1/teams/") && path.includes("/window-split")) {
     const team = teams.find(
       (item) => item.team_id === decodeURIComponent(path.split("/")[4]),

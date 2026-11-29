@@ -9,7 +9,6 @@ import {
   List,
   User as UserIcon,
   Users,
-  UsersRound,
 } from "lucide-react";
 import DismissibleMessage from "../components/DismissibleMessage";
 import PersonalKeySecret from "../components/PersonalKeySecret";
@@ -25,7 +24,6 @@ const AdminUsers = lazy(() => import("../components/AdminUsers"));
 const AdminTeams = lazy(() => import("../components/AdminTeams"));
 const PersonalAnalytics = lazy(() => import("../components/PersonalAnalytics"));
 const AdminOrganization = lazy(() => import("../components/AdminOrganization"));
-const MyTeams = lazy(() => import("../components/MyTeams"));
 import {
   AdminSidebar,
   BrandMark,
@@ -168,14 +166,6 @@ export default function Home() {
     enabled: isAdmin,
     refetchInterval: 30_000,
   });
-  // LiteLLM team admins split their team's budget windows (nightly).
-  const splitTeams = useQuery({
-    queryKey: ["window-split-teams"],
-    queryFn: api.windowSplitTeams,
-    enabled: !!config?.team_budget_windows,
-    retry: false,
-  });
-  const leadsTeam = (splitTeams.data?.teams.length ?? 0) > 0;
   const canViewOrganization =
     isAdmin || organizationAccess.data?.organization === true;
   const analyticsEnabled = config?.analytics_enabled === true;
@@ -193,12 +183,6 @@ export default function Home() {
     organizationAccess.isPending
   )
     return <LoadingPage label="Checking organization access…" />;
-  if (
-    section === "/my-teams" &&
-    (portal.isPending ||
-      (!!config?.team_budget_windows && splitTeams.isPending))
-  )
-    return <LoadingPage label="Loading your teams…" />;
   // Team owners get the sidebar layout; wait for their access instead of
   // flashing the ordinary top bar first.
   if (
@@ -215,15 +199,13 @@ export default function Home() {
     "/status",
     "/audit",
     ...(analyticsEnabled ? ["/analytics"] : []),
-    ...(leadsTeam ? ["/my-teams"] : []),
   ]);
   if (location.pathname === "/") return <Navigate to="/my-key" replace />;
   if (
     (!isAdmin &&
       section !== "/my-key" &&
       !(section === "/analytics" && analyticsEnabled) &&
-      !(section === "/organization" && canViewOrganization) &&
-      !(section === "/my-teams" && leadsTeam)) ||
+      !(section === "/organization" && canViewOrganization)) ||
     (isAdmin && section !== "/my-key" && !adminSections.has(section))
   ) {
     return <Navigate to="/my-key" replace />;
@@ -445,11 +427,6 @@ export default function Home() {
               className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-sm"
             >
               {demoSwitch}
-              {leadsTeam && (
-                <Link to="/my-teams" className={topLink}>
-                  My teams
-                </Link>
-              )}
               {analyticsEnabled &&
                 (section === "/analytics" ? (
                   <Link to="/my-key" className={topLink}>
@@ -503,12 +480,7 @@ export default function Home() {
     {
       label: "Manage",
       items: [
-        ...(canViewOrganization
-          ? [{ to: "/organization", label: "Organization", icon: LayoutGrid }]
-          : []),
-        ...(leadsTeam
-          ? [{ to: "/my-teams", label: "My teams", icon: UsersRound }]
-          : []),
+        { to: "/organization", label: "Organization", icon: LayoutGrid },
         ...(isAdmin
           ? [
               { to: "/teams", label: "Teams", icon: Users },
@@ -572,9 +544,7 @@ export default function Home() {
               </div>
             ) : (
               <div className="mx-auto w-full max-w-6xl px-4 py-7 sm:px-8">
-                {section === "/my-teams" && leadsTeam ? (
-                  <MyTeams />
-                ) : section === "/users" && isAdmin ? (
+                {section === "/users" && isAdmin ? (
                   <AdminUsers localUsersEnabled={localUsersEnabled} />
                 ) : section === "/teams" && isAdmin ? (
                   <AdminTeams budgetWindows={config?.team_budget_windows} />

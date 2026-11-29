@@ -131,6 +131,18 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
   const error = (save.error ?? reset.error) as Error | null;
   const pending = save.isPending || reset.isPending;
   const shown = window ? [window] : data.windows;
+  const readOnly = !data.can_edit;
+  const over = shown.flatMap((item) => {
+    if (item.cap === null) return [];
+    const total = members.reduce(
+      (sum, user) =>
+        sum + (allowance(split, item.cap, item.id, user, members.length) ?? 0),
+      0,
+    );
+    return total > item.cap + 1e-9
+      ? [{ id: item.id, name: windowSummary(item), total, cap: item.cap }]
+      : [];
+  });
 
   function update(next: Draft) {
     setDraft(next);
@@ -162,10 +174,16 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
+      {readOnly && (
+        <p className="rounded-lg bg-ink/[0.05] px-3 py-2.5 text-sm text-ink-2">
+          Your team: a parent team owner or administrator sets this split.
+        </p>
+      )}
       {data.split === null && !dirty && (
         <p className="rounded-lg bg-blue-tint px-3 py-2.5 text-sm text-ink-2">
-          No member limits yet: only the team's window budget applies. Save a
-          split to give each member their own limit in every window.
+          No member limits yet: only the team's window budget applies.
+          {!readOnly &&
+            " Save a split to give each member their own limit in every window."}
         </p>
       )}
 
@@ -181,6 +199,7 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
               type="button"
               role="radio"
               aria-checked={current.mode === mode}
+              disabled={readOnly}
               onClick={() => setMode(mode)}
               className={`min-h-9 rounded-md px-3 text-sm font-medium ${
                 current.mode === mode
@@ -192,9 +211,12 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
             </button>
           ))}
         </div>
-        <p className="text-xs text-ink-4">
-          Leave a member empty for an equal share. Switching clears the amounts.
-        </p>
+        {!readOnly && (
+          <p className="text-xs text-ink-4">
+            Leave a member empty for an equal share. Switching clears the
+            amounts.
+          </p>
+        )}
       </div>
 
       <div
@@ -246,15 +268,17 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
               ? "Uses the split for every window."
               : "Has its own split."}
           </span>
-          <button
-            type="button"
-            onClick={() => customize(custom === undefined)}
-            className={`${buttonGhost} px-2`}
-          >
-            {custom === undefined
-              ? "Set a split for this window"
-              : "Use the split for every window"}
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => customize(custom === undefined)}
+              className={`${buttonGhost} px-2`}
+            >
+              {custom === undefined
+                ? "Set a split for this window"
+                : "Use the split for every window"}
+            </button>
+          )}
         </div>
       )}
 
@@ -303,7 +327,7 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
                         step="any"
                         aria-label={`${current.mode === "percent" ? "Share" : "Amount"} for ${member.email || member.user_id}`}
                         placeholder="Equal share"
-                        disabled={!editing || pending}
+                        disabled={readOnly || !editing || pending}
                         value={values[member.user_id] ?? ""}
                         onChange={(event) =>
                           setValue(member.user_id, event.target.value)
@@ -336,35 +360,7 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
         </table>
       </div>
 
-      {shown.map((item) => {
-        if (item.cap === null) return null;
-        const total = members.reduce(
-          (sum, user) =>
-            sum +
-            (allowance(split, item.cap, item.id, user, members.length) ?? 0),
-          0,
-        );
-        return total > item.cap + 1e-9 ? (
-          <p
-            key={item.id}
-            className="rounded-lg bg-orange-tint px-3 py-2.5 text-xs text-ink-2"
-          >
-            <strong className="font-semibold text-ink">
-              {window ? "Limits" : `${windowSummary(item)}: limits`} add up to{" "}
-              {money(total)}, more than the team's {money(item.cap)}.
-            </strong>{" "}
-            The team stops at {money(item.cap)}, so whoever spends first can use
-            it.
-          </p>
-        ) : null;
-      })}
-
-      {!data.can_edit_own && members.includes(data.actor_user_id) && (
-        <p className="text-xs text-ink-4">
-          You can lower your own limit but not raise it; ask a LiteGate
-          administrator.
-        </p>
-      )}
+      <OvercommitNotice items={over} single={!!window} />
 
       {error && (
         <DismissibleMessage
@@ -376,7 +372,7 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
         </DismissibleMessage>
       )}
 
-      {confirmReset ? (
+      {readOnly ? null : confirmReset ? (
         <div
           role="group"
           aria-label="Confirm split reset"
@@ -443,6 +439,59 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
             </button>
           )}
         </div>
+      )}
+    </div>
+  );
+}
+
+const WARNINGS_OPEN = "litegate-split-warnings-open";
+
+/** One line when limits exceed a window's team budget; details open on request (remembered). */
+function OvercommitNotice({
+  items,
+  single,
+}: {
+  items: { id: string; name: string; total: number; cap: number }[];
+  single: boolean;
+}) {
+  const [open, setOpen] = useState(
+    () => localStorage.getItem(WARNINGS_OPEN) === "true",
+  );
+  if (!items.length) return null;
+  function toggle() {
+    localStorage.setItem(WARNINGS_OPEN, String(!open));
+    setOpen(!open);
+  }
+  return (
+    <div className="rounded-lg bg-orange-tint px-3 py-2 text-xs text-ink-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={toggle}
+        className="flex w-full items-center justify-between gap-2 text-left"
+      >
+        <span className="font-semibold text-ink">
+          ⚠ Limits exceed the team budget
+          {single
+            ? ""
+            : ` in ${items.length} ${items.length === 1 ? "window" : "windows"}`}
+        </span>
+        <span className="text-blue-ink">
+          {open ? "Hide details" : "Show details"}
+        </span>
+      </button>
+      {open && (
+        <ul className="mt-2 flex flex-col gap-1">
+          {items.map((item) => (
+            <li key={item.id}>
+              {single ? "Limits add up to" : `${item.name}: limits add up to`}{" "}
+              {money(item.total)} of {money(item.cap)}.
+            </li>
+          ))}
+          <li className="text-ink-3">
+            The team stops at its budget, so whoever spends first can use it.
+          </li>
+        </ul>
       )}
     </div>
   );

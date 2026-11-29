@@ -95,13 +95,6 @@ def test_targets_record_each_members_window_start_and_keep_it():
     assert split_state.targets(info(), MONDAY_20, saved, CAPS)[0] == {"a": None, "b": None, "leader": None}
 
 
-def test_own_raise_compares_every_window():
-    lowered = percent({"leader": 10})
-    assert split_state.own_raised(None, lowered, CAPS, MEMBERS, "leader") is False
-    assert split_state.own_raised(lowered, percent(), CAPS, MEMBERS, "leader") is True
-    assert split_state.own_raised(percent(), percent({"a": 90}), CAPS, MEMBERS, "leader") is False
-
-
 class FakeLiteLLM:
     def __init__(self, monkeypatch, record):
         self.record = record
@@ -175,82 +168,8 @@ def actor(user_id="leader", role="user"):
 
 
 @pytest.fixture
-def api(monkeypatch):
-    monkeypatch.setattr(windows, "clock", lambda: MONDAY_9)
-    monkeypatch.setattr(routes, "clock", lambda: MONDAY_9)
-    monkeypatch.setattr(routes, "record_audit", AsyncMock())
-    return FakeLiteLLM(monkeypatch, info({"a": 1}))
-
-
-@pytest.mark.asyncio
-async def test_a_team_admin_overcommits_a_member_and_limits_apply_now(api):
-    view = await routes.put_split("t", routes.SplitRequest(mode="percent", default={"a": 100, "b": 60}), actor())
-    assert view["split"]["default"] == {"a": 100.0, "b": 60.0}
-    assert view["allowances"]["morning"] == {"a": 100.0, "b": 60.0, "leader": pytest.approx(100 / 3)}
-    assert view["open_window"] == "morning"
-    assert api.limits()["a"] == 101.0  # Spend at window start + allowance.
-    routes.record_audit.assert_awaited_once()
-    assert routes.record_audit.await_args.args[1] == "team.window_split_updated"
-
-
-@pytest.mark.asyncio
-async def test_only_team_admins_and_litegate_admins_manage_a_split(api):
-    with pytest.raises(HTTPException) as denied:
-        await routes.get_split("t", actor("a"))
-    assert denied.value.status_code == 403
-    assert (await routes.get_split("t", actor("root", role="admin")))["split"] is None
-    assert (await routes.my_split_teams(actor()))["teams"] == [
-        {"team_id": "t", "team_alias": None, "path": ["t"], "members": 3, "open_window": "morning", "open_cap": 100, "has_split": False}
-    ]
-    assert (await routes.my_split_teams(actor("a")))["teams"] == []
-
-
-@pytest.mark.asyncio
-async def test_a_team_admin_cannot_raise_their_own_budget(api):
-    # From no limit to $1 is a decrease and allowed; raising it back is not.
-    await routes.put_split("t", routes.SplitRequest(mode="dollars", default={"leader": 1}), actor())
-    with pytest.raises(HTTPException) as raised:
-        await routes.put_split("t", routes.SplitRequest(mode="dollars", default={"leader": 90}), actor())
-    assert raised.value.status_code == 403
-    with pytest.raises(HTTPException) as reset:
-        await routes.reset_split("t", actor())
-    assert reset.value.status_code == 403
-    # A LiteGate administrator may.
-    view = await routes.reset_split("t", actor("root", role="admin"))
-    assert view["split"] == {"mode": "dollars", "default": {}, "windows": {}}
-
-
-@pytest.mark.asyncio
-async def test_strangers_cannot_be_given_a_budget(api):
-    with pytest.raises(HTTPException) as refused:
-        await routes.put_split("t", routes.SplitRequest(mode="percent", default={"zed": 10}), actor())
-    assert refused.value.status_code == 422
-
-
-@pytest.mark.asyncio
-async def test_reset_returns_everyone_to_an_equal_share(api):
-    await routes.put_split("t", routes.SplitRequest(mode="percent", default={"a": 100}, windows={"afternoon": {"b": 1}}), actor())
-    view = await routes.reset_split("t", actor())
-    assert view["split"] == {"mode": "percent", "default": {}, "windows": {}}
-    assert list(view["allowances"]["morning"].values()) == pytest.approx([100 / 3] * 3)
-    assert routes.record_audit.await_args.args[1] == "team.window_split_reset"
-
-
-def test_a_split_team_drops_hierarchy_key_caps():
-    from app.organization import OrganizationHierarchy
-    from app.services import organization_key_policy as key_policy
-
-    tree = OrganizationHierarchy.model_validate(
-        {"levels": [{"name": "Team", "groups": [{"members": [{"name": "T", "litellmTeamId": "t", "budget": {"perUser": 20, "duration": "30d"}}]}]}]}
-    )
-    (node,) = tree.nodes.values()
-    assert key_policy.key_policy(node) == {"team_id": "t", "max_budget": 20, "budget_duration": "30d"}
-    split_state.remember("t", percent())
-    assert key_policy.key_policy(node) == {"team_id": "t", "max_budget": None, "budget_duration": None}
-
-
-@pytest.fixture
 def owner_tree(monkeypatch):
+    """Team "t" (Platform) sits under "eng" (Eng); the actor owns Eng."""
     from app.organization import OrganizationHierarchy
     from app.services import organization_access
 
@@ -269,15 +188,82 @@ def owner_tree(monkeypatch):
     return tree
 
 
+@pytest.fixture
+def api(monkeypatch, owner_tree):
+    monkeypatch.setattr(windows, "clock", lambda: MONDAY_9)
+    monkeypatch.setattr(routes, "clock", lambda: MONDAY_9)
+    monkeypatch.setattr(routes, "record_audit", AsyncMock())
+    return FakeLiteLLM(monkeypatch, info({"a": 1}))
+
+
+OWNER = actor("owner")  # Owns Eng, so every team below it, and is not a member of "t".
+
+
 @pytest.mark.asyncio
-async def test_a_team_owner_splits_every_team_in_their_scope(api, owner_tree, monkeypatch):
-    # The owner is not an admin of the sub-team in LiteLLM, nor even a member.
-    monkeypatch.setattr(litellm, "list_user_team_ids", AsyncMock(return_value=[]))
-    owner = actor("owner")
-    teams = (await routes.my_split_teams(owner))["teams"]
-    assert [(team["team_id"], team["path"]) for team in teams] == [("eng", ["Eng"]), ("t", ["Eng", "Platform"])]
-    view = await routes.put_split("t", routes.SplitRequest(mode="percent", default={"a": 100}), owner)
-    assert view["allowances"]["morning"]["a"] == 100.0
+async def test_a_parent_owner_overcommits_a_member_and_limits_apply_now(api):
+    view = await routes.put_split("t", routes.SplitRequest(mode="percent", default={"a": 100, "b": 60}), OWNER)
+    assert view["can_edit"] is True
+    assert view["split"]["default"] == {"a": 100.0, "b": 60.0}
+    assert view["allowances"]["morning"] == {"a": 100.0, "b": 60.0, "leader": pytest.approx(100 / 3)}
+    assert view["open_window"] == "morning"
+    assert api.limits()["a"] == 101.0  # Spend at window start + allowance.
+    routes.record_audit.assert_awaited_once()
+    assert routes.record_audit.await_args.args[1] == "team.window_split_updated"
+
+
+@pytest.mark.asyncio
+async def test_nobody_but_an_administrator_edits_a_team_they_belong_to(api, monkeypatch):
+    from app.services import organization_access
+
+    # The team's LiteLLM admin is a member: view only.
+    leader = await routes.get_split("t", actor())
+    assert leader["can_edit"] is False
+    with pytest.raises(HTTPException) as denied:
+        await routes.put_split("t", routes.SplitRequest(mode="percent", default={"a": 1}), actor())
+    assert denied.value.status_code == 403
+    with pytest.raises(HTTPException) as reset:
+        await routes.reset_split("t", actor())
+    assert reset.value.status_code == 403
+    # An owner who is a member of the team too: view only.
+    member_owner = actor("a")
+    assert (await routes.get_split("t", member_owner))["can_edit"] is False
+    # A plain member without ownership or the admin role cannot even see it.
+    monkeypatch.setattr(organization_access, "resolve_scope", AsyncMock(side_effect=HTTPException(403, "no")))
+    with pytest.raises(HTTPException) as hidden:
+        await routes.get_split("t", actor("b"))
+    assert hidden.value.status_code == 403
+    # Administrators edit every team, including their own.
+    admin = await routes.put_split("t", routes.SplitRequest(mode="dollars", default={"a": 5}), actor("leader", role="admin"))
+    assert admin["can_edit"] is True
+
+
+@pytest.mark.asyncio
+async def test_strangers_cannot_be_given_a_budget(api):
+    with pytest.raises(HTTPException) as refused:
+        await routes.put_split("t", routes.SplitRequest(mode="percent", default={"zed": 10}), OWNER)
+    assert refused.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_reset_returns_everyone_to_an_equal_share(api):
+    await routes.put_split("t", routes.SplitRequest(mode="percent", default={"a": 100}, windows={"afternoon": {"b": 1}}), OWNER)
+    view = await routes.reset_split("t", OWNER)
+    assert view["split"] == {"mode": "percent", "default": {}, "windows": {}}
+    assert list(view["allowances"]["morning"].values()) == pytest.approx([100 / 3] * 3)
+    assert routes.record_audit.await_args.args[1] == "team.window_split_reset"
+
+
+def test_a_split_team_drops_hierarchy_key_caps():
+    from app.organization import OrganizationHierarchy
+    from app.services import organization_key_policy as key_policy
+
+    tree = OrganizationHierarchy.model_validate(
+        {"levels": [{"name": "Team", "groups": [{"members": [{"name": "T", "litellmTeamId": "t", "budget": {"perUser": 20, "duration": "30d"}}]}]}]}
+    )
+    (node,) = tree.nodes.values()
+    assert key_policy.key_policy(node) == {"team_id": "t", "max_budget": 20, "budget_duration": "30d"}
+    split_state.remember("t", percent())
+    assert key_policy.key_policy(node) == {"team_id": "t", "max_budget": None, "budget_duration": None}
 
 
 @pytest.mark.asyncio
@@ -287,13 +273,13 @@ async def test_the_organization_page_defers_member_budgets_to_the_window_split(m
 
     monkeypatch.setattr(settings, "hierarchical_budgets_enabled", True)
     monkeypatch.setattr(budgets.native, "capabilities", AsyncMock(return_value={"supported": False, "version": None, "reasons": []}))
-    owner = actor("owner")
-    view = await budgets.budget_view(owner)
-    assert {group["member_budgets_in"] for group in view["groups"]} == {"my-teams"}
+    view = await budgets.budget_view(OWNER)
+    assert {group["member_budgets_in"] for group in view["groups"]} == {"window-split"}
+    assert {group["team_id"] for group in view["groups"]} == {"eng", "t"}
     with pytest.raises(HTTPException) as refused:
-        await budgets.edit_override(view["groups"][1]["id"], "a", budgets.UserEdit(revision=0, amount=5), owner)
+        await budgets.edit_override(view["groups"][1]["id"], "a", budgets.UserEdit(revision=0, amount=5), OWNER)
     assert refused.value.status_code == 409
     monkeypatch.setattr(organization_access, "resolve_scope", AsyncMock(return_value=organization_access.GLOBAL_SCOPE))
-    assert {group["member_budgets_in"] for group in (await budgets.budget_view(actor("root", role="admin")))["groups"]} == {"member-split"}
+    assert {group["member_budgets_in"] for group in (await budgets.budget_view(actor("root", role="admin")))["groups"]} == {"window-split"}
     monkeypatch.setattr(settings, "team_budget_windows", None)
-    assert {group["member_budgets_in"] for group in (await budgets.budget_view(owner))["groups"]} == {None}
+    assert {group["member_budgets_in"] for group in (await budgets.budget_view(OWNER))["groups"]} == {None}
