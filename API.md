@@ -181,11 +181,10 @@ LiteGate administrators, organization team owners of that team, and its
 LiteLLM team admins; LiteLLM-key identities other than administrators get
 `403`. It returns `split` (`{mode, default, windows}` or null), `members`, each
 window with its `cap`, `allowances` (per window and member; null is no limit),
-`open_window`, `actor_user_id` and `can_edit`. Only administrators and owners
-who are not members of the team may edit (`can_edit: true`): `PUT` with
+`open_window` and `actor_user_id`. The same people may edit: `PUT` with
 `{mode: "percent" | "dollars", default, windows}` saves a split and applies the
 open window at once; percentages above 100, negative amounts, unknown windows
-and non-members return `422`, and editing a team you belong to returns `403`.
+and non-members return `422`.
 While windows are on, `GET /api/v1/organization/budgets` reports each group's
 `member_budgets_in: "window-split"` and `team_id`, members get
 `can_edit: false`, the member override `PATCH` returns `409`, and organization

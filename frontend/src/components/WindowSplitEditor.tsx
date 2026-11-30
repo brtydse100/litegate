@@ -131,7 +131,6 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
   const error = (save.error ?? reset.error) as Error | null;
   const pending = save.isPending || reset.isPending;
   const shown = window ? [window] : data.windows;
-  const readOnly = !data.can_edit;
   const over = shown.flatMap((item) => {
     if (item.cap === null) return [];
     const total = members.reduce(
@@ -174,16 +173,10 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
-      {readOnly && (
-        <p className="rounded-lg bg-ink/[0.05] px-3 py-2.5 text-sm text-ink-2">
-          Your team: a parent team owner or administrator sets this split.
-        </p>
-      )}
       {data.split === null && !dirty && (
         <p className="rounded-lg bg-blue-tint px-3 py-2.5 text-sm text-ink-2">
-          No member limits yet: only the team's window budget applies.
-          {!readOnly &&
-            " Save a split to give each member their own limit in every window."}
+          No member limits yet: only the team's window budget applies. Save a
+          split to give each member their own limit in every window.
         </p>
       )}
 
@@ -199,7 +192,6 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
               type="button"
               role="radio"
               aria-checked={current.mode === mode}
-              disabled={readOnly}
               onClick={() => setMode(mode)}
               className={`min-h-9 rounded-md px-3 text-sm font-medium ${
                 current.mode === mode
@@ -211,12 +203,9 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
             </button>
           ))}
         </div>
-        {!readOnly && (
-          <p className="text-xs text-ink-4">
-            Leave a member empty for an equal share. Switching clears the
-            amounts.
-          </p>
-        )}
+        <p className="text-xs text-ink-4">
+          Leave a member empty for an equal share. Switching clears the amounts.
+        </p>
       </div>
 
       <div
@@ -268,17 +257,15 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
               ? "Uses the split for every window."
               : "Has its own split."}
           </span>
-          {!readOnly && (
-            <button
-              type="button"
-              onClick={() => customize(custom === undefined)}
-              className={`${buttonGhost} px-2`}
-            >
-              {custom === undefined
-                ? "Set a split for this window"
-                : "Use the split for every window"}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => customize(custom === undefined)}
+            className={`${buttonGhost} px-2`}
+          >
+            {custom === undefined
+              ? "Set a split for this window"
+              : "Use the split for every window"}
+          </button>
         </div>
       )}
 
@@ -327,7 +314,7 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
                         step="any"
                         aria-label={`${current.mode === "percent" ? "Share" : "Amount"} for ${member.email || member.user_id}`}
                         placeholder="Equal share"
-                        disabled={readOnly || !editing || pending}
+                        disabled={!editing || pending}
                         value={values[member.user_id] ?? ""}
                         onChange={(event) =>
                           setValue(member.user_id, event.target.value)
@@ -372,7 +359,7 @@ export default function WindowSplitEditor({ teamId }: { teamId: string }) {
         </DismissibleMessage>
       )}
 
-      {readOnly ? null : confirmReset ? (
+      {confirmReset ? (
         <div
           role="group"
           aria-label="Confirm split reset"

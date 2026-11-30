@@ -4,8 +4,8 @@ import type { TeamInfo, TeamWindowSplitView, WindowSplit } from "../types";
 import { demoBudgetWindows, demoWindowUsage } from "./budgetWindows";
 
 // Browser-only member splits for the demo, following the backend's rules:
-// administrators edit every team; owners edit the teams in their scope that
-// they are not members of; owners and team admins see their own team read-only.
+// administrators, owners of a team's group (or a group above it) and the
+// team's LiteLLM team admins split it, their own share included.
 
 let splits: Record<string, WindowSplit> = {};
 
@@ -41,10 +41,6 @@ export interface SplitActor {
 
 const owns = (team: TeamInfo, actor: SplitActor) =>
   actor.owned.includes(team.team_id);
-const canEdit = (team: TeamInfo, actor: SplitActor) =>
-  actor.admin ||
-  (owns(team, actor) &&
-    !members(team).some((member) => member.user_id === actor.userId));
 
 function caps(team: TeamInfo): Record<string, number | null> {
   return Object.fromEntries(
@@ -86,7 +82,6 @@ function view(team: TeamInfo, actor: SplitActor) {
     ),
     open_window: activeWindow(demoBudgetWindows, new Date())?.id ?? null,
     actor_user_id: actor.userId,
-    can_edit: canEdit(team, actor),
   };
   return body;
 }
@@ -138,11 +133,6 @@ function store(
 ): Result {
   const denied = demoSplitView(team, actor);
   if (denied.status !== 200) return denied;
-  if (!canEdit(team!, actor))
-    return fail(
-      403,
-      "You can't change the split of a team you belong to; a parent team owner or administrator can",
-    );
   const after = next(splits[team!.team_id] ?? null);
   if (typeof after === "string") return fail(422, after);
   const ids = members(team!).map((member) => member.user_id!);

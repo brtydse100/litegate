@@ -13,10 +13,7 @@ vi.mock("../api/client", () => ({
   },
 }));
 
-function view(
-  split: TeamWindowSplitView["split"] = null,
-  canEdit = true,
-): TeamWindowSplitView {
+function view(split: TeamWindowSplitView["split"] = null): TeamWindowSplitView {
   return {
     team_id: "t",
     team_alias: "Team",
@@ -46,7 +43,6 @@ function view(
     allowances: {},
     open_window: "morning",
     actor_user_id: "lead",
-    can_edit: canEdit,
   };
 }
 
@@ -132,7 +128,7 @@ it("gives one window its own split and switching mode clears the amounts", async
 
 it("resets only after confirmation and shows a refusal", async () => {
   vi.mocked(api.resetWindowSplit).mockRejectedValueOnce(
-    new Error("You can't change the split of a team you belong to"),
+    new Error("Budget revision changed; reload and try again"),
   );
   setup(view({ mode: "percent", default: { lead: 10 }, windows: {} }));
   fireEvent.click(
@@ -141,27 +137,6 @@ it("resets only after confirmation and shows a refusal", async () => {
   expect(api.resetWindowSplit).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Reset split" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "team you belong to",
+    "Budget revision changed",
   );
-});
-
-it("shows your own team read-only", async () => {
-  setup(view({ mode: "percent", default: { a: 40 }, windows: {} }, false));
-  expect(
-    await screen.findByText(
-      /a parent team owner or administrator sets this split/,
-    ),
-  ).toBeInTheDocument();
-  expect(screen.getByLabelText("Share for a@example.com")).toBeDisabled();
-  expect(screen.getByRole("radio", { name: "Dollar amount" })).toBeDisabled();
-  expect(
-    screen.queryByRole("button", { name: "Save split" }),
-  ).not.toBeInTheDocument();
-  expect(
-    screen.queryByRole("button", { name: "Reset to equal split" }),
-  ).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("tab", { name: /08:00–13:00/ }));
-  expect(
-    screen.queryByRole("button", { name: "Set a split for this window" }),
-  ).not.toBeInTheDocument();
 });

@@ -120,11 +120,6 @@ function TeamSection({
             {info.badge}
           </span>
         )}
-        {view.data && !view.data.can_edit && !nested && (
-          <span className="rounded bg-ink/[0.06] px-2 py-0.5 text-xs text-ink-3">
-            View only
-          </span>
-        )}
       </button>
       {seen && (
         <div hidden={!open} className="border-t border-line-soft pl-6">

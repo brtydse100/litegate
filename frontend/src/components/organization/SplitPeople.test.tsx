@@ -64,7 +64,6 @@ function view(
     allowances: {},
     open_window: "morning",
     actor_user_id: "owner",
-    can_edit: true,
     ...extra,
   };
 }
@@ -75,7 +74,6 @@ function setup(root: Group) {
       ? view(teamId, 0)
       : teamId === "team-cloud"
         ? view(teamId, 1, {
-            can_edit: false,
             split: { mode: "percent", default: {}, windows: {} },
           })
         : view(teamId, 2),
@@ -106,7 +104,6 @@ it("lists a branch's teams as closed sections, nested down to the people", async
     await within(cloud).findByText("1 member · $40.00 this window"),
   ).toBeInTheDocument();
   expect(within(cloud).getByText("Split saved")).toBeInTheDocument();
-  expect(within(cloud).getByText("View only")).toBeInTheDocument();
   fireEvent.click(apps);
   const backend = await screen.findByRole("button", { name: /Backend/ });
   expect(backend).toHaveAttribute("aria-expanded", "false");

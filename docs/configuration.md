@@ -492,11 +492,11 @@ nested down to the people; opening a section shows that team's editor, saved
 per team. Administrators can also open **Member split** on the Teams page, for
 teams outside the organization.
 
-- A split is edited from a level above the team: by LiteGate administrators,
-  and by organization team owners for the teams in their scope that they are
-  not members of. A team's own owners and LiteLLM team admins see its split
-  read-only ("Your team: a parent team owner or administrator sets this
-  split").
+- A team's split is edited by LiteGate administrators, by organization team
+  owners for their own team and every team below it, and by the team's LiteLLM
+  team admins, their own share included. They cannot change the team's budget
+  itself: window caps stay with administrators, and an organization group's
+  budget with a parent owner or administrator.
 - A split is in **percent of the window** or **dollar amounts**. A percent
   follows each window's size (60% of a $100 window is $60, of a $50 window
   $30). Switching between them clears the amounts.

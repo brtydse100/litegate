@@ -279,8 +279,6 @@ export interface TeamWindowSplitView {
   allowances: Record<string, Record<string, number | null>>;
   open_window: string | null;
   actor_user_id: string;
-  /** False on a team the viewer belongs to: a parent owner or administrator edits it. */
-  can_edit: boolean;
 }
 
 export interface TeamMemberMovePayload {

@@ -20,10 +20,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   managed by the windows while they are on.
 - Each budget window's team budget can be split among the team's members on
   the Organization page: a team of people shows its split editor directly, and
-  a group with sub-teams lists its teams as collapsed, nested sections. Splits
-  are edited from a level above the team, by organization team owners and
-  administrators; a team's own owners and LiteLLM team admins see it
-  read-only. Administrators also have **Member split** on the Teams page.
+  a group with sub-teams lists its teams as collapsed, nested sections.
+  Organization team owners, a team's LiteLLM team admins and administrators
+  split it, their own share included, but cannot change the team's budget.
+  Administrators also have **Member split** on the Teams page.
   Splits are percentages of the window or dollar amounts, for every window or
   per window; empty members get an equal share and the total may exceed the
   window, which still caps the team, summed up in one collapsible warning.

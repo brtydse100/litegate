@@ -202,7 +202,6 @@ OWNER = actor("owner")  # Owns Eng, so every team below it, and is not a member 
 @pytest.mark.asyncio
 async def test_a_parent_owner_overcommits_a_member_and_limits_apply_now(api):
     view = await routes.put_split("t", routes.SplitRequest(mode="percent", default={"a": 100, "b": 60}), OWNER)
-    assert view["can_edit"] is True
     assert view["split"]["default"] == {"a": 100.0, "b": 60.0}
     assert view["allowances"]["morning"] == {"a": 100.0, "b": 60.0, "leader": pytest.approx(100 / 3)}
     assert view["open_window"] == "morning"
@@ -212,29 +211,21 @@ async def test_a_parent_owner_overcommits_a_member_and_limits_apply_now(api):
 
 
 @pytest.mark.asyncio
-async def test_nobody_but_an_administrator_edits_a_team_they_belong_to(api, monkeypatch):
+async def test_owners_and_team_admins_split_their_own_team_including_their_share(api, monkeypatch):
     from app.services import organization_access
 
-    # The team's LiteLLM admin is a member: view only.
-    leader = await routes.get_split("t", actor())
-    assert leader["can_edit"] is False
-    with pytest.raises(HTTPException) as denied:
-        await routes.put_split("t", routes.SplitRequest(mode="percent", default={"a": 1}), actor())
-    assert denied.value.status_code == 403
-    with pytest.raises(HTTPException) as reset:
-        await routes.reset_split("t", actor())
-    assert reset.value.status_code == 403
-    # An owner who is a member of the team too: view only.
-    member_owner = actor("a")
-    assert (await routes.get_split("t", member_owner))["can_edit"] is False
-    # A plain member without ownership or the admin role cannot even see it.
+    # The team's LiteLLM admin is a member and may split it, own share included.
+    view = await routes.put_split("t", routes.SplitRequest(mode="percent", default={"leader": 100}), actor())
+    assert view["allowances"]["morning"]["leader"] == 100.0
+    # An owner who is a member of the team too.
+    view = await routes.put_split("t", routes.SplitRequest(mode="dollars", default={"a": 80}), actor("a"))
+    assert view["split"]["default"] == {"a": 80.0}
+    # A plain member without ownership or the admin role cannot see or change it.
     monkeypatch.setattr(organization_access, "resolve_scope", AsyncMock(side_effect=HTTPException(403, "no")))
-    with pytest.raises(HTTPException) as hidden:
-        await routes.get_split("t", actor("b"))
-    assert hidden.value.status_code == 403
-    # Administrators edit every team, including their own.
-    admin = await routes.put_split("t", routes.SplitRequest(mode="dollars", default={"a": 5}), actor("leader", role="admin"))
-    assert admin["can_edit"] is True
+    for call in (routes.get_split("t", actor("b")), routes.reset_split("t", actor("b"))):
+        with pytest.raises(HTTPException) as hidden:
+            await call
+        assert hidden.value.status_code == 403
 
 
 @pytest.mark.asyncio

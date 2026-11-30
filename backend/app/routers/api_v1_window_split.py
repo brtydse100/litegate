@@ -1,9 +1,9 @@
 """Each budget window's team cap split among the team's members (nightly).
 
-The split is edited from a level above the team: LiteGate administrators edit
-every team, and organization team owners edit the teams in their scope (their
-group and all sub-teams) that they are not members of. Owners and LiteLLM team
-admins who belong to a team see its split read-only.
+A team's split is edited by LiteGate administrators, by organization team
+owners for every team in their scope (their group and all sub-teams), and by
+the team's LiteLLM team admins. They split the team's budget, including their
+own share; the team's budget itself (its window caps) stays with administrators.
 """
 
 from typing import Annotated, Literal, Optional
@@ -56,8 +56,8 @@ async def owned(actor: ApiActor) -> set[str]:
     return {node.team_id for node in settings.organization_hierarchy.nodes.values() if scope.allows(node)}
 
 
-async def _team(team_id: str, actor: ApiActor) -> tuple[dict, dict, bool]:
-    """The team's full ``/team/info``, its record and whether the actor may edit its split."""
+async def _team(team_id: str, actor: ApiActor) -> tuple[dict, dict]:
+    """The team's full ``/team/info`` and record, for the people who may split it."""
     _windows_on()
     if actor.proof_key and not actor.is_admin:
         raise HTTPException(status_code=403, detail="Sign in to the portal to manage your team's budget split")
@@ -65,16 +65,12 @@ async def _team(team_id: str, actor: ApiActor) -> tuple[dict, dict, bool]:
     info = full.get("team_info")
     if not isinstance(info, dict):
         raise HTTPException(status_code=404, detail="Team not found")
-    user = actor.user.user_id
-    member = user in split_state.roster(full)
-    manages = team_id in await owned(actor)
-    if not actor.is_admin and not manages and not _leads(full, user):
+    if not actor.is_admin and not _leads(full, actor.user.user_id) and team_id not in await owned(actor):
         raise HTTPException(status_code=403, detail="Team admin access required")
-    # Nobody but an administrator edits a team they belong to.
-    return full, {**info, "team_id": team_id}, actor.is_admin or (manages and not member)
+    return full, {**info, "team_id": team_id}
 
 
-def _view(full: dict, team: dict, can_edit: bool, actor: ApiActor) -> dict:
+def _view(full: dict, team: dict, actor: ApiActor) -> dict:
     config = settings.team_budget_windows
     saved = split_state.split(team)
     limits = caps(overrides(team), team["team_id"])
@@ -92,18 +88,13 @@ def _view(full: dict, team: dict, can_edit: bool, actor: ApiActor) -> dict:
         "allowances": split_state.allowances(saved, limits, members),
         "open_window": open_now[0].id if open_now else None,
         "actor_user_id": actor.user.user_id,
-        "can_edit": can_edit,
     }
 
 
 async def _save(team_id: str, actor: ApiActor, change, action: str) -> dict:
     """Validate and store a split under the team's lock, then apply it to the open window."""
     async with team_lock(team_id):
-        full, team, can_edit = await _team(team_id, actor)
-        if not can_edit:
-            raise HTTPException(
-                status_code=403, detail="You can't change the split of a team you belong to; a parent team owner or administrator can"
-            )
+        full, team = await _team(team_id, actor)
         before = split_state.split(team)
         after = change(before)
         members = split_state.roster(full)
@@ -118,12 +109,12 @@ async def _save(team_id: str, actor: ApiActor, change, action: str) -> dict:
     except HTTPException as exc:
         team_budget_window_sync._logger.warning("Window split for team %s saved; limits retry next minute: %s", team_id, exc.detail)
     await record_audit(actor, action, team_id, details={"mode": after["mode"], "windows": sorted(after["windows"])})
-    return _view(*await _team(team_id, actor), actor=actor)
+    return _view(*await _team(team_id, actor), actor)
 
 
 @router.get("/teams/{team_id}/window-split")
 async def get_split(team_id: TeamId, actor: Annotated[ApiActor, Depends(get_api_actor)]):
-    return _view(*await _team(team_id, actor), actor=actor)
+    return _view(*await _team(team_id, actor), actor)
 
 
 @router.put("/teams/{team_id}/window-split")
