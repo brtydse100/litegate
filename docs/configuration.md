@@ -489,8 +489,10 @@ the **Organization** page, in the people card of the team you open. Opening a
 team of people shows its split editor directly. Opening a group with sub-teams
 lists its teams (and its own direct members, if any) as collapsed sections,
 nested down to the people; opening a section shows that team's editor, saved
-per team. Administrators can also open **Member split** on the Teams page, for
-teams outside the organization.
+per team. For team owners an opened team's usage report opens only from its
+**Usage report** button, and closing it keeps the team and its editor open.
+Administrators can also open **Member split** on the Teams page, for teams
+outside the organization.
 
 - A team's split is edited by LiteGate administrators, by organization team
   owners for their own team and every team below it, and by the team's LiteLLM
