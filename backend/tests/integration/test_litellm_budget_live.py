@@ -105,7 +105,8 @@ async def test_window_member_budget_moves_without_resetting_spend():
             spend = upstream.membership(await upstream.team_info(team), user)["spend"]
             # A window opens: the member gets nothing beyond what they spent.
             await upstream.request("POST", "/team/member_update", payload={"team_id": team, "user_id": user, "max_budget_in_team": spend})
-            assert all((await infer(key)).status_code == 422 for key in keys)
+            denied = [(await infer(key)).status_code for key in keys]
+            assert denied == [422, 422]
             assert upstream.membership(await upstream.team_info(team), user)["spend"] == spend
             # The next window gives a fresh allowance on top of the same spend.
             await upstream.request("POST", "/team/member_update", payload={"team_id": team, "user_id": user, "max_budget_in_team": spend + 1})

@@ -6,7 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { api } from "../api/client";
 import AdminTeams from "./AdminTeams";
 
@@ -444,6 +444,12 @@ describe("scheduled budget windows", () => {
   }
 
   it("shows only the open window on the row and edits config or custom caps", async () => {
+    // A fixed time outside every window, so the row never adds "resets in".
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-25T10:00:00Z"));
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     renderTeams(true);
     expect(
       await screen.findByRole("heading", { name: "Budget windows" }),

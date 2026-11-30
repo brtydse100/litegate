@@ -172,7 +172,10 @@ export default function SplitPeople({
   actions?: ReactNode;
 }) {
   return (
-    <section className="rounded-xl border border-line-soft bg-card">
+    <section
+      aria-label={`People in ${group.name}`}
+      className="rounded-xl border border-line-soft bg-card"
+    >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-soft px-4 py-3">
         <h2 className="flex items-center gap-2 text-[15px] font-semibold text-ink">
           <Users size={16} aria-hidden="true" className="text-ink-4" />

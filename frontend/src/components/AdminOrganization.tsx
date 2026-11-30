@@ -107,6 +107,8 @@ export default function AdminOrganization({
   const [tableChoice, setTableChoice] = useState<string | null>(null);
   const [nodeId, setNodeId] = useState<string | null>(null);
   const [allGroupsReport, setAllGroupsReport] = useState(false);
+  // An owner's opened team: its usage report shows only on request (below).
+  const [teamReport, setTeamReport] = useState(false);
   const [requestedParents, setRequestedParents] = useState<Set<string>>(
     () => new Set(),
   );
@@ -282,6 +284,7 @@ export default function AdminOrganization({
       opener.current = active;
     setNodeId(id);
     setAllGroupsReport(false);
+    setTeamReport(false);
     request(id);
     const owner = roots.find((item) => item.id === id || within(group, item));
     const combined = multi && !!owner;
@@ -524,8 +527,13 @@ export default function AdminOrganization({
     (group) => group.member_budgets_in,
   );
   // Every department selected reports on all groups; otherwise the selection.
+  // Team owners edit a team's split without its usage data on screen: their
+  // opened team's report shows only on request. Administrators keep it open.
+  const reportOnRequest = windowSplit && !isAdmin;
   const reportNodes = selected
-    ? [selected.id]
+    ? !reportOnRequest || teamReport
+      ? [selected.id]
+      : null
     : allGroupsReport
       ? allActive
         ? []
@@ -562,6 +570,18 @@ export default function AdminOrganization({
     >
       <BarChart3 size={15} aria-hidden="true" />
       {allGroupsReport ? "Hide report" : "Usage report"}
+    </button>
+  );
+
+  const teamReportToggle = selected && reportOnRequest && (
+    <button
+      type="button"
+      onClick={() => setTeamReport((open) => !open)}
+      aria-label={`${teamReport ? "Hide report" : "Usage report"}, ${selected.name}, ${plural(selected.members, "user")}`}
+      className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-blue-solid px-3.5 text-sm font-semibold text-paper hover:brightness-110"
+    >
+      <BarChart3 size={15} aria-hidden="true" />
+      {teamReport ? "Hide report" : "Usage report"}
     </button>
   );
 
@@ -932,7 +952,7 @@ export default function AdminOrganization({
                 >
                   Team details
                 </button>
-                {!selected && reportToggle}
+                {selected ? teamReportToggle : reportToggle}
               </>
             );
             // A team of people starts on its people, for quick budget edits.
@@ -1204,6 +1224,7 @@ export default function AdminOrganization({
             key={`split-${selected.id}`}
             group={selected}
             groups={groups}
+            actions={teamReportToggle}
           />
         )}
         {selected && !leafScope && !windowSplit && (
@@ -1216,6 +1237,7 @@ export default function AdminOrganization({
             title={`People in ${selected.name}`}
             totalUsers={selected.members}
             budgets={budgets.data}
+            actions={teamReportToggle}
           />
         )}
 
@@ -1237,7 +1259,9 @@ export default function AdminOrganization({
             hidePeople={!!selected || leafScope}
             onClose={
               selected
-                ? closeGroup
+                ? reportOnRequest
+                  ? () => setTeamReport(false)
+                  : closeGroup
                 : allGroupsReport
                   ? closeAllGroupsReport
                   : undefined
