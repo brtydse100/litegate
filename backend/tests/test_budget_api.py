@@ -34,7 +34,6 @@ def context(monkeypatch):
         }
     )
     monkeypatch.setattr(settings, "organization_hierarchy", tree)
-    monkeypatch.setattr(settings, "hierarchical_budgets_enabled", True)
     from app.services import budget_enforcement
 
     # Only signed-in members (or key holders) take part in budget splits.
@@ -62,7 +61,7 @@ async def test_scope_hides_other_groups_and_root_envelope_cannot_be_edited(monke
     routes = router(monkeypatch)
     view = await routes.budget_view(actor)
     assert {row["id"] for row in view["groups"]} == {root.id, child.id}
-    assert view["applied"] is False
+    assert view["applied"] is True  # Budgets are always enforced with a hierarchy.
     root_row = next(row for row in view["groups"] if row["id"] == root.id)
     assert root_row["can_edit_envelope"] is False
     with pytest.raises(HTTPException) as denied:
@@ -125,19 +124,7 @@ async def test_preview_never_writes_native_policy_and_activation_stays_unavailab
         await routes.activate(routes.Activation(revision=0), actor)
     assert unavailable.value.status_code == 503
     write.assert_not_awaited()
-    assert (await routes.budget_view(actor))["mode"] == "preview"
-
-
-@pytest.mark.asyncio
-async def test_feature_disabled_is_not_accessible(monkeypatch, context):
-    *_, actor = context
-    routes = router(monkeypatch)
-    monkeypatch.setattr(settings, "hierarchical_budgets_enabled", False)
-    with pytest.raises(HTTPException) as hidden:
-        await routes.budget_view(actor)
-    assert hidden.value.status_code == 404
-    # The flag is checked before scope resolution, which may call LiteLLM.
-    organization_access.resolve_scope.assert_not_awaited()
+    assert (await routes.budget_view(actor))["mode"] == "enforced"
 
 
 @pytest.mark.asyncio

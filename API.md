@@ -95,9 +95,9 @@ audited, without submitted values. See [the focused guide](docs/dynamic-policy-e
 
 ## Organization reporting
 
-System administrators retain full access. Designated users who administer a
-configured root through LiteGate roles or a current native LiteLLM role can read
-that subtree. Every endpoint scopes groups, users, usage, totals, and metadata;
+System administrators retain full access. Users listed in `owners:` of a
+configured group can read that subtree; a native LiteLLM team-admin role does
+not grant access. Every endpoint scopes groups, users, usage, totals, and metadata;
 an omitted selector never widens a delegated user's access. LiteLLM key actors
 cannot use these capabilities. See [configuration](docs/governance-and-analytics.md).
 
@@ -639,11 +639,11 @@ LiteGate limits remain enforced.
 
 ## Scoped budget proposals
 
-These routes require `hierarchical_budgets_enabled` and Organization scope:
+These routes require a configured `organizationHierarchy` and Organization scope:
 
 - `GET /api/v1/organization/budgets`: revisioned scoped allocations and native
-  capability limitations. `mode` is `preview` with `applied: false`, or
-  `enforced` with `applied: true` when `hierarchical_budgets_enforced` is set.
+  capability limitations. With a configured hierarchy `mode` is `enforced` with
+  `applied: true`.
   Each user's `mode` is `automatic`, `manual`, or `fixed` (an unbudgeted group's
   `perUser`); `allocation` is the cap enforcement applies. Only members who
   signed in or hold a key are listed.
@@ -678,13 +678,12 @@ Each group includes `allocation_error` (string or null). Invalid legacy groups
 remain readable with null `allocated`, `remainder`, and automatic user `allocation`;
 manual allocations remain numeric. System administrators and delegates may
 repair existing deficits incrementally without increasing any group's deficit;
-a deficit in another group does not block an unrelated edit. When hierarchical
-budgets are disabled, these routes return 404 before any access lookup.
+a deficit in another group does not block an unrelated edit.
 See [current enforcement and retirement limitations](docs/governance-and-analytics.md).
 
 ### Enforced budget mutation guards
 
-When `hierarchical_budgets_enforced` is enabled, managed key deletion, manual
+While `organizationHierarchy` is configured, managed key deletion, manual
 spend reset and additional key creation return 409. `POST /api/keys/regenerate`
 blocks the managed key, waits `KEY_ROTATION_SETTLE_SECONDS` (12 by default) for
 spend to settle, then replaces

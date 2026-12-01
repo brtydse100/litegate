@@ -32,7 +32,7 @@ Select a group row to open its edit panel and usage report, or expand it to
 fetch its direct children. When a branch would show more than three nested
 levels, the table re-roots at the opened group and a breadcrumb leads back up.
 The edit panel saves the group budget and per-person limit through the budget
-endpoints when hierarchical budgets are enabled; otherwise it is read-only.
+endpoints for people allowed to change them; otherwise it is read-only.
 Deeper groups load the same way as you open them. Child lists, team
 details, users and usage have separate loading/error states and retry controls;
 navigation remains usable while a slow branch or chart request completes.
@@ -77,7 +77,7 @@ organizationHierarchy:
         - members:
             - name: Engineering
               litellmTeamId: engineering
-              ssoGroups: ["engineering-users"]
+              owners: ["local:alice"]
               budget: { duration: "30d", groupTotal: 5000, perUser: 200 }
             - name: Marketing
               litellmTeamId: marketing
@@ -87,7 +87,7 @@ organizationHierarchy:
       groups:
         - parent: Engineering
           members:
-            - { name: Digital, ssoGroups: ["digital-users"], budget: { perUser: 50 } }
+            - { name: Digital, budget: { perUser: 50 } }
         - parent: Marketing
           members:
             - { name: Campaigns, ssoGroups: ["campaign-users"] }
@@ -104,6 +104,12 @@ organizationHierarchy:
           members:
             - { name: Social, ssoGroups: ["social-users"] }
 ```
+
+People (`userIds` and `ssoGroups`) belong only on teams without sub-teams; a
+group with sub-teams that lists people makes LiteGate refuse to start.
+`owners` may be set on any group and grants Organization access to that group
+and its sub-teams; each owner must also be listed in `userIds` of a team without
+sub-teams (see [scoped access](governance-and-analytics.md#scoped-organization-access)).
 
 `members` lists **groups within that level**, rather than people. Each bundle
 declares its `parent` once, referencing the immediately preceding level. Root
@@ -137,8 +143,8 @@ children without an explicit ID until it can check.
 
 ### Cleaning up after a restructure
 
-With `organization_cleanup_enabled: true`, LiteGate also empties and deletes teams
-it created or adopted once they leave the configuration. For example, if groups
+LiteGate also empties and deletes teams it created or adopted once they leave
+the configuration. For example, if groups
 A, B and C become A and B, and C's people move to B:
 
 1. Each person's keys move to B with their spend, as for any group change.
@@ -148,8 +154,7 @@ A, B and C become A and B, and C's people move to B:
    (`organization.team_deleted`).
 
 Teams LiteGate never created or adopted, and teams referenced by other settings
-(SSO default team, key team, group mappings, designations and group
-administrators) are never changed. Keys or people LiteGate does not manage keep
+(SSO default team, key team and group mappings) are never changed. Keys or people LiteGate does not manage keep
 the team for review. Nothing is deleted while no groups are configured. See
 [removed group retirement](governance-and-analytics.md#removed-group-retirement).
 
@@ -173,11 +178,12 @@ services:
         {"levels":[
           {"name":"Division","groups":[{"members":[
             {"name":"Engineering","litellmTeamId":"engineering",
-             "ssoGroups":["engineers"],"budget":{"perUser":100,"duration":"30d"}}
+             "owners":["alice@example.com"],"budget":{"perUser":100,"duration":"30d"}}
           ]}]},
           {"name":"Team","groups":[{"parent":"Engineering","members":[
             {"name":"Platform","userIds":["alice@example.com","local:operator"],
-             "budget":{"perUser":50}}
+             "budget":{"perUser":50}},
+            {"name":"Applications","ssoGroups":["engineers"]}
           ]}]}
         ]}
 ```
@@ -369,11 +375,10 @@ personal-user and team-member caps are removed only after the key policy is
 applied and verified. Normal creation remains limited to one key per user,
 including concurrent creation requests.
 
-`groupTotal` is an informational tracking target, allowed at any level, unless
-[enforced equal splits](governance-and-analytics.md#enforced-equal-splits) are
-enabled; then it is shared equally by the group's signed-in members.
+`groupTotal` is allowed at any level and is shared by the group's signed-in
+members through [enforced equal splits](governance-and-analytics.md#enforced-equal-splits).
 Engineering's $5,000 target compares against direct-team and descendant-team
-usage, counting each distinct team once. Exceeding it does **not** block keys.
+usage, counting each distinct team once.
 Managed teams have no native shared spend cap; individual keys enforce the
 inherited allowance. Native shared budgets on unrelated, unmanaged teams remain
 unchanged. Detailed historical user graphs attribute usage to current membership.
@@ -411,8 +416,8 @@ LiteLLM's reset scheduling. Lowering a cap below current spend may prevent furth
 requests immediately. Failures are shown in the admin dashboard.
 
 **Rate limits:** Hierarchy budgets are USD spending allowances, not request or token rate limits.
-`perUser` sets each managed key's spend allowance; `groupTotal` only tracks
-aggregate spend unless enforced equal splits are enabled. Neither field sets requests per minute (RPM), tokens per minute
+`perUser` sets each managed key's spend allowance; `groupTotal` is shared
+through enforced equal splits. Neither field sets requests per minute (RPM), tokens per minute
 (TPM), or concurrent request limits, and the hierarchy has no inherited rate-limit
 fields. For newly generated keys, use root-level `key_rpm_limit`, `key_tpm_limit`,
 and `key_max_parallel_requests` in `config.yaml` (or their uppercase environment
@@ -461,9 +466,9 @@ replacement before the operation finishes.
 
 Administrators open **Organization** to filter users and graphs by any level,
 inspect effective allowances and current-cycle spend, and compare daily spend,
-tokens, logged requests, groups, and models. Qualifying designated group
-administrators can access their authorized subtree through LiteGate-managed or
-native roles; other ordinary users and all LiteLLM-key identities remain denied.
+tokens, logged requests, groups, and models. Group owners
+(`owners:`) can access their authorized subtree; native LiteLLM team-admin roles,
+other ordinary users and all LiteLLM-key identities remain denied.
 See [scoped access and budget planning](governance-and-analytics.md).
 
 Groups without child groups show **Usage by member**, with each person's email
@@ -524,8 +529,8 @@ accepts exact existing user IDs and SSO email addresses. Email matching trims
 whitespace and ignores case; existing ID matching remains exact. Authenticated SSO claims can match by email. Startup can also discover an
 existing remote account as an operator assignment; local accounts require exact IDs.
 
-Email and `ssoGroups` matches use the same single-path resolver. Compatible
-ancestor matches select the deepest team and its inherited budget. Conflicting
+Email and `ssoGroups` matches use the same single-path resolver. People match
+only teams without sub-teams, which inherit budgets from their ancestors. Conflicting
 paths reject access rather than selecting one by order. Ancestor membership,
 key migration, and enforced allowances use the existing hierarchy lifecycle.
 

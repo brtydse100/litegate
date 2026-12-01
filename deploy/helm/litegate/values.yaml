@@ -48,8 +48,9 @@ ingress:
   tls: []
 
 # Optional organization structure. See docs/organization.md for a complete example.
-# Every group has a real team; keys use the deepest match. perUser is a per-key
-# allowance; groupTotal is a tracking target and does not cap descendant keys.
+# Every group has a real team; people belong only on teams without sub-teams and
+# owners: grants Organization access. perUser is a per-key allowance; groupTotal
+# is shared by the group's signed-in members as enforced key caps.
 # Groups and budgets are managed through these values; labels are chosen by you.
 organizationHierarchy:
   levels: []
@@ -171,23 +172,11 @@ config:
   # -- Generated-key defaults ------------------------------------------------
   # Store full keys in SQLite so owners and administrators can reveal them.
   saveApiKeysInDb: false
-  # Canonical user ID -> team IDs. Also requires a configured or native admin role.
-  organizationAccessDesignations: {}
-  # Native team ID -> canonical user IDs; LiteGate-scoped roles work without Enterprise.
-  organizationGroupAdmins: {}
-  # Remove moved members from old managed teams and delete emptied removed teams
-  # that LiteGate created or adopted; other teams are never changed.
-  organizationCleanupEnabled: false
   # Seconds between full organization sweeps (60-86400); budget edits wake it sooner.
   organizationSyncIntervalSeconds: 900
   analyticsEnabled: true
   analyticsRetentionDays: 90
   analyticsBatchConcurrency: 5
-  # Opt-in Budget planning page (proposals).
-  hierarchicalBudgetsEnabled: false
-  # Opt-in enforcement: split each group's groupTotal equally among signed-in
-  # members (perUser stays a ceiling) and apply planning-page values to keys.
-  hierarchicalBudgetsEnforced: false
   # Seconds an enforced key is paused during regeneration so LiteLLM records
   # its spend; keep above LiteLLM's proxy_batch_write_at (default 10).
   keyRotationSettleSeconds: 12

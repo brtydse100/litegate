@@ -51,7 +51,7 @@ def create_table(db) -> None:
 
 
 def enforced() -> bool:
-    return settings.hierarchical_budgets_enforced and bool(settings.organization_hierarchy.levels)
+    return bool(settings.organization_hierarchy.levels)
 
 
 def mark_participant(user_id: str) -> None:

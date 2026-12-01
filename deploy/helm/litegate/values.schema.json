@@ -145,6 +145,14 @@
           "title": "Userids",
           "type": "array"
         },
+        "owners": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 200,
+          "title": "Owners",
+          "type": "array"
+        },
         "budget": {
           "$ref": "#/$defs/OrganizationBudget"
         }
@@ -164,20 +172,6 @@
           "type": "boolean",
           "default": false
         },
-        "organizationAccessDesignations": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            },
-            "uniqueItems": true
-          }
-        },
-        "organizationCleanupEnabled": {
-          "type": "boolean"
-        },
         "analyticsEnabled": {
           "type": "boolean"
         },
@@ -196,27 +190,10 @@
           "minimum": 60,
           "maximum": 86400
         },
-        "hierarchicalBudgetsEnabled": {
-          "type": "boolean"
-        },
-        "hierarchicalBudgetsEnforced": {
-          "type": "boolean"
-        },
         "keyRotationSettleSeconds": {
           "type": "number",
           "minimum": 0,
           "maximum": 120
-        },
-        "organizationGroupAdmins": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            },
-            "uniqueItems": true
-          }
         }
       }
     },

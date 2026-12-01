@@ -30,8 +30,7 @@ def owned_teams() -> list[str]:
 
 def external_team_ids() -> set[str]:
     """Teams referenced by configuration other than the organization hierarchy."""
-    references = {team for teams in settings.organization_access_designations.values() for team in teams}
-    references.update(settings.organization_group_admins)
+    references: set[str] = set()
     for teams in settings.oidc_group_team_mapping.values():
         references.update([teams] if isinstance(teams, str) else teams)
     references.update(team for team in (settings.sso_default_team_id, settings.key_team_id) if team)
@@ -92,8 +91,6 @@ async def _remove_member(team_id: str, user_id: str, reason: str) -> None:
 
 async def remove_stale_memberships(user_id: str, node) -> None:
     """After a move, leave managed teams outside the member's current path."""
-    if not settings.organization_cleanup_enabled:
-        return
     nodes = settings.organization_hierarchy.nodes.values()
     keep = {ancestor.team_id for ancestor in nodes if node.path[: len(ancestor.path)] == ancestor.path}
     managed = {item.team_id for item in nodes} | await asyncio.to_thread(managed_team_ids)
@@ -142,8 +139,6 @@ async def retire_removed_teams() -> list[dict]:
     stays and is audited for review. Without any configured groups nothing is
     deleted, so an empty or unreadable hierarchy cannot remove every team.
     """
-    if not settings.organization_cleanup_enabled:
-        return []
     results = []
     configured = configured_team_ids()
     deletion = bool(settings.organization_hierarchy.levels)

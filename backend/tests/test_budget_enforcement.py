@@ -32,14 +32,15 @@ def tree(team_budget: dict) -> OrganizationHierarchy:
 
 @pytest.fixture
 def org(monkeypatch):
-    def configure(team_budget=None, *, enforced=True):
+    def configure(team_budget=None):
         hierarchy = tree(team_budget or {"groupTotal": 90})
         monkeypatch.setattr(settings, "organization_hierarchy", hierarchy)
-        monkeypatch.setattr(settings, "hierarchical_budgets_enforced", enforced)
         for user in ("ann", "ben", "cat", "dan"):
             store.remember(user, f"{user}@example.invalid", "explicit", [])
         return hierarchy
 
+    # Stale-membership cleanup always runs after a policy change.
+    monkeypatch.setattr(litellm, "list_user_team_ids", AsyncMock(return_value=[]))
     monkeypatch.setattr(enforcement, "_spent", {})
     monkeypatch.setattr(enforcement, "_primed", False)
     monkeypatch.setattr(enforcement, "_snapshot", None)
@@ -73,12 +74,6 @@ def test_per_user_is_a_ceiling_and_unbudgeted_groups_keep_it(org):
     join("ann", "ben", "dan")
     assert (cap("ann"), cap("ben")) == (20, 20)
     assert cap("dan") == 7
-
-
-def test_disabled_enforcement_keeps_fixed_per_user(org):
-    org({"groupTotal": 90, "perUser": 20}, enforced=False)
-    join("ann", "ben")
-    assert cap("ann") == 20
 
 
 def test_consumed_spend_is_never_reclaimed_by_a_new_member(org):
@@ -139,10 +134,10 @@ async def test_only_the_first_pass_lists_every_members_keys(org, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_disabled_enforcement_makes_no_extra_requests(org, monkeypatch):
+async def test_no_hierarchy_makes_no_extra_requests(org, monkeypatch):
     import asyncio
 
-    org(enforced=False)
+    monkeypatch.setattr(settings, "organization_hierarchy", OrganizationHierarchy())
     listing = AsyncMock(return_value=[])
     monkeypatch.setattr(litellm, "list_user_keys", listing)
     await enforcement.observe_all(["ann"], asyncio.Semaphore(5))
@@ -222,7 +217,6 @@ async def test_a_group_change_at_sign_in_gets_the_new_groups_share_not_zero(monk
         }
     )
     monkeypatch.setattr(settings, "organization_hierarchy", hierarchy)
-    monkeypatch.setattr(settings, "hierarchical_budgets_enforced", True)
     monkeypatch.setattr(enforcement, "_snapshot", None)
     monkeypatch.setattr(enforcement, "_marked", set())
     monkeypatch.setattr(enforcement, "_spent", {})

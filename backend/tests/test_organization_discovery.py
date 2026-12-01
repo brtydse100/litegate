@@ -16,7 +16,7 @@ REAL_REQUEST = upstream.request
 
 
 @pytest.fixture(autouse=True)
-def setup(monkeypatch, tmp_path):
+def setup(monkeypatch, tmp_path, unenforced_budgets):
     monkeypatch.setattr(settings, "local_users_db_path", str(tmp_path / "users.db"))
     configure(monkeypatch, ["alice@example.com"])
     local_users.init_db()
@@ -27,6 +27,7 @@ def setup(monkeypatch, tmp_path):
     monkeypatch.setattr(key_policy, "finish_team", AsyncMock())
     monkeypatch.setattr(key_policy, "normalize_individual_caps", AsyncMock())
     monkeypatch.setattr(litellm, "add_team_member", AsyncMock())
+    monkeypatch.setattr(litellm, "list_user_team_ids", AsyncMock(return_value=[]))
     monkeypatch.setattr(litellm, "get_user", AsyncMock(side_effect=lambda uid: {"user_info": user()} if uid == "subject" else None))
     monkeypatch.setattr(litellm, "list_user_keys", AsyncMock(return_value=[]))
     monkeypatch.setattr(upstream, "request", AsyncMock(return_value=page([user()])))

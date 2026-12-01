@@ -490,7 +490,6 @@ async function mockResponse(request: Request): Promise<Response> {
       local_users_enabled: true,
       analytics_enabled: true,
       organization_delegation_enabled: true,
-      hierarchical_budgets_enabled: true,
       // Synthetic budgets only; demo mode never connects to a LiteLLM proxy.
       litellm_enterprise_enabled: true,
     });

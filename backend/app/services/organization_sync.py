@@ -309,10 +309,9 @@ async def reconcile() -> None:
 async def reconciliation_attempt() -> bool:
     try:
         await reconcile()
-        if settings.organization_cleanup_enabled:
-            from app.services import organization_retirement
+        from app.services import organization_retirement
 
-            await organization_retirement.retire_removed_teams()
+        await organization_retirement.retire_removed_teams()
         return True
     except Exception:
         _logger.exception("Organization synchronization failed")

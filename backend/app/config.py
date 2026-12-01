@@ -46,11 +46,24 @@ class YamlConfigSettingsSource(PydanticBaseSettingsSource):
         return data
 
 
+# Settings removed with leaf-only organization teams, and what replaces each.
+_REMOVED_SETTINGS = {
+    "organization_access_designations": "declare owners: on organization groups",
+    "organization_group_admins": "declare owners: on organization groups",
+    "organization_cleanup_enabled": "remove it; cleanup of retired organization teams is always on",
+    "hierarchical_budgets_enabled": "remove it; budget planning is available whenever organizationHierarchy is configured",
+    "hierarchical_budgets_enforced": "remove it; organization budgets are enforced whenever organizationHierarchy is configured",
+}
+
+
 def _reject_removed_mapping(data: dict) -> None:
     for key in ("organization_mapping", "organization_mapping_file"):
         value = data.get(key) or os.environ.get(key.upper())
         if value and value != "{}":
             raise ValueError(f"{key} was removed in 2.15.1; migrate email assignments to organizationHierarchy.levels[].groups[].members[].userIds")
+    for key, replacement in _REMOVED_SETTINGS.items():
+        if key in data or key.upper() in os.environ:
+            raise ValueError(f"{key} ({key.upper()}) was removed; {replacement}")
 
 
 class Settings(BaseSettings):
@@ -102,16 +115,11 @@ class Settings(BaseSettings):
     key_duration: Optional[str] = None
     key_team_id: Optional[str] = None
     save_api_keys_in_db: bool = False
-    organization_access_designations: dict[str, list[str]] = Field(default_factory=dict)
-    organization_group_admins: dict[str, list[str]] = Field(default_factory=dict)
-    organization_cleanup_enabled: bool = False
     # Full organization sweep cadence; sign-ins and budget edits sync sooner.
     organization_sync_interval_seconds: int = Field(default=900, ge=60, le=86_400)
     analytics_enabled: bool = True
     analytics_retention_days: int = Field(default=90, ge=1, le=366)
     analytics_batch_concurrency: int = Field(default=5, ge=1, le=20)
-    hierarchical_budgets_enabled: bool = False
-    hierarchical_budgets_enforced: bool = False
     # Seconds a member's old key stays paused before its spend is copied;
     # match LiteLLM's proxy_batch_write_at (10 seconds by default) plus a margin.
     key_rotation_settle_seconds: float = Field(default=12, ge=0, le=120)

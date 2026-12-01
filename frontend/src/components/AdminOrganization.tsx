@@ -92,11 +92,9 @@ function Metric({
 }
 
 export default function AdminOrganization({
-  budgetsEnabled = false,
   email,
   isAdmin = false,
 }: {
-  budgetsEnabled?: boolean;
   email?: string;
   /** Global administrators also see gateway readiness. */
   isAdmin?: boolean;
@@ -149,7 +147,7 @@ export default function AdminOrganization({
   const budgets = useQuery({
     queryKey: ["organization-budgets"],
     queryFn: api.organizationBudgets,
-    enabled: enabled && budgetsEnabled,
+    enabled,
     retry: false,
   });
 

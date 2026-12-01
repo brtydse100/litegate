@@ -18,12 +18,15 @@ def isolated_initialized_database(tmp_path, monkeypatch):
     local_users.init_db()
 
 
-@pytest.fixture(autouse=True)
-def isolated_organization_admin_cache(monkeypatch):
-    """Native team-admin lookups are cached process-wide; isolate each test."""
-    from app.services import organization_access
+@pytest.fixture
+def unenforced_budgets(monkeypatch):
+    """Budgets are always enforced with a hierarchy; isolate synchronization-only checks.
 
-    monkeypatch.setattr(organization_access, "_admin_cache", {})
+    Enforced allocation and its fail-closed guards are covered by the budget tests.
+    """
+    from app.services import budget_enforcement
+
+    monkeypatch.setattr(budget_enforcement, "enforced", lambda: False)
 
 
 @pytest.fixture(autouse=True)

@@ -29,7 +29,7 @@ def authority(monkeypatch):
                     "groups": [
                         {
                             "members": [
-                                {"name": "Engineering", "litellmTeamId": "eng", "budget": {"groupTotal": 100}},
+                                {"name": "Engineering", "litellmTeamId": "eng", "owners": ["manager"], "budget": {"groupTotal": 100}},
                                 {"name": "Other", "litellmTeamId": "other", "budget": {"groupTotal": 100}},
                             ]
                         }
@@ -41,8 +41,14 @@ def authority(monkeypatch):
                         {
                             "parent": "Engineering",
                             "members": [
-                                {"name": "Apps", "litellmTeamId": "apps", "userIds": ["alice"], "budget": {"groupTotal": 40}},
-                                {"name": "Infra", "litellmTeamId": "infra", "userIds": ["bob"], "budget": {"groupTotal": 40}},
+                                {
+                                    "name": "Apps",
+                                    "litellmTeamId": "apps",
+                                    "userIds": ["alice", "child-manager"],
+                                    "owners": ["child-manager"],
+                                    "budget": {"groupTotal": 40},
+                                },
+                                {"name": "Infra", "litellmTeamId": "infra", "userIds": ["bob", "manager"], "budget": {"groupTotal": 40}},
                             ],
                         }
                     ],
@@ -51,10 +57,6 @@ def authority(monkeypatch):
         }
     )
     monkeypatch.setattr(settings, "organization_hierarchy", tree)
-    monkeypatch.setattr(settings, "hierarchical_budgets_enabled", True)
-    monkeypatch.setattr(settings, "hierarchical_budgets_enforced", False)
-    monkeypatch.setattr(settings, "organization_access_designations", {"manager": ["eng"], "child-manager": ["apps"]})
-    monkeypatch.setattr(settings, "organization_group_admins", {"eng": ["manager"], "apps": ["child-manager"]})
     monkeypatch.setattr(budgets.native, "capabilities", AsyncMock(return_value={"supported": False, "version": None, "reasons": []}))
     for user in ("alice", "bob"):
         organization_store.remember(user, f"{user}@example.invalid", "explicit", [])

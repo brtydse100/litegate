@@ -153,7 +153,6 @@ async def test_merged_group_members_leave_the_removed_team_before_it_is_deleted(
     c_team = node(before, "C").team_id
     after = tree({"Org": ["A", "B"]})
     monkeypatch.setattr(settings, "organization_hierarchy", after)
-    monkeypatch.setattr(settings, "organization_cleanup_enabled", True)
     unresolved({"org": "Org", node(after, "A").team_id: "A", node(after, "B").team_id: "B", c_team: "C"})
     await bindings.ensure()
     organization_retirement.mark_created(c_team)
@@ -182,7 +181,6 @@ async def test_merged_group_members_leave_the_removed_team_before_it_is_deleted(
 async def test_moving_member_leaves_old_managed_team_but_not_other_teams(monkeypatch):
     hierarchy = tree({"Eng": ["B", "C"], "Ops": []})
     monkeypatch.setattr(settings, "organization_hierarchy", hierarchy)
-    monkeypatch.setattr(settings, "organization_cleanup_enabled", True)
     monkeypatch.setattr(settings, "sso_default_team_id", "everyone")
     b, c = node(hierarchy, "B"), node(hierarchy, "C")
     monkeypatch.setattr(litellm, "list_user_team_ids", AsyncMock(return_value=["eng", b.team_id, c.team_id, "everyone", "unrelated"]))

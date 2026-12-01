@@ -1,4 +1,4 @@
-"""Delegated access is a current capability and never reveals other subtrees."""
+"""Owner access is configured per group and never reveals other subtrees."""
 
 from datetime import datetime, timezone
 from importlib import import_module, util
@@ -15,14 +15,26 @@ from app.services import local_users, organization_client as upstream, organizat
 from tests.test_organization_config import example
 
 
+def owned_tree(**owners: list[str]) -> OrganizationHierarchy:
+    """The example hierarchy with the delegate on a leaf team and the given group owners."""
+    data = example()
+    for level in data["levels"]:
+        for bundle in level["groups"]:
+            for member in bundle["members"]:
+                if member["name"] == "squad2":
+                    member["userIds"] = [*member["userIds"], "delegate", "delegate@example.com"]
+                if member["name"] in owners:
+                    member["owners"] = owners[member["name"]]
+    return OrganizationHierarchy.model_validate(data)
+
+
 @pytest.fixture
 def scoped(monkeypatch, tmp_path):
-    tree = OrganizationHierarchy.model_validate(example())
+    tree = owned_tree(Digital=["delegate"])
     monkeypatch.setattr(settings, "organization_hierarchy", tree)
     monkeypatch.setattr(settings, "local_users_db_path", str(tmp_path / "scope.db"))
     local_users.init_db()
     root = next(node for node in tree.nodes.values() if node.member.name == "Digital")
-    monkeypatch.setitem(settings.__dict__, "organization_access_designations", {"delegate": [root.team_id]})
     store.remember("alice", "alice@example.com", "sso", ["squad1"])
     store.remember("outsider", "outside@example.com", "sso", [])
     store.remember("broken", "broken@example.com", "sso", ["squad1", "squad2"])
@@ -34,38 +46,33 @@ def scoped(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_litegate_group_admin_works_without_enterprise_and_requires_both_grants(monkeypatch, scoped):
+async def test_owner_by_user_id_needs_no_litellm_lookup(monkeypatch, scoped):
     _, root, actor = scoped
     access = import_module("app.services.organization_access")
-    monkeypatch.setitem(settings.__dict__, "organization_group_admins", {root.team_id: ["delegate"]})
     monkeypatch.setattr(upstream, "team_info", AsyncMock(side_effect=HTTPException(403, "Native team-admin license unavailable")))
     scope = await access.resolve_scope(actor)
     assert scope.roots == (root.id,)
+    assert not scope.global_admin
     upstream.team_info.assert_not_awaited()
-    monkeypatch.setitem(settings.__dict__, "organization_access_designations", {})
+    monkeypatch.setattr(settings, "organization_hierarchy", owned_tree())
     with pytest.raises(HTTPException) as denied:
         await access.resolve_scope(actor)
     assert denied.value.status_code == 403
 
 
 @pytest.mark.asyncio
-async def test_designation_requires_live_admin_and_revocation_applies_after_cache_ttl(monkeypatch, scoped):
-    _, root, actor = scoped
-    assert util.find_spec("app.services.organization_access") is not None, "Organization capability resolver is required"
+@pytest.mark.parametrize("auth_source, allowed", [("sso", True), ("local", False)])
+async def test_owner_by_email_matches_verified_sso_identities_case_insensitively(monkeypatch, scoped, auth_source, allowed):
+    _, root, _ = scoped
     access = import_module("app.services.organization_access")
-    clock = [1000.0]
-    monkeypatch.setattr(access, "monotonic", lambda: clock[0])
-    scope = await access.resolve_scope(actor)
-    assert scope.roots == (root.id,)
-    assert not scope.global_admin
-    monkeypatch.setattr(upstream, "team_info", AsyncMock(return_value={"team_info": {"members_with_roles": []}}))
-    # Repeated organization requests within the TTL reuse one native lookup.
-    assert (await access.resolve_scope(actor)).roots == (root.id,)
-    upstream.team_info.assert_not_awaited()
-    clock[0] += access.ADMIN_TTL
-    with pytest.raises(HTTPException) as denied:
-        await access.resolve_scope(actor)
-    assert denied.value.status_code == 403
+    monkeypatch.setattr(settings, "organization_hierarchy", owned_tree(Digital=["Delegate@Example.com"]))
+    actor = ApiActor(CurrentUser(user_id="subject-1", email="delegate@EXAMPLE.com", role="user", auth_source=auth_source))
+    if allowed:
+        assert (await access.resolve_scope(actor)).roots == (root.id,)
+    else:
+        with pytest.raises(HTTPException) as denied:
+            await access.resolve_scope(actor)
+        assert denied.value.status_code == 403
 
 
 @pytest.mark.asyncio
@@ -108,24 +115,18 @@ async def test_reports_hide_parent_paths_issues_and_never_fetch_other_teams(monk
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("authority", ["undesignated", "user", "unavailable", "wrong_team"])
+@pytest.mark.parametrize("authority", ["unowned", "native_team_admin"])
 async def test_unknown_or_insufficient_authority_fails_closed(monkeypatch, scoped, authority):
     _, root, actor = scoped
     access = import_module("app.services.organization_access")
-    if authority == "undesignated":
-        monkeypatch.setattr(settings, "organization_access_designations", {})
-    elif authority == "user":
-        monkeypatch.setattr(
-            upstream, "team_info", AsyncMock(return_value={"team_info": {"members_with_roles": [{"user_id": "delegate", "role": "user"}]}})
-        )
-    elif authority == "wrong_team":
+    monkeypatch.setattr(settings, "organization_hierarchy", owned_tree())
+    if authority == "native_team_admin":
+        # A LiteLLM team admin no longer receives LiteGate organization access.
         monkeypatch.setattr(
             upstream,
             "team_info",
-            AsyncMock(return_value={"team_info": {"team_id": "another", "members_with_roles": [{"user_id": "delegate", "role": "admin"}]}}),
+            AsyncMock(return_value={"team_info": {"team_id": root.team_id, "members_with_roles": [{"user_id": "delegate", "role": "admin"}]}}),
         )
-    else:
-        monkeypatch.setattr(upstream, "team_info", AsyncMock(side_effect=HTTPException(502, "unavailable")))
     with pytest.raises(HTTPException) as denied:
         await access.resolve_scope(actor)
     assert denied.value.status_code == 403
@@ -133,27 +134,11 @@ async def test_unknown_or_insufficient_authority_fails_closed(monkeypatch, scope
 
 
 @pytest.mark.asyncio
-async def test_transient_upstream_failure_serves_last_good_answer_only_briefly(monkeypatch, scoped):
+async def test_multiple_owned_roots_include_descendants_without_descendant_owners(monkeypatch, scoped):
     _, root, actor = scoped
-    access = import_module("app.services.organization_access")
-    clock = [1000.0]
-    monkeypatch.setattr(access, "monotonic", lambda: clock[0])
-    assert (await access.resolve_scope(actor)).roots == (root.id,)
-    monkeypatch.setattr(upstream, "team_info", AsyncMock(side_effect=HTTPException(502, "unavailable")))
-    clock[0] += access.ADMIN_TTL
-    assert (await access.resolve_scope(actor)).roots == (root.id,)
-    upstream.team_info.assert_awaited_once()
-    clock[0] += access.STALE_TTL
-    with pytest.raises(HTTPException) as denied:
-        await access.resolve_scope(actor)
-    assert denied.value.status_code == 403
-
-
-@pytest.mark.asyncio
-async def test_multiple_designated_roots_include_descendants_without_descendant_admin(monkeypatch, scoped):
-    tree, root, actor = scoped
+    tree = owned_tree(Digital=["delegate"], Campaigns=["delegate"], squad1=["delegate"])
+    monkeypatch.setattr(settings, "organization_hierarchy", tree)
     other = next(node for node in tree.nodes.values() if node.member.name == "Campaigns")
-    monkeypatch.setattr(settings, "organization_access_designations", {"delegate": [root.team_id, other.team_id]})
     access = import_module("app.services.organization_access")
     scope = await access.resolve_scope(actor)
     assert scope.roots == (root.id, other.id)

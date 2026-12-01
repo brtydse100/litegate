@@ -27,8 +27,6 @@ class UserEdit(Activation):
 
 
 async def _scope(actor):
-    if not settings.hierarchical_budgets_enabled:
-        raise HTTPException(404, "Hierarchical budget previews are disabled")
     return await access.resolve_scope(actor)
 
 

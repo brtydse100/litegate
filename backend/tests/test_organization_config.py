@@ -20,7 +20,6 @@ def example():
                             {
                                 "name": "Engineering",
                                 "litellmTeamId": "engineering",
-                                "ssoGroups": ["engineers"],
                                 "budget": {"duration": "30d", "groupTotal": 5000, "perUser": 200},
                             },
                             {"name": "Marketing", "litellmTeamId": "marketing", "budget": {"perUser": 25}},
@@ -34,7 +33,7 @@ def example():
                     {
                         "parent": "Engineering",
                         "members": [
-                            {"name": "Digital", "ssoGroups": ["digital"], "budget": {"perUser": 50}},
+                            {"name": "Digital", "budget": {"perUser": 50}},
                         ],
                     },
                     {"parent": "Marketing", "members": [{"name": "Campaigns"}]},
