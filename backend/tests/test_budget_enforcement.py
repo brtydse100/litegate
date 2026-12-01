@@ -1,4 +1,4 @@
-"""Enforced equal groupTotal splits among signed-in members, applied to key caps."""
+"""Enforced equal groupTotal splits among signed-in leaf members, applied to key caps."""
 
 from unittest.mock import AsyncMock
 
@@ -92,7 +92,8 @@ def test_planning_page_override_and_envelope_are_enforced(org):
     engineering = next(node for node in hierarchy.nodes.values() if node.team_id == "eng")
     budget_store.edit(0, lambda state: state.update(envelopes={engineering.id: 120_000_000}, overrides={"ann": 60_000_000}))
     enforcement.refresh()
-    assert (cap("ann"), cap("ben"), cap("cat")) == (60, 30, 30)
+    # Unassigned people get envelope / participants, like a window member split.
+    assert (cap("ann"), cap("ben"), cap("cat")) == (60, 40, 40)
 
 
 @pytest.mark.asyncio
@@ -161,7 +162,7 @@ async def test_admin_budget_changes_survive_a_restart(org, monkeypatch):
     monkeypatch.setattr(enforcement, "_marked", set())
     monkeypatch.setattr(litellm, "list_user_keys", AsyncMock(return_value=[]))
     await enforcement.observe_all(["ann", "ben", "cat"], asyncio.Semaphore(5))
-    assert (cap("ann"), cap("ben"), cap("cat")) == before == (60, 30, 30)
+    assert (cap("ann"), cap("ben"), cap("cat")) == before == (60, 40, 40)
 
 
 @pytest.mark.asyncio
@@ -232,8 +233,8 @@ def test_spend_changes_alone_do_not_rewrite_caps(org):
     join("ann", "ben")
     snapshot = enforcement.refresh()
     enforcement.observe_spend("ann", 44)
-    # Refresh accounting floors while keeping all effective allocations unchanged.
-    assert enforcement.refresh()["rows"] == snapshot["rows"]
+    # Refresh accounting floors while keeping all effective shares unchanged.
+    assert {key: row["users"] for key, row in enforcement.refresh()["rows"].items()} == {key: row["users"] for key, row in snapshot["rows"].items()}
     assert (cap("ann"), cap("ben")) == (45, 45)
 
 

@@ -1,4 +1,4 @@
-"""Allocation conservation, spent reservations, and durable concurrent edits."""
+"""Budget splits, overcommit, spend floors, and durable concurrent edits."""
 
 from concurrent.futures import ThreadPoolExecutor
 from importlib import import_module, util
@@ -36,40 +36,47 @@ def module(name):
     return import_module(f"app.services.{name}")
 
 
-def test_children_manual_zero_and_equal_direct_users_conserve_integer_units(tree):
+def test_parent_splits_among_children_and_leaf_splits_equally_with_manual_overrides(tree):
     allocation = module("budget_allocations")
     root, child = tree.nodes.values()
     result = allocation.allocate(
         tree,
-        {root.id: 101, child.id: 20},
+        {root.id: 100, child.id: 90},
         {"manual": 10, "zero": 0},
-        {"manual": root.id, "zero": root.id, "auto1": root.id, "auto2": root.id, "nested": child.id},
+        {"manual": child.id, "zero": child.id, "auto1": child.id, "auto2": child.id},
     )
-    assert result[root.id]["users"] == {"auto1": 35, "auto2": 35, "manual": 10, "zero": 0}
-    assert result[root.id]["remainder"] == 1
-    assert result[child.id]["users"] == {"nested": 20}
-    assert result[root.id]["allocated"] == 100
+    # Parents have no people; their budget is split among child groups.
+    assert result[root.id]["users"] == {}
+    assert result[root.id]["allocated"] == 90 and result[root.id]["remainder"] == 10
+    # Unassigned people get envelope // participants, manual people their amount.
+    assert result[child.id]["users"] == {"auto1": 22, "auto2": 22, "manual": 10, "zero": 0}
+    assert result[child.id]["overcommitted"] is False
 
 
-def test_spent_removed_users_remain_reserved_and_new_children_default_zero(tree):
+def test_overcommit_is_accepted_for_children_and_leaf_manual_amounts(tree):
     allocation = module("budget_allocations")
     root, child = tree.nodes.values()
-    result = allocation.allocate(tree, {root.id: 100}, {}, {"new": root.id}, {root.id: 30})
-    assert result[root.id]["users"] == {"new": 70}
-    assert result[child.id]["assigned"] == 0
+    result = allocation.allocate(tree, {root.id: 100, child.id: 150}, {"a": 120}, {"a": child.id, "b": child.id})
+    assert result[root.id]["overcommitted"] is True and result[root.id]["remainder"] == -50
+    assert result[child.id]["users"] == {"a": 120, "b": 75}
+    assert result[child.id]["overcommitted"] is True
 
 
-def test_rejects_overallocation_including_descendant_and_spent_floors(tree):
+def test_shares_never_fall_below_spend_and_subtree_spend_is_summed(tree):
     allocation = module("budget_allocations")
     root, child = tree.nodes.values()
-    for envelopes, overrides, reservations in [
-        ({root.id: 100, child.id: 101}, {}, {}),
-        ({root.id: 100}, {"a": 101}, {}),
-        ({root.id: 100}, {"a": 80}, {root.id: 30}),
-    ]:
-        with pytest.raises(HTTPException) as failed:
-            allocation.allocate(tree, envelopes, overrides, {"a": root.id}, reservations)
-        assert failed.value.status_code == 409
+    result = allocation.allocate(tree, {root.id: 100, child.id: 40}, {"a": 5}, {"a": child.id, "b": child.id}, spent={"a": 8, "b": 30})
+    assert result[child.id]["users"] == {"a": 8, "b": 30}
+    assert result[child.id]["spent"] == 38 and result[child.id]["unspent"] == 2
+    assert result[root.id]["spent"] == 38 and result[root.id]["unspent"] == 62
+
+
+def test_leaf_without_budget_keeps_per_user_for_unassigned_people(tree):
+    allocation = module("budget_allocations")
+    root, child = tree.nodes.values()
+    result = allocation.allocate(tree, {}, {"a": 7}, {"a": child.id, "b": child.id})
+    assert result[child.id]["users"] == {"a": 7, "b": None}
+    assert result[child.id]["remainder"] is None and result[child.id]["unspent"] is None
 
 
 def test_precision_and_nonfinite_amounts_are_rejected():

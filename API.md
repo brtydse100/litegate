@@ -644,15 +644,23 @@ These routes require a configured `organizationHierarchy` and Organization scope
 - `GET /api/v1/organization/budgets`: revisioned scoped allocations and native
   capability limitations. With a configured hierarchy `mode` is `enforced` with
   `applied: true`.
-  Each user's `mode` is `automatic`, `manual`, or `fixed` (an unbudgeted group's
-  `perUser`); `allocation` is the cap enforcement applies. Only members who
-  signed in or hold a key are listed.
-- `PATCH /api/v1/organization/budgets/groups/{id}`: `{revision, amount}` assigns
-  a child allocation within its parent's existing budget. A team administrator
-  cannot change their own team's assigned total; only a parent-scope or system
-  administrator may assign that total. Direct requests to change it return 403.
+  Users are listed only on teams without sub-teams; a parent group's `users` is
+  empty. Each user's `mode` is `automatic` (budget / participants), `manual`, or
+  `fixed` (a team without a budget: `perUser`); `allocation` is that share capped
+  by `perUser`. The key cap can be lower: spend also stops at every budgeted
+  group above. Only members who signed in or hold a key are listed. Each group
+  reports `assigned` (its budget, 0 without one), `allocated` (child teams'
+  budgets, or the sum of its people's shares), `remainder` (`assigned` minus
+  `allocated`, negative when overcommitted, null without a budget) and
+  `overcommitted` (boolean).
+- `PATCH /api/v1/organization/budgets/groups/{id}`: `{revision, amount}` sets a
+  child team's budget. Child budgets may add up to more than the parent's. A team
+  owner cannot change their own team's assigned total; only a parent-scope owner
+  or system administrator may set it. Direct requests to change it return 403.
 - `PATCH /api/v1/organization/budgets/groups/{id}/users/{user_id}`:
-  `{revision, amount}` sets a manual direct-user override. Null restores auto.
+  `{revision, amount}` sets a manual override for a person of a team without
+  sub-teams (404 otherwise). Null restores the equal share. Overrides may add up
+  to more than the team's budget.
 - `POST /api/v1/organization/budgets/activate`: `{revision}` is system-admin
   only and currently returns 503. Enforcement is enabled by configuration.
 - Each group also reports `per_user` (the effective per-user limit),
@@ -669,16 +677,13 @@ about a minute. Team listings add `organization_node_id`,
 `organization_per_user` and `organization_per_user_override` for
 configuration-managed teams.
 
-Amounts have at most six decimal places. Conflicting revisions/over-allocation
-return 409. A delegate cannot increase their own personal allocation indirectly.
-Inaccessible groups/direct users return 404. Qualified delegated portal users
-can use these scoped routes; other ordinary users and LiteLLM-key identities
-are denied. Activation requires a system administrator.
-Each group includes `allocation_error` (string or null). Invalid legacy groups
-remain readable with null `allocated`, `remainder`, and automatic user `allocation`;
-manual allocations remain numeric. System administrators and delegates may
-repair existing deficits incrementally without increasing any group's deficit;
-a deficit in another group does not block an unrelated edit.
+Amounts are nonnegative, finite and have at most six decimal places (422
+otherwise). Conflicting revisions return 409; allocations above a budget are
+accepted and reported with `overcommitted`. An owner cannot increase their own
+personal allocation, directly or indirectly (403). Inaccessible groups and
+people return 404. Qualified delegated portal users can use these scoped routes;
+other ordinary users and LiteLLM-key identities are denied. Activation requires
+a system administrator.
 See [current enforcement and retirement limitations](docs/governance-and-analytics.md).
 
 ### Enforced budget mutation guards

@@ -1,7 +1,9 @@
 """Serialize enforced policy writes with fresh spend and decreases first.
 
-Shares are computed per organization group: a group's members split its own
-amount, so writes for different groups cannot fund each other. Each operation
+Shares are computed per organization group: a leaf's members split its own
+amount, so writes for different groups cannot fund each other. Ancestor budgets
+only lower caps as spend grows, from the spend last observed for each member;
+spend elsewhere since then is applied by that group's next pass. Each operation
 therefore locks only the groups it can change (the member's current group, the
 group they came from and the groups their keys are in) and re-reads only those
 members' keys; operations on other groups run in parallel.
@@ -173,15 +175,28 @@ def _groups_for(user_id: str, identities: list[dict], current_keys: list[dict]) 
     return groups
 
 
-async def _collect(identities):
-    observations = {}
+async def _collect(identities, own: str | None = None):
+    """Observe every member's keys; return them and the people skipped.
+
+    Another person with conflicting or removed mappings is skipped (their caps
+    stay as they are), so one invalid membership cannot fail everyone's pass.
+    The operation's ``own`` user still fails.
+    """
+    observations, skipped = {}, set()
     semaphore = asyncio.Semaphore(5)
 
     async def one(identity):
-        node = _node(identity)
-        if node is None:
-            if identity.get("team_id"):
+        try:
+            node = _node(identity)
+            if node is None and identity.get("team_id"):
                 raise HTTPException(409, "Resolve removed organization mappings before reallocating budgets")
+        except HTTPException as exc:
+            if identity["user_id"] == own:
+                raise
+            _logger.warning("Skipping %s in this budget pass: %s", identity["user_id"], exc.detail)
+            skipped.add(identity["user_id"])
+            return
+        if node is None:
             return
         async with semaphore:
             user_id = identity["user_id"]
@@ -208,15 +223,22 @@ async def _collect(identities):
     for result in results:
         if isinstance(result, BaseException):
             raise result
-    return observations
+    return observations, skipped
 
 
 async def _decrease(identities, observations):
     for identity in identities:
+        if identity["user_id"] not in observations:
+            continue  # Skipped or unmapped: their caps stay as they are.
         node = _node(identity)
         if node is None:
             continue
-        target = enforcement.allowance(node, identity["user_id"]).per_user
+        try:
+            target = enforcement.allowance(node, identity["user_id"]).per_user
+        except HTTPException as exc:
+            # Membership changed mid-pass: keep this person's caps; others continue.
+            _logger.warning("Keeping %s's key budget in this pass: %s", identity["user_id"], exc.detail)
+            continue
         for key in observations.get(identity["user_id"], []):
             if target is None:
                 continue
@@ -247,14 +269,14 @@ async def _run(groups: set[str] | None, operation, *, user_id: str | None = None
                     chosen.append(identity)
                 elif members is None and (node := _resolved(identity)) is not None and node.id in groups:
                     chosen.append(identity)
-        observations = await _collect(chosen)
+        observations, skipped = await _collect(chosen, user_id)
         if user_id is not None and groups is not None:
             current = observations.get(user_id)
             if current is None:
                 current = await litellm.list_user_keys(user_id)
             if not _groups_for(user_id, identities, current) <= groups:
                 raise _Widen
-        token = await enforcement.pin()
+        token = await enforcement.pin(skipped)
         cache_token = _observed.set(observations)
         try:
             await _decrease(chosen, observations)

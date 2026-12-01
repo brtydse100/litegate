@@ -206,7 +206,8 @@ async def test_incomplete_member_budget_verification_keeps_the_personal_cap(nati
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("group, allowance", [("squad1", 100), ("squad2", 50), ("unlimited", None), ("blocked", 0)])
+# Engineering's groupTotal (5000) stops spend on every key below it, even an unlimited perUser.
+@pytest.mark.parametrize("group, allowance", [("squad1", 100), ("squad2", 50), ("unlimited", 5000), ("blocked", 0)])
 async def test_inherited_null_and_zero_allowances_are_applied_to_keys(native, group, allowance):
     tree, state = native
     await sync.remember("alice", "alice@example.com", "sso", [group])

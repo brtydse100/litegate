@@ -135,24 +135,19 @@ numeric editing retain their full precision.
 Budget planning is available whenever `organizationHierarchy` is configured and
 stores allocations: team budgets are edited in a group's **Organization** panel
 and member allowances in its **People** list. They cap members' keys (see
-[Enforced equal splits](#enforced-equal-splits)). Child envelopes and manual direct-user overrides reserve
-funds first; the remainder is divided equally among other direct users using
-integer micro-dollars. Children allocate recursively; descendant users are not
-counted twice. Zero is a manual zero allocation; a blank override means automatic.
-Manual overrides persist across recalculation. Conflicting revision edits and
-over-allocation are rejected transactionally. Delegates cannot edit their scoped
-root envelope or raise their own personal allowance, including indirectly.
-Team administrators redistribute the team's existing allowance among members
-and child teams; redistribution cannot expand that team's assigned total.
-Only an authorized parent or system administrator changes the assigned total.
-The backend enforces this restriction even for direct API requests.
+[Enforced equal splits](#enforced-equal-splits)). A parent team's budget is split
+among its child teams; only teams without sub-teams have people, and their budget
+is split among them in integer micro-dollars. Zero is a manual zero allocation; a
+blank override means the equal share. Manual overrides persist across
+recalculation. Conflicting revision edits are rejected transactionally.
 
-Invalid legacy proposals remain visible with a group-specific allocation error.
-Automatic shares and allocation totals are unavailable until repaired; explicit
-overrides remain visible. System administrators and delegates may repair
-deficits incrementally, provided no group's deficit increases. An existing
-deficit in another group, including one outside a delegate's scope, does not
-block unrelated edits.
+Splits may **overcommit**: child budgets may add up to more than the parent's,
+and people's manual amounts to more than their team's. Such edits are saved, and
+the team shows a warning ("spend stops at this team's budget"), because key caps
+stop spend at every budgeted team anyway. Owners cannot edit the budget of the
+top team they own or raise their own personal allowance, including indirectly.
+Only an owner of the parent team or a system administrator changes a team's
+budget. The backend enforces this restriction even for direct API requests.
 
 Existing per-key enforcement remains active. The page reports unknown used and
 remaining amounts as unavailable. Its native Activate action returns 503. A native adapter and durable apply journal are covered by contract
@@ -166,24 +161,35 @@ key caps, which can lower existing caps. Budget planning only adds manual values
 on top.
 
 - A group is **budgeted** when it has `groupTotal`, a planned envelope, or
-  a manual override for one of its members. Its amount, minus budgeted child
-  groups and manual overrides, is shared **equally** by its participating direct
-  members. No administrator action is needed.
+  a manual override for one of its members. In a team without sub-teams, a
+  person with a manual override gets that amount and every other participating
+  person gets the team's budget **divided by its number of participants**
+  (overrides are not subtracted first). No administrator action is needed.
+- **Spend stops at every budgeted team on a person's path.** Each pass caps a
+  key at the lower of the person's share and their current-period spend plus the
+  smallest unspent budget (budget minus the spend of its people) among their own
+  team and each budgeted team above it, never below what they already spent. A
+  team's spend is the sum of the spend LiteGate already observes for its people,
+  with no extra LiteLLM requests. Requests between passes, and spend not yet
+  observed for other people, can overshoot a team's budget until the next pass
+  lowers the caps.
 - **Participants** are members who signed in or already hold a key. Nobody is
   reserved a share before they use LiteGate. When someone signs in for the first
   time, every share in their group is recalculated. Sign-in lowers the
   affected caps at once; the next organization sweep applies any increases.
   Upgrading counts users who already signed in.
-- `perUser` remains a **ceiling** on each share. Members of unbudgeted groups
-  keep their fixed `perUser` allowance, and those groups are not deducted from
-  their parent.
+- `perUser` remains a **ceiling** on each share. People of teams without a
+  budget keep their fixed `perUser` allowance, still limited by budgeted teams
+  above them.
 - Shares never fall below a member's current-period spend, so a newcomer only
   shares what is left. Shares are recalculated every pass from current spend,
   so a restart or a period reset is reflected, but a key is only rewritten when
   its share actually changes. Every enforced write collects current managed-key
   spend before pinning shares. Reconciliation reuses that roster while applying
   policy. Required decreases are verified before any increases; a failed read or
-  decrease aborts the operation without raising caps.
+  decrease aborts the operation without raising caps. A person with conflicting
+  or removed mappings is skipped (their key keeps its current cap) instead of
+  failing everyone else's pass.
 - Enforced accounts support **one key**. Multiple-key owners stop the operation
   before existing controls are removed. Additional key creation is rejected.
 - Members replace their own key with **Regenerate key**. LiteGate first blocks the

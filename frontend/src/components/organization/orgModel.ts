@@ -141,6 +141,11 @@ export const money = (value: number | null | undefined) =>
   value == null ? "—" : formatUsd(value);
 
 /** Whole-dollar amounts drop their cents to keep dense tables readable. */
+/** Allocations may exceed a team's budget; key caps still stop spend at it. */
+export function overcommitWarning(hasChildTeams: boolean) {
+  return `${hasChildTeams ? "Child budgets" : "People's allowances"} add up to more than this team's budget; spend stops at this team's budget.`;
+}
+
 export const shortMoney = (value: number | null | undefined): string =>
   value == null
     ? "—"

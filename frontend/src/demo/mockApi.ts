@@ -91,7 +91,9 @@ for (const key of installationKeys)
   Object.assign(key, organizationKeyPolicy(key.user_id ?? ""));
 demoUser.team_ids = [organizationKeyPolicy(demoUser.user_id)!.team_id];
 
-// Demo team owners: one owns a team of people, one a team of teams.
+// Demo team owners: one owns a team of people, one a team of teams. Like
+// `owners:` in organizationHierarchy, the owner (alex, demo-admin) is one of
+// the people of a team without sub-teams (Platform).
 const demoOwners: Record<string, string> = {
   "platform-owner": "platform",
   "infrastructure-owner": "infrastructure",

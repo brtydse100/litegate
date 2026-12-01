@@ -170,7 +170,9 @@ existing remote account as an operator assignment; local accounts require exact 
 Email and `ssoGroups` matches use the same single-path resolver. Compatible
 ancestor matches select the deepest team and its inherited budget. Conflicting
 paths reject access rather than selecting one by order. Ancestor membership,
-key migration, and enforced allowances use the existing hierarchy lifecycle.
+key migration, and enforced allowances use the existing hierarchy lifecycle. A
+person with conflicting or removed mappings does not fail the organization sweep
+for everyone else; their key keeps its current cap until the mapping is fixed.
 
 Startup awaits the first hierarchy reconciliation attempt before serving requests,
 then sweeps every `organization_sync_interval_seconds` (default `900`, allowed

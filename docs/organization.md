@@ -375,8 +375,10 @@ personal-user and team-member caps are removed only after the key policy is
 applied and verified. Normal creation remains limited to one key per user,
 including concurrent creation requests.
 
-`groupTotal` is allowed at any level and is shared by the group's signed-in
-members through [enforced equal splits](governance-and-analytics.md#enforced-equal-splits).
+`groupTotal` is allowed at any level. A parent's budget is split among its child
+teams, a team without sub-teams shares it among its signed-in people, and spend
+stops at every budgeted team on a person's path through
+[enforced equal splits](governance-and-analytics.md#enforced-equal-splits).
 Engineering's $5,000 target compares against direct-team and descendant-team
 usage, counting each distinct team once.
 Managed teams have no native shared spend cap; individual keys enforce the
@@ -416,8 +418,8 @@ LiteLLM's reset scheduling. Lowering a cap below current spend may prevent furth
 requests immediately. Failures are shown in the admin dashboard.
 
 **Rate limits:** Hierarchy budgets are USD spending allowances, not request or token rate limits.
-`perUser` sets each managed key's spend allowance; `groupTotal` is shared
-through enforced equal splits. Neither field sets requests per minute (RPM), tokens per minute
+`perUser` sets each managed key's spend allowance; `groupTotal` is split and
+enforced as described above. Neither field sets requests per minute (RPM), tokens per minute
 (TPM), or concurrent request limits, and the hierarchy has no inherited rate-limit
 fields. For newly generated keys, use root-level `key_rpm_limit`, `key_tpm_limit`,
 and `key_max_parallel_requests` in `config.yaml` (or their uppercase environment

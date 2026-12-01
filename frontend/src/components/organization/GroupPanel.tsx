@@ -9,6 +9,7 @@ import {
   groupInitials,
   limitOrigin,
   money,
+  overcommitWarning,
   percent,
   plural,
   pluralWord,
@@ -207,14 +208,17 @@ export default function GroupPanel({
         </span>
         <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-3">
           {ownSpendState === "ready" ? (
-            <span>
-              <span
-                aria-hidden="true"
-                className="mr-1 inline-block h-2 w-2 rounded-sm"
-                style={{ background: "rgb(var(--ink-3))" }}
-              />
-              own {shortMoney(ownSpend)}
-            </span>
+            // A team with sub-teams has no people, so no spend of its own.
+            subGroups.length > 0 ? null : (
+              <span>
+                <span
+                  aria-hidden="true"
+                  className="mr-1 inline-block h-2 w-2 rounded-sm"
+                  style={{ background: "rgb(var(--ink-3))" }}
+                />
+                own {shortMoney(ownSpend)}
+              </span>
+            )
           ) : ownSpendState === "loading" ? (
             <span>Loading team details...</span>
           ) : (
@@ -346,6 +350,11 @@ export default function GroupPanel({
         </div>
       )}
 
+      {budgetGroup?.overcommitted && (
+        <p role="status" className="text-sm text-orange-ink">
+          {overcommitWarning(subGroups.length > 0)}
+        </p>
+      )}
       {group.sync_error && (
         <p role="alert" className="text-sm text-orange-ink">
           {group.sync_error}

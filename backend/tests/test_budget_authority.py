@@ -1,4 +1,4 @@
-"""HTTP budget authority: redistribute assigned funds without changing the total."""
+"""HTTP budget authority: owners split a team's budget among its child teams."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -100,9 +100,12 @@ async def test_parent_admin_redistributes_existing_total_and_member_overrides(au
         assert view[authority.nodes["apps"].id]["can_edit_envelope"] is True
         member = await http.patch(group_url(authority, "infra") + "/users/bob", json={"revision": 2, "amount": "60"})
         assert member.status_code == 200
-        rejected = await http.patch(group_url(authority, "apps"), json={"revision": 3, "amount": "21"})
-        assert rejected.status_code == 409
-    assert budget_store.read()["revision"] == 3
+        # Child budgets may add up to more than the parent's; it is only flagged.
+        overcommitted = await http.patch(group_url(authority, "apps"), json={"revision": 3, "amount": "21"})
+        assert overcommitted.status_code == 200
+        root = {row["id"]: row for row in overcommitted.json()["groups"]}[authority.nodes["eng"].id]
+        assert root["allocated"] == 101 and root["overcommitted"] is True
+    assert budget_store.read()["revision"] == 4
     assert authority.nodes["eng"].id not in budget_store.read()["envelopes"]
 
 
