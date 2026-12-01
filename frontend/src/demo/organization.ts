@@ -1,3 +1,4 @@
+import { demoHasSplit } from "./windowSplit";
 import type {
   OrganizationGroup,
   OrganizationChildren,
@@ -236,11 +237,14 @@ export function organizationTeams(): TeamInfo[] {
     models: [],
     blocked: false,
     organization_managed: true,
-    members_with_roles: selectedMembers(group.id).map((member) => ({
-      user_id: member.user_id,
-      user_email: member.email,
-      role: "user",
-    })),
+    // A team's roster is its direct members, as in LiteLLM.
+    members_with_roles: members
+      .filter((member) => member.node === group.id)
+      .map((member) => ({
+        user_id: member.user_id,
+        user_email: member.email,
+        role: "user",
+      })),
     mapped_groups: [],
     default_key_team: false,
   }));
@@ -279,6 +283,7 @@ export function organizationUsers(
         ...member,
         path: group.path,
         per_user: group.per_user,
+        window_split: demoHasSplit(`demo-${group.id}`),
         duration: group.duration,
         sync_error: null,
       };

@@ -43,7 +43,14 @@ def _can_edit_envelope(node, scope):
     return scope.global_admin or bool(node.parent_id and scope.allows(settings.organization_hierarchy.nodes[node.parent_id]))
 
 
+def _split_page(scope) -> str | None:
+    """``window-split`` while budget windows are on: members' budgets are then
+    set per window in each team's split, not as overrides here."""
+    return None if settings.team_budget_windows is None else "window-split"
+
+
 def _view(state, scope, actor):
+    split_page = _split_page(scope)
     members, emails = enforcement.members()
     allocated = enforcement.allocations(state, members, strict=False)
     budgeted = enforcement.budgeted_nodes(state, members)
@@ -61,7 +68,7 @@ def _view(state, scope, actor):
                 "mode": ("manual" if state["overrides"].get(user) is not None else "automatic" if node.id in budgeted else "fixed"),
                 "used": None,
                 "remaining": None,
-                "can_edit": scope.global_admin or user != actor.user.user_id,
+                "can_edit": split_page is None and (scope.global_admin or user != actor.user.user_id),
             }
             for user, value in row["users"].items()
         ]
@@ -81,6 +88,8 @@ def _view(state, scope, actor):
                 "per_user_config": organization_limits.configured_per_user(node.id),
                 "per_user_override": organization_limits.override(node.id),
                 "can_edit_per_user": scope.global_admin,
+                "member_budgets_in": split_page,
+                "team_id": node.team_id,
                 "users": users,
             }
         )
@@ -156,6 +165,8 @@ async def edit_envelope(node_id: str, body: EnvelopeEdit, actor: ApiActor = Depe
 async def edit_override(node_id: str, user_id: str, body: UserEdit, actor: ApiActor = Depends(get_api_actor)):
     scope = await _scope(actor)
     _node(node_id, scope)
+    if _split_page(scope) is not None:
+        raise HTTPException(409, "Budget windows are on: set this member's budget per window in the team's split")
     amount = allocation.units(body.amount) if body.amount is not None else None
 
     def change(state, members):

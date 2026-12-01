@@ -24,6 +24,7 @@ import type {
   ModelSelection,
 } from "../types";
 import TeamMembersDialog from "./TeamMembersDialog";
+import WindowSplitDialog from "./WindowSplitDialog";
 import DismissibleMessage from "./DismissibleMessage";
 import { Callout, PageHeader, Pill, UsageBar } from "./Page";
 import {
@@ -536,6 +537,7 @@ export default function AdminTeams({
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<TeamInfo | null>(null);
   const [memberTeam, setMemberTeam] = useState<TeamInfo | null>(null);
+  const [splitTeam, setSplitTeam] = useState<TeamInfo | null>(null);
 
   // The public schedule omits configured caps; administrators load them here.
   const adminWindows = useQuery({
@@ -796,7 +798,16 @@ export default function AdminTeams({
                         </p>
                       )}
                       {budgetWindows && (
-                        <TeamWindowUsage teamId={team.team_id} />
+                        <>
+                          <TeamWindowUsage teamId={team.team_id} />
+                          <button
+                            type="button"
+                            onClick={() => setSplitTeam(team)}
+                            className="self-start text-xs font-medium text-blue-ink hover:underline"
+                          >
+                            Member split
+                          </button>
+                        </>
                       )}
                     </div>
                     <p className="text-[13px] text-ink-2">
@@ -906,6 +917,13 @@ export default function AdminTeams({
           error={(remove.error as Error | null)?.message}
           onClose={() => setDeleteTarget(null)}
           onDelete={() => remove.mutate(deleteTarget.team_id)}
+        />
+      )}
+      {splitTeam && (
+        <WindowSplitDialog
+          teamId={splitTeam.team_id}
+          name={splitTeam.team_alias || splitTeam.team_id}
+          onClose={() => setSplitTeam(null)}
         />
       )}
       {memberTeam && (

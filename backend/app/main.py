@@ -13,6 +13,7 @@ from app.routers import api_v1, auth, keys, logs, organization, users
 from app.routers import people
 from app.routers import budgets
 from app.routers import api_v1_budget_windows
+from app.routers import api_v1_window_split
 from app.services import analytics, litellm, litellm_roles, local_users, organization_bindings, organization_limits, organization_sync
 from app.services import team_budget_window_sync
 from app.version import VERSION
@@ -116,6 +117,7 @@ app.include_router(people.router, prefix="/api/v1")
 app.include_router(budgets.router, prefix="/api")
 app.include_router(api_v1.router, prefix="/api")
 app.include_router(api_v1_budget_windows.router, prefix="/api")
+app.include_router(api_v1_window_split.router, prefix="/api")
 app.include_router(organization.router, prefix="/api")
 
 

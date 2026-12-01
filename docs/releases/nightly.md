@@ -17,6 +17,12 @@
 - The Teams page shows the open window on every team: spend of its cap, what
   is left and when it resets. See
   [Scheduled team budget windows](../configuration.md#scheduled-team-budget-windows-nightly).
+- **Member splits.** Split each window's team budget among the team's members
+  on the Organization page, as percentages or dollar amounts, for every window
+  or per window; a group's sub-teams appear as collapsed sections. Team owners
+  and team admins split their teams; splits may add up to more than the window:
+  the team still stops at its cap. **Reset to equal split** shares it equally
+  again. See [Member splits](../configuration.md#member-splits).
 
 ## Upgrade Notes
 

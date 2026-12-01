@@ -28,6 +28,8 @@ export interface OrganizationUserPage {
     email: string;
     path: string[];
     per_user: number | null;
+    /** The team's window split replaces this per-key allowance (nightly). */
+    window_split?: boolean;
     duration: string | null;
     budget_spend: number | null;
     sync_error: string | null;

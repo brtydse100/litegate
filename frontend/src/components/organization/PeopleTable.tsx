@@ -258,6 +258,8 @@ export default function PeopleTable({
                             </p>
                           )}
                         </>
+                      ) : user.window_split ? (
+                        <p className="text-ink-4">Replaced by window split</p>
                       ) : (
                         <p className="text-ink-2">{money(user.per_user)}</p>
                       )}

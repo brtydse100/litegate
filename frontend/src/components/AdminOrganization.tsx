@@ -7,6 +7,7 @@ import Breadcrumb from "./organization/Breadcrumb";
 import GroupPanel from "./organization/GroupPanel";
 import OrgReport from "./organization/OrgReport";
 import PeopleTable from "./organization/PeopleTable";
+import SplitPeople from "./organization/SplitPeople";
 import { LoadingBlock } from "./LoadingBlock";
 import {
   groupInitials,
@@ -106,6 +107,8 @@ export default function AdminOrganization({
   const [tableChoice, setTableChoice] = useState<string | null>(null);
   const [nodeId, setNodeId] = useState<string | null>(null);
   const [allGroupsReport, setAllGroupsReport] = useState(false);
+  // An owner's opened team: its usage report shows only on request (below).
+  const [teamReport, setTeamReport] = useState(false);
   const [requestedParents, setRequestedParents] = useState<Set<string>>(
     () => new Set(),
   );
@@ -281,6 +284,7 @@ export default function AdminOrganization({
       opener.current = active;
     setNodeId(id);
     setAllGroupsReport(false);
+    setTeamReport(false);
     request(id);
     const owner = roots.find((item) => item.id === id || within(group, item));
     const combined = multi && !!owner;
@@ -518,9 +522,18 @@ export default function AdminOrganization({
     groups.filter((item) => item.parent_id === group.id).length;
   // A single team without sub-teams has nothing to drill into.
   const leafScope = !multi && !!root && !root.has_children;
+  // Budget windows on: members' budgets are split per window in each team.
+  const windowSplit = !!budgets.data?.groups.some(
+    (group) => group.member_budgets_in,
+  );
   // Every department selected reports on all groups; otherwise the selection.
+  // Team owners edit a team's split without its usage data on screen: their
+  // opened team's report shows only on request. Administrators keep it open.
+  const reportOnRequest = windowSplit && !isAdmin;
   const reportNodes = selected
-    ? [selected.id]
+    ? !reportOnRequest || teamReport
+      ? [selected.id]
+      : null
     : allGroupsReport
       ? allActive
         ? []
@@ -557,6 +570,18 @@ export default function AdminOrganization({
     >
       <BarChart3 size={15} aria-hidden="true" />
       {allGroupsReport ? "Hide report" : "Usage report"}
+    </button>
+  );
+
+  const teamReportToggle = selected && reportOnRequest && (
+    <button
+      type="button"
+      onClick={() => setTeamReport((open) => !open)}
+      aria-label={`${teamReport ? "Hide report" : "Usage report"}, ${selected.name}, ${plural(selected.members, "user")}`}
+      className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-blue-solid px-3.5 text-sm font-semibold text-paper hover:brightness-110"
+    >
+      <BarChart3 size={15} aria-hidden="true" />
+      {teamReport ? "Hide report" : "Usage report"}
     </button>
   );
 
@@ -915,15 +940,9 @@ export default function AdminOrganization({
           </DismissibleMessage>
         )}
 
-        {leafScope && (
-          // A team of people starts on its people, for quick budget edits.
-          <PeopleTable
-            standalone
-            nodeIds={[root.id]}
-            title={`People in ${root.name}`}
-            totalUsers={root.members}
-            budgets={budgets.data}
-            actions={
+        {leafScope &&
+          (() => {
+            const actions = (
               <>
                 <button
                   type="button"
@@ -933,11 +952,23 @@ export default function AdminOrganization({
                 >
                   Team details
                 </button>
-                {!selected && reportToggle}
+                {selected ? teamReportToggle : reportToggle}
               </>
-            }
-          />
-        )}
+            );
+            // A team of people starts on its people, for quick budget edits.
+            return windowSplit ? (
+              <SplitPeople group={root} groups={groups} actions={actions} />
+            ) : (
+              <PeopleTable
+                standalone
+                nodeIds={[root.id]}
+                title={`People in ${root.name}`}
+                totalUsers={root.members}
+                budgets={budgets.data}
+                actions={actions}
+              />
+            );
+          })()}
 
         {activeRoots.length > 0 && !leafScope && (
           <section
@@ -1187,7 +1218,16 @@ export default function AdminOrganization({
           </section>
         )}
 
-        {selected && !leafScope && (
+        {selected && !leafScope && windowSplit && (
+          // Each team's members are split per window; sub-teams as sections.
+          <SplitPeople
+            key={`split-${selected.id}`}
+            group={selected}
+            groups={groups}
+            actions={teamReportToggle}
+          />
+        )}
+        {selected && !leafScope && !windowSplit && (
           // A chosen team shows everyone in it, sub-teams included.
           <PeopleTable
             standalone
@@ -1197,6 +1237,7 @@ export default function AdminOrganization({
             title={`People in ${selected.name}`}
             totalUsers={selected.members}
             budgets={budgets.data}
+            actions={teamReportToggle}
           />
         )}
 
@@ -1218,7 +1259,9 @@ export default function AdminOrganization({
             hidePeople={!!selected || leafScope}
             onClose={
               selected
-                ? closeGroup
+                ? reportOnRequest
+                  ? () => setTeamReport(false)
+                  : closeGroup
                 : allGroupsReport
                   ? closeAllGroupsReport
                   : undefined

@@ -27,7 +27,10 @@ async def _request(method: str, path: str, **kwargs) -> dict:
 
 
 async def _remove_individual_caps(user_id: str, team_id: str | None) -> None:
-    if team_id:
+    from app.services import team_window_split
+
+    # A leader's window split owns the member's team budget on that team.
+    if team_id and not team_window_split.replaces_key_caps(team_id):
         await _request("POST", "/team/member_update", json={"team_id": team_id, "user_id": user_id, "max_budget_in_team": None})
         team = await _request("GET", "/team/info", params={"team_id": team_id})
         memberships = team.get("team_memberships")

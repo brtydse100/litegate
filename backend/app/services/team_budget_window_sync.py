@@ -17,8 +17,8 @@ from typing import Optional
 from fastapi import HTTPException
 
 from app.config import settings
-from app.services import audit, litellm, organization_client as upstream
-from app.services.team_budget_windows import entries, metadata, scheduled, team_lock
+from app.services import audit, litellm, organization_client as upstream, team_window_split as split_state
+from app.services.team_budget_windows import caps, entries, metadata, overrides, scheduled, team_lock
 from app.services.team_window_state import STATE, changes
 
 CONCURRENCY = 5
@@ -70,16 +70,58 @@ def _plan(team: dict, now: datetime) -> dict:
     return update
 
 
+def _candidate(team: dict, now: datetime) -> bool:
+    """Teams whose cap needs a write, and every team with member splits (re-read in full)."""
+    return bool(_plan(team, now)) or any(name in metadata(team) for name in (split_state.SPLIT, split_state.MEMBERS))
+
+
+def _same(actual: Optional[float], wanted: Optional[float]) -> bool:
+    return actual == wanted if actual is None or wanted is None else abs(actual - wanted) < 1e-6
+
+
+async def _set_members(team_id: str, full: dict, wanted: dict[str, Optional[float]]) -> bool:
+    """Write and verify the team-member budgets that differ from ``wanted``."""
+    current = split_state.limits(full)
+    stale = {user: value for user, value in wanted.items() if not _same(current.get(user), value)}
+    for user, value in stale.items():
+        await upstream.request("POST", "/team/member_update", payload={"team_id": team_id, "user_id": user, "max_budget_in_team": value})
+    if stale:
+        verified = split_state.limits(await upstream.team_info(team_id))
+        if any(not _same(verified.get(user), value) for user, value in stale.items()):
+            raise HTTPException(status_code=502, detail="LiteLLM did not apply the members' window budgets")
+    return bool(stale)
+
+
 async def _apply_team(team_id: str, now: datetime) -> bool:
     """Re-read the team under its lock so a sparse listing or a concurrent save is never written back."""
     async with team_lock(team_id):
-        info = (await upstream.team_info(team_id)).get("team_info")
+        full = await upstream.team_info(team_id)
+        info = full.get("team_info")
         if not isinstance(info, dict):
             raise HTTPException(status_code=404, detail="Team not found")
-        update = _plan({**info, "team_id": team_id}, now)
+        team = {**info, "team_id": team_id}
+        update = _plan(team, now)
+        saved = split_state.split(team)
+        split_state.remember(team_id, saved)
+        if saved is None and split_state.MEMBERS not in metadata(team):
+            if update:
+                await litellm.update_team(team_id, update)
+            return bool(update)
+        wanted, record = split_state.targets(full, now, saved, caps(overrides(team), team_id))
+        kept = update.get("metadata", metadata(team))
+        if saved is None:
+            # The split was removed: clear the members' limits, then forget them.
+            await _set_members(team_id, full, wanted)
+            update["metadata"] = {name: value for name, value in kept.items() if name != split_state.MEMBERS}
+            await litellm.update_team(team_id, update)
+            return True
+        if metadata(team).get(split_state.MEMBERS) != record:
+            update["metadata"] = {**kept, split_state.MEMBERS: record}
+        # Record each member's window start before moving their limits.
         if update:
             await litellm.update_team(team_id, update)
-        return bool(update)
+        wrote = await _set_members(team_id, full, wanted)
+        return bool(update) or wrote
 
 
 def _record(outcome: str, details: dict) -> None:
@@ -112,7 +154,7 @@ async def apply_all(now: datetime, only: Optional[Iterable[str]] = None) -> Opti
     jobs = {
         team["team_id"]: (lambda team_id=team["team_id"]: _apply_team(team_id, now))
         for team in teams
-        if (wanted is None or team["team_id"] in wanted) and _plan(team, now)
+        if (wanted is None or team["team_id"] in wanted) and _candidate(team, now)
     }
     updated, failed = await _write_all(jobs)
     open_now = config.occurrence(now)
@@ -130,11 +172,14 @@ async def cleanup() -> int:
         return 0
 
     async def clear(team: dict) -> bool:
-        kept = {name: value for name, value in metadata(team).items() if name != STATE}
+        if split_state.MEMBERS in metadata(team):
+            full = await upstream.team_info(team["team_id"])
+            await _set_members(team["team_id"], full, dict.fromkeys(split_state.roster(full)))
+        kept = {name: value for name, value in metadata(team).items() if name not in (STATE, split_state.MEMBERS)}
         await litellm.update_team(team["team_id"], {"max_budget": None, "metadata": kept})
         return True
 
-    jobs = {team["team_id"]: (lambda team=team: clear(team)) for team in teams if STATE in metadata(team)}
+    jobs = {team["team_id"]: (lambda team=team: clear(team)) for team in teams if STATE in metadata(team) or split_state.MEMBERS in metadata(team)}
     if not jobs:
         return 0
     cleared, failed = await _write_all(jobs)

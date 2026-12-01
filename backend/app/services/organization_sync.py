@@ -210,7 +210,10 @@ async def _generate_key(user_id: str, email: str, team_id: str | None, *, replac
         email = identity["email"].strip().casefold()
     if not {"initial_spend", "key_alias"}.intersection(options) and await litellm.list_user_keys(user_id):
         raise HTTPException(status_code=409, detail="This user already has a key; regenerate it instead")
-    result = await upstream.generate_key(user_id, email, node.team_id, **{**options, "max_budget": node.per_user, "budget_duration": node.duration})
+    policy = key_policy.key_policy(node)
+    result = await upstream.generate_key(
+        user_id, email, node.team_id, **{**options, "max_budget": policy["max_budget"], "budget_duration": policy["budget_duration"]}
+    )
     try:
         async with lock_for("team", node.team_id):
             await key_policy.normalize_individual_caps(node, user_id)

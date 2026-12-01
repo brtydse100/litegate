@@ -231,3 +231,32 @@ it("shows fixed allowances without budget planning", async () => {
     screen.queryByLabelText("Budget override for alice@example.invalid"),
   ).not.toBeInTheDocument();
 });
+
+it("labels allowances a team's window split replaced", async () => {
+  vi.mocked(api.organizationUsers).mockResolvedValue({
+    users: [
+      {
+        user_id: "alice",
+        email: "alice@example.invalid",
+        path: ["Engineering"],
+        per_user: 100,
+        window_split: true,
+        duration: "30d",
+        budget_spend: 3,
+        sync_error: null,
+      },
+    ],
+    page: 1,
+    page_size: 25,
+    total: 1,
+    total_pages: 1,
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PeopleTable nodeIds={["root"]} title="Users" />
+    </QueryClientProvider>,
+  );
+  expect(
+    await screen.findByText("Replaced by window split"),
+  ).toBeInTheDocument();
+});

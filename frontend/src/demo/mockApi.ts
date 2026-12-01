@@ -7,6 +7,7 @@ import {
   demoBudgetWindows,
   demoWindowUsage,
 } from "./budgetWindows";
+import { demoResetSplit, demoSaveSplit, demoSplitView } from "./windowSplit";
 import {
   organizationOverview,
   organizationChildren,
@@ -136,6 +137,18 @@ function scoped<T extends ScopedGroup>(group: T): T {
   };
 }
 
+/** The demo user for member splits: owners manage every team in their scope. */
+function splitActor() {
+  const admin = demoUser.role === "admin";
+  const owned =
+    !admin && demoOwnerOf
+      ? organizationOverview()
+          .groups.filter((group) => inOwnedScope(group))
+          .map((group) => group.team_id)
+      : [];
+  return { userId: demoUser.user_id, admin, owned };
+}
+
 let users: LocalUser[] = [
   {
     username: "contractor",
@@ -183,6 +196,8 @@ let teams: TeamInfo[] = [
     members_with_roles: [
       { user_id: "demo-admin", user_email: "alex@example.com", role: "admin" },
       { user_id: "priya", user_email: "priya@example.com", role: "user" },
+      { user_id: "noa", user_email: "noa@example.com", role: "user" },
+      { user_id: "lee", user_email: "lee@example.com", role: "user" },
     ],
     mapped_groups: ["engineering-platform"],
     default_key_team: true,
@@ -300,6 +315,8 @@ function budgetRoute(
     admin: demoUser.role === "admin",
     userId: demoUser.user_id,
     allows: (id) => inOwnedScope(groupById(id)),
+    // The demo always has budget windows (demoBudgetWindows).
+    windows: true,
   };
   const view = (data: ReturnType<typeof budgetView>) => ({
     ...data,
@@ -764,6 +781,17 @@ async function mockResponse(request: Request): Promise<Response> {
       keys_moved: 1,
       destination_membership_existed: false,
     });
+  }
+  if (path.startsWith("/api/v1/teams/") && path.includes("/window-split")) {
+    const team = teams.find(
+      (item) => item.team_id === decodeURIComponent(path.split("/")[4]),
+    );
+    const result = path.endsWith("/reset")
+      ? demoResetSplit(team, splitActor())
+      : method === "PUT"
+        ? demoSaveSplit(team, splitActor(), await body(request))
+        : demoSplitView(team, splitActor());
+    return json(result.body, result.status);
   }
   if (path === "/api/v1/budget-windows") return json(demoAdminBudgetWindows);
   if (path.startsWith("/api/v1/teams/") && path.endsWith("/budget-windows")) {

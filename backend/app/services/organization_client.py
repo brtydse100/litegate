@@ -114,6 +114,10 @@ async def sync_member(node: OrganizationNode, user_id: str, info: dict) -> None:
     budget = member.get("litellm_budget_table") or {} if member else {}
     if member is None:
         await litellm.add_team_member(node.team_id, user_id)
+    from app.services import team_window_split
+
+    if team_window_split.replaces_key_caps(node.team_id):
+        return  # The window split owns this member's team budget.
     if member is None or budget.get("max_budget") is not None:
         await request(
             "POST",

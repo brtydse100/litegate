@@ -482,6 +482,53 @@ LiteGate enforces the windows on any LiteLLM version, through the team
 - LiteGate runs the window timer in its own process, so run one replica (as
   production already requires).
 
+#### Member splits
+
+While windows are on, each team's window budget is split among its members on
+the **Organization** page, in the people card of the team you open. Opening a
+team of people shows its split editor directly. Opening a group with sub-teams
+lists its teams (and its own direct members, if any) as collapsed sections,
+nested down to the people; opening a section shows that team's editor, saved
+per team. For team owners an opened team's usage report opens only from its
+**Usage report** button, and closing it keeps the team and its editor open.
+Administrators can also open **Member split** on the Teams page, for teams
+outside the organization.
+
+- A team's split is edited by LiteGate administrators, by organization team
+  owners for their own team and every team below it, and by the team's LiteLLM
+  team admins, their own share included. They cannot change the team's budget
+  itself: window caps stay with administrators, and an organization group's
+  budget with a parent owner or administrator.
+- A split is in **percent of the window** or **dollar amounts**. A percent
+  follows each window's size (60% of a $100 window is $60, of a $50 window
+  $30). Switching between them clears the amounts.
+- One split applies to **every window**; a window can have **its own split**
+  that replaces it there. Members left empty get an equal share
+  (window budget ÷ members).
+- Splits may add up to more than the window budget. The team's window cap still
+  applies, so once the team reaches it nobody on the team can spend until the
+  next window. Unlimited windows and the time between windows have no member
+  limits. The editor sums it up in one warning line; its details open on
+  request, and that choice is remembered in the browser.
+- Until a split is saved, only the team's window cap applies. **Reset to equal
+  split** clears every amount, per-window splits included, so each member gets
+  an equal share.
+- Each member's limit is a LiteLLM team-member budget (`max_budget_in_team`),
+  shared by all their keys in that team. At every window edge LiteGate records
+  each member's team spend and sets their limit to that spend plus their
+  allowance, so a restart never refills a window. The split is stored in the
+  team's metadata as `litegate_window_split`, the per-window starts as
+  `litegate_window_members`. Saves and resets are audited as
+  `team.window_split_updated` and `team.window_split_reset`.
+- Organization member overrides are not used while windows are on: the
+  override endpoint returns `409`.
+- On a team with a split, the split replaces organization per-person key caps:
+  managed keys in that team are left without their own `max_budget`, and
+  LiteGate stops clearing team-member budgets there. People lists show those
+  allowances as "Replaced by window split".
+- Like team caps, a member limit can be passed by requests already in flight
+  when it is reached.
+
 This setting is in nightly `dev-*` images only.
 
 ## Portal integration settings
