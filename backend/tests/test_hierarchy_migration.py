@@ -74,6 +74,7 @@ async def test_first_reconciliation_adopts_all_existing_users_and_finishes_share
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("unenforced_budgets")
 async def test_partial_migration_resumes_without_replacing_credentials_or_dropping_old_caps(native, monkeypatch):
     _, state = native
     existing_installation(monkeypatch, state)

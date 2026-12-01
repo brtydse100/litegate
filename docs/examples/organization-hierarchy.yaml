@@ -5,8 +5,10 @@ organizationHierarchy:
     - members:
       - name: Engineering
         litellmTeamId: engineering
-        ssoGroups:
-        - engineers
+        # Owners manage this group and its sub-teams; each owner must also be
+        # listed in userIds of a team without sub-teams.
+        owners:
+        - alice@example.com
         budget:
           perUser: 100
           duration: 30d
@@ -14,9 +16,13 @@ organizationHierarchy:
     groups:
     - parent: Engineering
       members:
+      # People (userIds and ssoGroups) belong only on teams without sub-teams.
       - name: Platform
         userIds:
         - alice@example.com
         - local:operator
         budget:
           perUser: 50
+      - name: Applications
+        ssoGroups:
+        - engineers

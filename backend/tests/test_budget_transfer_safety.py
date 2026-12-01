@@ -74,7 +74,7 @@ async def test_a_transfer_moves_the_share_without_raising_any_cap_first(org, mon
     update.assert_not_awaited()
 
 
-def test_deficit_snapshot_replaces_floors_without_mutating_pinned_snapshot(org):
+def test_overcommitted_snapshot_replaces_floors_without_mutating_pinned_snapshot(org):
     org()
     join("ann", "ben", "cat")
     budget_store.edit(0, lambda state: state.update(overrides={"ann": 100_000_000}))
@@ -87,4 +87,6 @@ def test_deficit_snapshot_replaces_floors_without_mutating_pinned_snapshot(org):
     assert after is not before
     assert before["floors"]["ben"] == 20_000_000
     assert after["floors"]["ben"] == 0
-    assert sync.resolve_identity(store.get("ben")).per_user == 0
+    # ann's override overcommits the team; ben keeps his equal share because
+    # spend (30 of 90) leaves room, and key caps stop spend at the budget.
+    assert sync.resolve_identity(store.get("ben")).per_user == 30

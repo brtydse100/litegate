@@ -6,46 +6,39 @@ upstream features. LiteGate never disables upstream license or policy validation
 
 ## Scoped Organization access
 
-System administrators retain existing access. A delegated person needs both:
-
-1. A designation for a configured hierarchy team.
-2. Administration of that team, through LiteGate configuration or a live native
-   LiteLLM team-admin role.
-
-Use canonical user IDs from the administrator **People** directory, not email
-addresses or display names. LiteGate-managed administration grants only scoped
-Organization capabilities, not global administration or native LiteLLM roles.
-Authority applies to the designated root and descendants. Multiple roots are
-supported. Backend checks run on every request. Native team-admin roles are
-cached for 30 seconds, so a removed native role stops granting access within
-30 seconds. If LiteLLM is briefly unreachable, the last successful answer is used
-for up to 5 minutes; with no recent answer, a lookup failure grants nothing.
-Configuration changes require the usual application restart/rollout.
-
-Docker/direct `config.yaml`:
+System administrators retain existing access. Anyone else gets Organization
+access by being listed in `owners:` on a group in `organizationHierarchy`:
 
 ```yaml
-organization_access_designations:
-  oidc-subject-alice: [engineering]
-organization_group_admins:
-  engineering: [oidc-subject-alice]
+organizationHierarchy:
+  levels:
+  - name: Division
+    groups:
+    - members:
+      - name: Engineering
+        litellmTeamId: engineering
+        owners: [alice@example.com]
+  - name: Team
+    groups:
+    - parent: Engineering
+      members:
+      - name: Platform
+        userIds: [alice@example.com, oidc-subject-bob]
 ```
 
-Helm values:
+Owners may be set on any group. Each owner must also be listed in `userIds` of
+a team without sub-teams, or LiteGate refuses to start. Values are user IDs from
+the administrator **People** directory or emails; emails match
+case-insensitively and only for verified SSO sign-ins, other IDs match exactly.
+Authority applies to the owned group and its descendants, and multiple owned
+groups are supported. Owners get scoped Organization capabilities only, never
+global administration or native LiteLLM roles. A native LiteLLM team-admin role
+does not grant Organization access. Backend checks run on every request;
+configuration changes require the usual application restart or rollout.
 
-```yaml
-config:
-  organizationAccessDesignations:
-    oidc-subject-alice: [engineering]
-  organizationGroupAdmins:
-    engineering: [oidc-subject-alice]
-```
-
-The IDs such as `engineering` must be existing team IDs in the configured
-hierarchy. Designation alone, group administration alone, ordinary membership,
-and possession of an API key do not qualify. Other administrative APIs remain
-system-admin only. Parent names, other users, issues, usage, and totals outside
-the authorized subtree are excluded from responses.
+Ordinary membership and possession of an API key do not qualify. Other
+administrative APIs remain system-admin only. Parent names, other users, issues,
+usage, and totals outside the authorized subtree are excluded from responses.
 
 The People directory is read-only and available to system administrators even
 when local password accounts are disabled. Search uses the upstream email
@@ -92,15 +85,10 @@ Raw logs, key secrets/hashes, and upstream API-key breakdowns are not returned.
 
 | Backend YAML | Environment | Helm `config` | Default |
 | --- | --- | --- | --- |
-| `organization_access_designations` | `ORGANIZATION_ACCESS_DESIGNATIONS` | `organizationAccessDesignations` | `{}` |
-| `organization_group_admins` | `ORGANIZATION_GROUP_ADMINS` | `organizationGroupAdmins` | `{}` |
-| `organization_cleanup_enabled` | `ORGANIZATION_CLEANUP_ENABLED` | `organizationCleanupEnabled` | `false` |
 | `organization_sync_interval_seconds` | `ORGANIZATION_SYNC_INTERVAL_SECONDS` | `organizationSyncIntervalSeconds` | `900` |
 | `analytics_enabled` | `ANALYTICS_ENABLED` | `analyticsEnabled` | `true` |
 | `analytics_retention_days` | `ANALYTICS_RETENTION_DAYS` | `analyticsRetentionDays` | `90` |
 | `analytics_batch_concurrency` | `ANALYTICS_BATCH_CONCURRENCY` | `analyticsBatchConcurrency` | `5` |
-| `hierarchical_budgets_enabled` | `HIERARCHICAL_BUDGETS_ENABLED` | `hierarchicalBudgetsEnabled` | `false` |
-| `hierarchical_budgets_enforced` | `HIERARCHICAL_BUDGETS_ENFORCED` | `hierarchicalBudgetsEnforced` | `false` |
 | `key_rotation_settle_seconds` | `KEY_ROTATION_SETTLE_SECONDS` | `keyRotationSettleSeconds` | `12` |
 
 Environment mappings use JSON objects. Retention accepts 1–366 days; concurrency
@@ -144,62 +132,64 @@ Currency displays use exactly two decimal places for readability. Sub-cent
 charges round to `$0.00` on screen; stored usage, allocation calculations and
 numeric editing retain their full precision.
 
-Opt-in budget planning stores allocations: team budgets are edited in a group's
-**Organization** panel and member allowances in its **People** list. Without
-enforcement they are
-**proposals**; with `hierarchical_budgets_enforced` they cap members' keys (see
-[Enforced equal splits](#enforced-equal-splits)). Child envelopes and manual direct-user overrides reserve
-funds first; the remainder is divided equally among other direct users using
-integer micro-dollars. Children allocate recursively; descendant users are not
-counted twice. Zero is a manual zero allocation; a blank override means automatic.
-Manual overrides persist across recalculation. Conflicting revision edits and
-over-allocation are rejected transactionally. Delegates cannot edit their scoped
-root envelope or raise their own personal allowance, including indirectly.
-Team administrators redistribute the team's existing allowance among members
-and child teams; redistribution cannot expand that team's assigned total.
-Only an authorized parent or system administrator changes the assigned total.
-The backend enforces this restriction even for direct API requests.
+Budget planning is available whenever `organizationHierarchy` is configured and
+stores allocations: team budgets are edited in a group's **Organization** panel
+and member allowances in its **People** list. They cap members' keys (see
+[Enforced equal splits](#enforced-equal-splits)). A parent team's budget is split
+among its child teams; only teams without sub-teams have people, and their budget
+is split among them in integer micro-dollars. Zero is a manual zero allocation; a
+blank override means the equal share. Manual overrides persist across
+recalculation. Conflicting revision edits are rejected transactionally.
 
-Invalid legacy proposals remain visible with a group-specific allocation error.
-Automatic shares and allocation totals are unavailable until repaired; explicit
-overrides remain visible. System administrators and delegates may repair
-deficits incrementally, provided no group's deficit increases. An existing
-deficit in another group, including one outside a delegate's scope, does not
-block unrelated edits.
+Splits may **overcommit**: child budgets may add up to more than the parent's,
+and people's manual amounts to more than their team's. Such edits are saved, and
+the team shows a warning ("spend stops at this team's budget"), because key caps
+stop spend at every budgeted team anyway. Owners cannot edit the budget of the
+top team they own or raise their own personal allowance, including indirectly.
+Only an owner of the parent team or a system administrator changes a team's
+budget. The backend enforces this restriction even for direct API requests.
 
 Existing per-key enforcement remains active. The page reports unknown used and
-remaining amounts as unavailable. Without enforcement it marks proposals as not
-applied, and its Activate action returns 503. A native adapter and durable apply journal are covered by contract
+remaining amounts as unavailable. Its native Activate action returns 503. A native adapter and durable apply journal are covered by contract
 tests, including aggregate member caps and verified decreases before increases.
 They are not called from proposal editing.
 
 ## Enforced equal splits
 
-Set `hierarchical_budgets_enforced: true` (environment
-`HIERARCHICAL_BUDGETS_ENFORCED`, Helm `config.hierarchicalBudgetsEnforced`) to
-turn group budgets into key caps. It is off by default because it can lower
-existing caps. It works without budget planning, which only adds manual values
+Whenever `organizationHierarchy` is configured, group budgets are enforced as
+key caps, which can lower existing caps. Budget planning only adds manual values
 on top.
 
 - A group is **budgeted** when it has `groupTotal`, a planned envelope, or
-  a manual override for one of its members. Its amount, minus budgeted child
-  groups and manual overrides, is shared **equally** by its participating direct
-  members. No administrator action is needed.
+  a manual override for one of its members. In a team without sub-teams, a
+  person with a manual override gets that amount and every other participating
+  person gets the team's budget **divided by its number of participants**
+  (overrides are not subtracted first). No administrator action is needed.
+- **Spend stops at every budgeted team on a person's path.** Each pass caps a
+  key at the lower of the person's share and their current-period spend plus the
+  smallest unspent budget (budget minus the spend of its people) among their own
+  team and each budgeted team above it, never below what they already spent. A
+  team's spend is the sum of the spend LiteGate already observes for its people,
+  with no extra LiteLLM requests. Requests between passes, and spend not yet
+  observed for other people, can overshoot a team's budget until the next pass
+  lowers the caps.
 - **Participants** are members who signed in or already hold a key. Nobody is
   reserved a share before they use LiteGate. When someone signs in for the first
   time, every share in their group is recalculated. Sign-in lowers the
   affected caps at once; the next organization sweep applies any increases.
   Upgrading counts users who already signed in.
-- `perUser` remains a **ceiling** on each share. Members of unbudgeted groups
-  keep their fixed `perUser` allowance, and those groups are not deducted from
-  their parent.
+- `perUser` remains a **ceiling** on each share. People of teams without a
+  budget keep their fixed `perUser` allowance, still limited by budgeted teams
+  above them.
 - Shares never fall below a member's current-period spend, so a newcomer only
   shares what is left. Shares are recalculated every pass from current spend,
   so a restart or a period reset is reflected, but a key is only rewritten when
   its share actually changes. Every enforced write collects current managed-key
   spend before pinning shares. Reconciliation reuses that roster while applying
   policy. Required decreases are verified before any increases; a failed read or
-  decrease aborts the operation without raising caps.
+  decrease aborts the operation without raising caps. A person with conflicting
+  or removed mappings is skipped (their key keeps its current cap) instead of
+  failing everyone else's pass.
 - Enforced accounts support **one key**. Multiple-key owners stop the operation
   before existing controls are removed. Additional key creation is rejected.
 - Members replace their own key with **Regenerate key**. LiteGate first blocks the
@@ -210,8 +200,7 @@ on top.
   replacement (for example a restart) is unblocked at the member's next sign-in
   or synchronization. After a restart that lost the database, the member must
   sign in again before replacing the key.
-- Managed-key deletion, spend resets and Advanced spend edits are blocked while
-  enforcement is on. An empty key roster retains observed consumed spend rather
+- Managed-key deletion, spend resets and Advanced spend edits are blocked. An empty key roster retains observed consumed spend rather
   than treating deletion as a period reset. Direct upstream changes and loss of
   process history still require operator review; this is not a durable spend ledger.
 - Each pass uses one fixed set of shares. A sign-in or budget edit during a pass
@@ -252,7 +241,7 @@ validation. Neither polling nor a LiteGate configuration lock enforces inference
 
 ## Removed group retirement
 
-Cleanup is opt-in (`organization_cleanup_enabled`). It changes only teams
+Cleanup always runs. It changes only teams
 LiteGate created (recorded when its own create request is confirmed) or adopted
 by name during a restructure; other pre-existing and operator teams are never
 candidates. With each reconciliation pass, a candidate that is no longer

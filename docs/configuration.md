@@ -170,7 +170,9 @@ existing remote account as an operator assignment; local accounts require exact 
 Email and `ssoGroups` matches use the same single-path resolver. Compatible
 ancestor matches select the deepest team and its inherited budget. Conflicting
 paths reject access rather than selecting one by order. Ancestor membership,
-key migration, and enforced allowances use the existing hierarchy lifecycle.
+key migration, and enforced allowances use the existing hierarchy lifecycle. A
+person with conflicting or removed mappings does not fail the organization sweep
+for everyone else; their key keeps its current cap until the mapping is fixed.
 
 Startup awaits the first hierarchy reconciliation attempt before serving requests,
 then sweeps every `organization_sync_interval_seconds` (default `900`, allowed
@@ -288,8 +290,8 @@ copy. Owners can reveal their own keys, and administrators can reveal keys from
 the installation key list. Keys created before enabling storage, or outside
 LiteGate, have no recoverable copy; owners must regenerate them once to save a
 replacement. Revealing a key does not rotate it or reset its spend. While
-enforced organization budgets apply (`hierarchical_budgets_enforced`), a managed
-key cannot be replaced, so the page explains this instead of offering
+enforced organization budgets apply (whenever `organizationHierarchy` is
+configured), a managed key cannot be replaced, so the page explains this instead of offering
 **Regenerate key**; the existing key keeps working.
 
 Stored secrets are plaintext, so the database, its volume, and its backups contain

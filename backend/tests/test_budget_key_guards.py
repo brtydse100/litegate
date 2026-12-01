@@ -15,7 +15,6 @@ from app.services import budget_key_guards as guards, litellm, organization_stor
 
 @pytest.fixture
 def enabled(monkeypatch):
-    monkeypatch.setattr(settings, "hierarchical_budgets_enforced", True)
     monkeypatch.setattr(
         settings,
         "organization_hierarchy",
@@ -92,8 +91,8 @@ async def test_ordinary_user_still_fails_authorization_before_metadata_lookup(en
 
 
 @pytest.mark.asyncio
-async def test_disabled_guards_preserve_existing_behavior(enabled, monkeypatch):
-    monkeypatch.setattr(settings, "hierarchical_budgets_enforced", False)
+async def test_guards_are_inactive_without_a_hierarchy(enabled, monkeypatch):
+    monkeypatch.setattr(settings, "organization_hierarchy", OrganizationHierarchy())
     lookup = AsyncMock()
     monkeypatch.setattr(litellm, "get_key_info", lookup)
     await guards.guard_erase_key("key")

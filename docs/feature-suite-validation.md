@@ -13,21 +13,21 @@ PR checks and release preparation should be reported separately from this baseli
 | --- | --- |
 | 1. Email visibility | Shared complete/wrapping/copyable email display across relevant lists, navigation, members and charts; desktop/mobile tests. |
 | 2. Upgrade key recovery | Existing identifiers/storage retained; SSO restart and real Docker 2.11.0-to-new-image shared-volume recovery passed. Helm notes and both deployment guides explain persistent storage. Actual cluster configuration was not inspected; missing copies from old ephemeral pods cannot be recovered. |
-| 3. Organization cleanup | **Incomplete automatic deletion.** Added creation ownership evidence and opt-in safe retirement assessment/audit. Uncertain references or missing atomic delete safeguards prevent destructive removal. |
+| 3. Organization cleanup | **Incomplete automatic deletion.** Added creation ownership evidence and always-on safe retirement assessment/audit. Uncertain references or missing atomic delete safeguards prevent destructive removal. |
 | 4. Advanced settings | Authoritative validation strength retained, safe field/nested errors and draft associations added. Actual 1.109.1 schema discovery and a valid advertised setting accepted. The specific reported legitimate update rejection was not supplied/reproduced. |
 | 5. Group key visibility | Real Keycloak group change retained canonical owner, original key identifier/secret and successful inference. Existing safe migration retained. |
-| 6. Scoped Organization access | Implemented separate designation plus group administration; LiteGate-owned roles work without a license, native Enterprise roles remain optional. Backend scopes all report data and preserves other admin boundaries. |
+| 6. Scoped Organization access | Access comes from `owners:` declared on hierarchy groups (replacing the original designation plus group-administration maps) and works without a license; native LiteLLM team-admin roles do not grant access. Backend scopes all report data and preserves other admin boundaries. |
 | 7. Self/no-key discovery | Added read-only registered People directory, including SSO/no-key users and SSO-only deployments, without changing local-account APIs. |
 | 8. Startup/schema reliability | Central versioned transactional initialization, bounded locking, no runtime DDL and closed connections. Concurrent startup/rollback/legacy-data tests pass. Original three-attempt crash remains unreproduced without its traceback. |
 | 9. Personal analytics | Ordinary-user hourly persisted snapshots, full aggregate pagination, token/cost/model/time metrics, coverage/freshness, failure retention and strict owner filtering. Dashboard reads are local. |
-| 10. Hierarchical budgets | **Incomplete live enforcement.** Durable scoped proposals, child/manual reservation, equal automatic direct-user allocation, revisions, native adapter/outbox and UI implemented. Strict activation remains 503; proposed values are clearly not applied. |
+| 10. Hierarchical budgets | **Incomplete live enforcement.** Durable scoped proposals, child/manual reservation, equal automatic direct-user allocation, revisions, native adapter/outbox and UI implemented. Strict native activation remains 503; LiteGate applies allocations to keys whenever a hierarchy is configured. |
 
 ## License independence
 
 Core pages, People directory, personal analytics and LiteGate-scoped Organization
-roles were tested against an unlicensed LiteLLM 1.109.1 gateway. Both designation
-and administrative authority remain required. Native Enterprise team-admin roles
-and licensed upstream policy features can enhance integration; no license check
+roles were tested against an unlicensed LiteLLM 1.109.1 gateway. Organization
+access requires `owners:`; native Enterprise team-admin roles do not grant it.
+Licensed upstream policy features can enhance integration; no license check
 was patched or bypassed. A license alone cannot establish arbitrary hierarchical
 reset/transfer/concurrent-inference guarantees.
 
@@ -96,10 +96,9 @@ migrations run only at startup and retain existing keys, users and SSO records.
 The deployed volume/path must still survive pod/container replacement.
 
 New Helm/backend/environment options and defaults are documented in
-[governance and analytics](governance-and-analytics.md). They include separate
-organization designation/admin maps, analytics enablement (true), retention
-(90 days), concurrency (5), retirement assessment (false), and budget proposals
-(false). Both Helm and Docker/Compose expose equivalents. Helm rolls on
+[governance and analytics](governance-and-analytics.md). They include analytics
+enablement (true), retention (90 days) and concurrency (5); organization owners,
+retirement and budget planning now follow the configured hierarchy. Both Helm and Docker/Compose expose equivalents. Helm rolls on
 ConfigMap changes and displays persistence guidance after install/upgrade.
 
 ## Reproduction

@@ -1,4 +1,4 @@
-"""Conserve integer micro-dollars across direct users and immediate children."""
+"""Integer micro-dollar budget splits among child groups and leaf members."""
 
 from decimal import Decimal, DecimalException, localcontext
 
@@ -8,7 +8,6 @@ from app.organization import OrganizationHierarchy
 
 SCALE = 1_000_000
 MAX_UNITS = 9_000_000_000_000_000
-ALLOCATION_ERROR = "Assigned envelope cannot cover child budgets, manual allocations, and consumed spend"
 
 
 def units(value) -> int:
@@ -35,62 +34,51 @@ def dollars(value: int) -> float:
     return float(Decimal(value) / SCALE)
 
 
-def allocate(
-    tree: OrganizationHierarchy,
-    envelopes: dict,
-    overrides: dict,
-    memberships: dict,
-    reservations: dict | None = None,
-    spent: dict | None = None,
-    *,
-    strict: bool = True,
-) -> dict:
-    reservations, spent = reservations or {}, spent or {}
+def allocate(tree: OrganizationHierarchy, envelopes: dict, overrides: dict, memberships: dict, spent: dict | None = None) -> dict:
+    """Split budgeted groups among child groups or, in a leaf, among its people.
+
+    ``envelopes`` holds only groups that have a budget. Amounts may add up to
+    more than the envelope (overcommit): key caps stop spend at every budgeted
+    group on a person's path instead (``budget_enforcement.allowance``). In a
+    leaf with a budget, a manual override is that person's amount and everyone
+    else gets ``envelope // participants``; no amount falls below consumed
+    spend. In a leaf without one, people without an override keep ``perUser``
+    (``None`` here). ``spent`` sums current-period spend over each subtree.
+    """
+    spent = spent or {}
+    people: dict[str, list[str]] = {}
+    used = dict.fromkeys(tree.nodes, 0)
+    children = dict.fromkeys(tree.nodes, 0)
+    for node in tree.nodes.values():
+        if node.parent_id:
+            children[node.parent_id] += envelopes.get(node.id, 0)
+    for user, group in sorted(memberships.items()):
+        people.setdefault(group, []).append(user)
+        node = tree.nodes.get(group)
+        while node is not None:
+            used[node.id] += spent.get(user, 0)
+            node = tree.nodes.get(node.parent_id) if node.parent_id else None
     result = {}
     for node in tree.nodes.values():
-        assigned = envelopes.get(node.id, 0)
-        children = sum(envelopes.get(child.id, 0) for child in tree.nodes.values() if child.parent_id == node.id)
-        direct = sorted(user for user, group in memberships.items() if group == node.id)
-        manual = {user: overrides[user] for user in direct if overrides.get(user) is not None}
-        reserved = reservations.get(node.id, 0)
-        available = assigned - children - sum(manual.values()) - reserved
-        automatic = [user for user in direct if user not in manual]
-        shortfall = max(0, sum(spent.get(user, 0) for user in automatic) - available) + sum(
-            max(0, spent.get(user, 0) - value) for user, value in manual.items()
-        )
-        if shortfall:
-            if strict:
-                raise HTTPException(409, ALLOCATION_ERROR)
-            result[node.id] = {
-                "assigned": assigned,
-                "allocated": None,
-                "reserved": reserved,
-                "remainder": None,
-                "users": {user: manual.get(user) for user in direct},
-                "shortfall": shortfall,
-                "allocation_error": ALLOCATION_ERROR,
-            }
-            continue
-        amounts = dict(manual)
-        # Equal shares subject to consumed-spend floors; never reclaim consumed dollars.
-        while automatic:
-            share = available // len(automatic)
-            above = [user for user in automatic if spent.get(user, 0) > share]
-            if not above:
-                amounts.update({user: share for user in automatic})
-                available -= share * len(automatic)
-                break
-            for user in above:
-                amounts[user] = spent[user]
-                available -= spent[user]
-                automatic.remove(user)
+        assigned = envelopes.get(node.id)
+        users = {}
+        if node.id in tree.parent_ids:
+            allocated = children[node.id]
+        else:
+            direct = people.get(node.id, [])
+            share = assigned // len(direct) if assigned is not None and direct else None
+            for user in direct:
+                amount = overrides.get(user)
+                amount = share if amount is None else amount
+                users[user] = None if amount is None else max(amount, spent.get(user, 0))
+            allocated = sum(value for value in users.values() if value is not None)
         result[node.id] = {
-            "assigned": assigned,
-            "allocated": assigned - available,
-            "reserved": reserved,
-            "remainder": available,
-            "users": dict(sorted(amounts.items())),
-            "shortfall": 0,
-            "allocation_error": None,
+            "assigned": assigned or 0,
+            "allocated": allocated,
+            "remainder": assigned - allocated if assigned is not None else None,
+            "overcommitted": assigned is not None and allocated > assigned,
+            "spent": used[node.id],
+            "unspent": assigned - used[node.id] if assigned is not None else None,
+            "users": users,
         }
     return result

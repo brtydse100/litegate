@@ -21,6 +21,8 @@ def hierarchy(monkeypatch, tmp_path):
     sync._locks.clear()
     local_users.init_db()
     monkeypatch.setattr(litellm, "add_team_member", AsyncMock())
+    # Stale-membership cleanup always runs after a policy change.
+    monkeypatch.setattr(litellm, "list_user_team_ids", AsyncMock(return_value=[]))
     monkeypatch.setattr(
         upstream,
         "team_info",
@@ -136,6 +138,7 @@ async def test_cross_department_mapping_moves_keys_without_resetting_spend(monke
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("unenforced_budgets")
 async def test_removed_or_conflicting_mapping_blocks_and_reports_sync_error(monkeypatch):
     store.remember("u", "u@example.com", "sso", ["squad1", "squad2"])
     monkeypatch.setattr(upstream, "sync_root", AsyncMock(return_value={}))
@@ -203,6 +206,7 @@ async def test_managed_budget_guard_cannot_be_bypassed_by_changing_key_team(monk
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("unenforced_budgets")
 async def test_login_sync_failure_is_immediately_visible_to_administrators(monkeypatch):
     monkeypatch.setattr(upstream, "sync_root", AsyncMock(side_effect=HTTPException(status_code=502, detail="Budget unsupported")))
     with pytest.raises(HTTPException):
@@ -284,6 +288,7 @@ async def test_identity_changes_and_key_issuance_are_serialized_for_the_same_use
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("unenforced_budgets")
 async def test_queued_key_creation_reads_membership_after_acquiring_the_user_lock(monkeypatch):
     store.remember("u", "u@example.com", "sso", ["squad1"])
     store.synced("u", "engineering", {})
@@ -300,10 +305,12 @@ async def test_queued_key_creation_reads_membership_after_acquiring_the_user_loc
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["key response", "key verification", "cap removal"])
+@pytest.mark.usefixtures("unenforced_budgets")
 async def test_partial_sync_can_follow_new_mapping_without_recreating_an_allowance(monkeypatch, failure):
     values = example()
-    values["levels"][0]["groups"][0]["members"][1]["ssoGroups"] = ["marketers"]
+    values["levels"][1]["groups"][1]["members"][0]["ssoGroups"] = ["marketers"]
     monkeypatch.setattr(settings, "organization_hierarchy", OrganizationHierarchy.model_validate(values))
+    campaigns = settings.organization_hierarchy.resolve("u", ["marketers"])
     verified = {
         "team_info": {"members_with_roles": [{"user_id": "u"}]},
         "team_memberships": [{"user_id": "u", "litellm_budget_table": {"max_budget": None}}],
@@ -342,7 +349,7 @@ async def test_partial_sync_can_follow_new_mapping_without_recreating_an_allowan
     keys.return_value = []
     await sync.remember("u", "u@example.com", "sso", ["marketers"])
     assert writes == [node.team_id]
-    assert store.get("u")["team_id"] == "marketing"
+    assert store.get("u")["team_id"] == campaigns.team_id
 
     # With no keys, switching back also leaves all individual ceilings untouched.
     root.return_value = verified

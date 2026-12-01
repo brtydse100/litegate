@@ -15,10 +15,12 @@ export interface BudgetGroup {
   parent_id: string | null;
   duration: string | null;
   assigned: number;
-  allocated: number | null;
-  reserved: number;
+  /** Child teams' budgets, or in a team of people the sum of their shares. */
+  allocated: number;
+  /** Budget minus allocated (negative when overcommitted); null without a budget. */
   remainder: number | null;
-  allocation_error?: string | null;
+  /** Allocations add up to more than the budget; spend still stops at it. */
+  overcommitted: boolean;
   used: number | null;
   remaining: number | null;
   can_edit_envelope: boolean;

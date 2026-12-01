@@ -144,8 +144,9 @@ test("a global administrator sets per-user limits on Organization and the Teams 
           }[];
         }
       ).groups
-        .find((g) => g.name === "Engineering")
-        ?.users.find((u) => u.email.startsWith("ordinary-user"))?.allocation;
+        // People sit in teams without sub-teams, below Engineering.
+        .flatMap((g) => g.users)
+        .find((u) => u.email.startsWith("ordinary-user"))?.allocation;
     await expect.poll(allowance).toBeLessThanOrEqual(30);
     await expect
       .poll(

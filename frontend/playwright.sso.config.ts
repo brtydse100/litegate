@@ -21,18 +21,6 @@ const environment = {
   SAVE_API_KEYS_IN_DB: "true",
   ANALYTICS_ENABLED: "true",
   ORGANIZATION_HIERARCHY_FILE: "../deploy/docker-compose/sso/organization.json",
-  ORGANIZATION_ACCESS_DESIGNATIONS: JSON.stringify({
-    "10000000-0000-4000-8000-000000000002": ["sso-test-engineering"],
-    "10000000-0000-4000-8000-000000000003": ["sso-test-platform"],
-    "10000000-0000-4000-8000-000000000007": ["sso-test-engineering"],
-  }),
-  ORGANIZATION_GROUP_ADMINS: JSON.stringify({
-    "sso-test-engineering": [
-      "10000000-0000-4000-8000-000000000002",
-      "10000000-0000-4000-8000-000000000008",
-    ],
-    "sso-test-platform": ["10000000-0000-4000-8000-000000000003"],
-  }),
 };
 
 export default defineConfig({

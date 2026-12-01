@@ -1,4 +1,5 @@
 # Copy to backend/config.yaml for manual testing. Never use these team IDs in production.
+# People sit only on teams without sub-teams; owners manage their group's subtree.
 organizationHierarchy:
   levels:
     - name: Department
@@ -6,20 +7,26 @@ organizationHierarchy:
         - members:
             - name: Engineering
               litellmTeamId: local-engineering
-              userIds: ["local:carol"]
+              owners: ["local:carol"]
               budget: {duration: 30d, groupTotal: 2000, perUser: 50}
     - name: Group
       groups:
         - parent: Engineering
           members:
+            - name: Leadership
+              litellmTeamId: local-leadership
+              userIds: ["local:carol"]
             - name: DevOps
               litellmTeamId: local-devops
-              userIds: ["local:bob"]
+              owners: ["local:bob"]
               budget: {groupTotal: 200, perUser: 20}
     - name: Team
       groups:
         - parent: DevOps
           members:
+            - name: Operations
+              litellmTeamId: local-operations
+              userIds: ["local:bob"]
             - name: Platform
               litellmTeamId: local-platform
               userIds: ["local:alice"]

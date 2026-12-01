@@ -40,8 +40,9 @@ async def test_flat_sso_mappings_cannot_add_another_managed_root(monkeypatch):
 @pytest.mark.parametrize("old_member_row", [True, False])
 async def test_root_change_preserves_old_membership_and_spend(monkeypatch, old_member_row):
     values = example()
-    values["levels"][0]["groups"][0]["members"][1]["ssoGroups"] = ["marketers"]
+    values["levels"][1]["groups"][1]["members"][0]["ssoGroups"] = ["marketers"]
     monkeypatch.setattr(settings, "organization_hierarchy", OrganizationHierarchy.model_validate(values))
+    campaigns = settings.organization_hierarchy.resolve("u", ["marketers"])
     store.remember("u", "u@example.com", "sso", ["marketers"])
     store.synced("u", "engineering", {"per_user": 100})
     old = {
@@ -55,7 +56,7 @@ async def test_root_change_preserves_old_membership_and_spend(monkeypatch, old_m
     monkeypatch.setattr(upstream, "sync_member", update)
     await sync.sync_identity(store.get("u"), destination)
     update.assert_not_awaited()  # No key exists: do not create a new individual allowance.
-    assert store.get("u")["team_id"] == "marketing"
+    assert store.get("u")["team_id"] == campaigns.team_id
     assert old["team_info"]["members_with_roles"] == [{"user_id": "u", "role": "user"}]
     if old_member_row:
         assert old["team_memberships"][0]["spend"] == 100

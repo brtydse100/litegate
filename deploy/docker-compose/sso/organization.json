@@ -5,7 +5,11 @@
       "groups": [
         {
           "members": [
-            { "name": "Engineering", "litellmTeamId": "sso-test-engineering", "ssoGroups": ["engineering"] },
+            {
+              "name": "Engineering",
+              "litellmTeamId": "sso-test-engineering",
+              "owners": ["10000000-0000-4000-8000-000000000002"]
+            },
             { "name": "Marketing", "litellmTeamId": "sso-test-marketing", "ssoGroups": ["marketing"] }
           ]
         }
@@ -17,7 +21,18 @@
         {
           "parent": "Engineering",
           "members": [
-            { "name": "Platform", "litellmTeamId": "sso-test-platform", "ssoGroups": ["platform"] }
+            {
+              "name": "Core",
+              "ssoGroups": ["engineering"],
+              "userIds": ["10000000-0000-4000-8000-000000000002"]
+            },
+            {
+              "name": "Platform",
+              "litellmTeamId": "sso-test-platform",
+              "ssoGroups": ["platform"],
+              "userIds": ["10000000-0000-4000-8000-000000000003"],
+              "owners": ["10000000-0000-4000-8000-000000000003"]
+            }
           ]
         }
       ]

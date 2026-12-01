@@ -27,8 +27,6 @@ class UserEdit(Activation):
 
 
 async def _scope(actor):
-    if not settings.hierarchical_budgets_enabled:
-        raise HTTPException(404, "Hierarchical budget previews are disabled")
     return await access.resolve_scope(actor)
 
 
@@ -45,8 +43,7 @@ def _can_edit_envelope(node, scope):
 
 def _view(state, scope, actor):
     members, emails = enforcement.members()
-    allocated = enforcement.allocations(state, members, strict=False)
-    budgeted = enforcement.budgeted_nodes(state, members)
+    allocated = enforcement.allocations(state, members)
     groups = []
     for node in settings.organization_hierarchy.nodes.values():
         if not scope.allows(node):
@@ -56,9 +53,9 @@ def _view(state, scope, actor):
             {
                 "user_id": user,
                 "email": emails.get(user, ""),
-                "allocation": _displayed(node, node.id in budgeted, value),
+                "allocation": _displayed(node, value),
                 "override": allocation.dollars(state["overrides"][user]) if state["overrides"].get(user) is not None else None,
-                "mode": ("manual" if state["overrides"].get(user) is not None else "automatic" if node.id in budgeted else "fixed"),
+                "mode": ("manual" if state["overrides"].get(user) is not None else "automatic" if row["remainder"] is not None else "fixed"),
                 "used": None,
                 "remaining": None,
                 "can_edit": scope.global_admin or user != actor.user.user_id,
@@ -72,8 +69,8 @@ def _view(state, scope, actor):
                 "path": scope.path(node),
                 "parent_id": scope.metadata(node)["parent_id"],
                 "duration": node.duration,
-                **{key: allocation.dollars(row[key]) if row[key] is not None else None for key in ("assigned", "allocated", "reserved", "remainder")},
-                "allocation_error": row["allocation_error"],
+                **{key: allocation.dollars(row[key]) if row[key] is not None else None for key in ("assigned", "allocated", "remainder")},
+                "overcommitted": row["overcommitted"],
                 "used": None,
                 "remaining": None,
                 "can_edit_envelope": _can_edit_envelope(node, scope),
@@ -88,13 +85,13 @@ def _view(state, scope, actor):
     return {"revision": state["revision"], "mode": "enforced" if applied else "preview", "applied": applied, "pending": False, "groups": groups}
 
 
-def _displayed(node, budgeted, value):
-    """The allowance enforcement applies: the share capped by perUser, or perUser."""
-    if not budgeted:
+def _displayed(node, value):
+    """The person's share capped by perUser, or perUser without a share."""
+    if value is None:
         return node.per_user
-    if value is not None and node.per_user is not None:
+    if node.per_user is not None:
         return min(allocation.dollars(value), node.per_user)
-    return allocation.dollars(value) if value is not None else None
+    return allocation.dollars(value)
 
 
 async def _response(state, scope, actor):
@@ -112,17 +109,14 @@ async def budget_view(actor: ApiActor = Depends(get_api_actor)):
 def _edit(revision, actor, scope, change):
     def validate(state):
         members, _ = enforcement.members()
-        # Read invalid proposals without inventing allocations. Any editor may
-        # leave an independent (possibly out-of-scope) deficit in place or repair
-        # it incrementally, but no edit may create or worsen a deficit.
-        before = enforcement.allocations(state, members, strict=False)
+        # Splits may add up to more than a budget (overcommit); key caps stop
+        # spend at every budgeted group on a person's path instead.
+        before = enforcement.allocations(state, members)
         change(state, members)
-        after = enforcement.allocations(state, members, strict=False)
-        if any(row["shortfall"] > before[node_id]["shortfall"] for node_id, row in after.items()):
-            raise HTTPException(409, allocation.ALLOCATION_ERROR)
+        after = enforcement.allocations(state, members)
         owner_group = members.get(actor.user.user_id)
         if not scope.global_admin and owner_group:
-            # A group in deficit reports no automatic share; treat it as zero.
+            # Without a share (perUser applies), treat the allowance as zero.
             own_before = before[owner_group]["users"].get(actor.user.user_id) or 0
             own_after = after[owner_group]["users"].get(actor.user.user_id) or 0
             if own_after > own_before:

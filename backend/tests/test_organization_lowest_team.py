@@ -53,6 +53,9 @@ async def native(monkeypatch, tmp_path):
         if path == "/team/member_update":
             state["members"].setdefault((team_id, data["user_id"]), {})["max_budget"] = data["max_budget_in_team"]
             return httpx.Response(200, json=data)
+        if path == "/team/list":
+            owner = request.url.params.get("user_id")
+            return httpx.Response(200, json=[{"team_id": tid} for tid, member in state["members"] if member == owner])
         if path == "/team/info":
             members = [
                 {"user_id": owner, "spend": 42, "litellm_budget_table": budget} for (tid, owner), budget in state["members"].items() if tid == team_id
@@ -112,9 +115,10 @@ async def native(monkeypatch, tmp_path):
 
 def test_each_level_has_a_distinct_stable_team_and_deepest_match_owns_the_key():
     tree = OrganizationHierarchy.model_validate(example())
-    root, middle, leaf = (tree.resolve("alice", groups) for groups in (["engineers"], ["digital"], ["squad1"]))
+    leaf = tree.resolve("alice", ["squad1"])
+    middle = tree.nodes[leaf.parent_id]
+    root = tree.nodes[middle.parent_id]
     assert len({root.team_id, middle.team_id, leaf.team_id}) == 3
-    assert tree.resolve("alice", ["engineers", "digital", "squad1"]).team_id == leaf.team_id
     assert all(tree.is_managed_team(node.team_id) for node in tree.nodes.values())
 
 
@@ -147,20 +151,23 @@ async def test_key_budget_must_be_verified_before_individual_user_caps_are_remov
 
 @pytest.mark.asyncio
 async def test_unmanaged_sibling_credential_is_protected_before_allowance_removal(native):
-    tree, state = native
+    _, state = native
     state["teams"]["manual"] = {"team_id": "manual", "max_budget": None}
     state["keys"]["foreign"] = {"token": "foreign", "user_id": "alice", "team_id": "manual", "max_budget": None, "spend": 0}
-    await sync.remember("alice", "alice@example.com", "sso", ["squad1"])
-    destination = tree.resolve("alice", ["squad1"]).team_id
-    assert all(key["team_id"] == destination and key["max_budget"] == 100 for key in state["keys"].values())
+    # Enforced budgets support one key, so a second credential fails closed.
+    with pytest.raises(HTTPException) as error:
+        await sync.remember("alice", "alice@example.com", "sso", ["squad1"])
+    assert error.value.status_code == 409
+    assert (state["keys"]["foreign"]["team_id"], state["keys"]["key-old"]["team_id"]) == ("manual", "engineering")
     assert state["keys"]["key-old"]["spend"] == 42
-    assert state["user_budget"] is None
+    assert state["user_budget"] == 25
 
 
 @pytest.mark.asyncio
 async def test_new_key_and_rotation_use_lowest_team_and_carry_key_spend(native):
     tree, state = native
     await sync.remember("alice", "alice@example.com", "sso", ["squad1"])
+    state["keys"].clear()  # An enforced budget supports one key at a time.
     result = await sync.generate_key("alice", "alice@example.com", "engineering", initial_spend=42)
     new = state["keys"][result["key"]]
     assert new["team_id"] == tree.resolve("alice", ["squad1"]).team_id
@@ -172,8 +179,8 @@ async def test_new_key_and_rotation_use_lowest_team_and_carry_key_spend(native):
 async def test_parent_spend_sums_each_descendant_team_once(native):
     tree, state = native
     await sync.remember("alice", "alice@example.com", "sso", ["squad1"])
-    middle = tree.resolve("alice", ["digital"])
     leaf = tree.resolve("alice", ["squad1"])
+    middle = tree.nodes[leaf.parent_id]
     state["teams"][middle.team_id]["spend"] = 7
     state["teams"][leaf.team_id]["spend"] = 11
     # Provision unrelated zero-spend groups without introducing duplicate spends.
@@ -199,7 +206,8 @@ async def test_incomplete_member_budget_verification_keeps_the_personal_cap(nati
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("group, allowance", [("squad1", 100), ("squad2", 50), ("unlimited", None), ("blocked", 0)])
+# Engineering's groupTotal (5000) stops spend on every key below it, even an unlimited perUser.
+@pytest.mark.parametrize("group, allowance", [("squad1", 100), ("squad2", 50), ("unlimited", 5000), ("blocked", 0)])
 async def test_inherited_null_and_zero_allowances_are_applied_to_keys(native, group, allowance):
     tree, state = native
     await sync.remember("alice", "alice@example.com", "sso", [group])
@@ -269,7 +277,8 @@ async def test_ancestor_restrictions_cannot_silently_disappear_on_a_leaf(native,
         await sync.remember("alice", "alice@example.com", "sso", ["squad1"])
     assert state["keys"]["key-old"]["team_id"] == "engineering"
     assert state["user_budget"] == 25
-    assert not any(path == "/key/update" for _, path, _ in state["calls"])
+    # Enforced budgets may lower the cap at sign-in, but the key never moves.
+    assert not any(path == "/key/update" and "team_id" in data for _, path, data in state["calls"])
 
 
 @pytest.mark.asyncio

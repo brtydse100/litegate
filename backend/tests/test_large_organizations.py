@@ -149,17 +149,20 @@ async def test_overview_reuses_team_status_for_a_minute(org, monkeypatch):
     assert info.await_count == len(settings.organization_hierarchy.nodes)
 
 
-def nested() -> OrganizationHierarchy:
+def nested(owner: str | None = None) -> OrganizationHierarchy:
+    owners = [owner] if owner else []
     return OrganizationHierarchy.model_validate(
         {
             "levels": [
                 {
                     "name": "Division",
-                    "groups": [{"members": [{"name": "Engineering", "litellmTeamId": "eng", "budget": {"perUser": 50, "groupTotal": 500}}]}],
+                    "groups": [
+                        {"members": [{"name": "Engineering", "litellmTeamId": "eng", "owners": owners, "budget": {"perUser": 50, "groupTotal": 500}}]}
+                    ],
                 },
                 {
                     "name": "Team",
-                    "groups": [{"parent": "Engineering", "members": [{"name": "Apps", "litellmTeamId": "apps", "userIds": ["alice"]}]}],
+                    "groups": [{"parent": "Engineering", "members": [{"name": "Apps", "litellmTeamId": "apps", "userIds": ["alice", *owners]}]}],
                 },
             ]
         }
@@ -170,8 +173,6 @@ def nested() -> OrganizationHierarchy:
 def limits(monkeypatch):
     tree = nested()
     monkeypatch.setattr(settings, "organization_hierarchy", tree)
-    monkeypatch.setattr(settings, "hierarchical_budgets_enabled", True)
-    monkeypatch.setattr(settings, "hierarchical_budgets_enforced", False)
     monkeypatch.setattr(budgets.native, "capabilities", AsyncMock(return_value={"supported": False, "version": None, "reasons": []}))
     monkeypatch.setattr(organization_limits, "_base", None)
     monkeypatch.setattr(organization_limits, "_effective", None)
@@ -239,8 +240,7 @@ async def test_the_limit_survives_a_restart_and_shows_on_the_teams_page(limits, 
 async def test_only_a_global_administrator_changes_per_user_limits(limits, monkeypatch):
     ids, actor = limits
     actor["value"] = ApiActor(CurrentUser(user_id="manager", email="manager@example.invalid", role="user", auth_source="sso"))
-    monkeypatch.setattr(settings, "organization_access_designations", {"manager": ["eng"]})
-    monkeypatch.setattr(settings, "organization_group_admins", {"eng": ["manager"]})
+    monkeypatch.setattr(settings, "organization_hierarchy", nested("manager"))
     async with client() as http:
         denied = await http.patch(f"/api/v1/organization/groups/{ids['apps']}/per-user", json={"amount": "999"})
         assert denied.status_code == 403

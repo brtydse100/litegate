@@ -29,6 +29,8 @@ def setup(monkeypatch, tmp_path):
     _login_failures.clear()
     local_users.init_db()
     monkeypatch.setattr(litellm, "add_team_member", AsyncMock())
+    # Stale-membership cleanup always runs after a policy change.
+    monkeypatch.setattr(litellm, "list_user_team_ids", AsyncMock(return_value=[]))
     monkeypatch.setattr(
         upstream,
         "team_info",
@@ -254,7 +256,8 @@ async def test_verified_membership_rejection_blocks_key_creation_with_an_existin
         assert rejected.status_code == 403
         assert store.get("u")["groups"] == groups
         assert store.get("u")["sync_error"]
-        assert (await browser.post(path)).status_code == 403
+        # Enforced budgets fail closed before the mapping check is reached.
+        assert (await browser.post(path)).status_code == 409
     generate.assert_not_awaited()
 
 
@@ -293,7 +296,8 @@ async def test_an_older_inflight_login_cannot_restore_removed_verified_groups(mo
             rejected = await second.get("/api/auth/callback", params={"state": second_state, "code": "later"})
             assert rejected.status_code == 403
             release.set()
-            assert (await earlier).status_code == 403
+            # Enforced budgets refuse the stale login before the mapping check.
+            assert (await earlier).status_code == 409
             assert store.get("u")["groups"] == []
         finally:
             release.set()

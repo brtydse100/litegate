@@ -6,18 +6,18 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.organization import MembershipConflict
-from app.services import litellm, organization_store
+from app.services import budget_enforcement, litellm, organization_store
 
 
 def guard_single_key(existing: list[dict]) -> None:
     """Call for a managed owner before applying an enforced per-user share."""
-    if settings.hierarchical_budgets_enforced and len(existing) > 1:
+    if budget_enforcement.enforced() and len(existing) > 1:
         raise HTTPException(409, "Multiple keys require aggregate budget accounting; existing controls were preserved")
 
 
 def guard_new_key(existing: list[dict]) -> None:
     """Until atomic aggregate accounting exists, never overlap managed keys."""
-    if settings.hierarchical_budgets_enforced and existing:
+    if budget_enforcement.enforced() and existing:
         raise HTTPException(409, "An enforced budget supports one key; additional keys and overlapping rotation require aggregate accounting")
 
 
@@ -40,7 +40,7 @@ async def guard_rotation(user_id: str, existing: list[dict]) -> None:
 
 async def guard_erase_key(key: str, info: dict | None = None) -> None:
     """Reject deletion/reset while consumed spend lives on a managed key."""
-    if not settings.hierarchical_budgets_enforced:
+    if not budget_enforcement.enforced():
         return
     info = info if info is not None else await litellm.get_key_info(key)
     if not info:

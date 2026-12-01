@@ -17,7 +17,6 @@ def retirement(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "local_users_db_path", str(tmp_path / "retirement.db"))
     local_users.init_db()
     monkeypatch.setattr(settings, "organization_hierarchy", OrganizationHierarchy.model_validate(example()))
-    monkeypatch.setattr(settings, "organization_cleanup_enabled", True)
     monkeypatch.setattr(organization_retirement, "_reported", {})
     monkeypatch.setattr(litellm, "delete_team", AsyncMock())
     monkeypatch.setattr(
@@ -64,15 +63,6 @@ async def test_empty_owned_removed_team_is_deleted_and_forgotten(monkeypatch, re
 
 
 @pytest.mark.asyncio
-async def test_cleanup_disabled_never_deletes(monkeypatch, retirement):
-    service = import_module("app.services.organization_retirement")
-    service.mark_created("removed")
-    monkeypatch.setattr(settings, "organization_cleanup_enabled", False)
-    assert await service.retire_removed_teams() == []
-    litellm.delete_team.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 async def test_without_configured_groups_nothing_is_deleted(monkeypatch, retirement):
     service = import_module("app.services.organization_retirement")
     service.mark_created("removed")
@@ -83,12 +73,12 @@ async def test_without_configured_groups_nothing_is_deleted(monkeypatch, retirem
 
 
 @pytest.mark.asyncio
-async def test_group_admin_team_reference_is_not_a_retirement_candidate(monkeypatch, retirement):
+async def test_sso_mapped_team_reference_is_not_a_retirement_candidate(monkeypatch, retirement):
     service = import_module("app.services.organization_retirement")
     service.mark_created("removed")
-    monkeypatch.setattr(settings, "organization_group_admins", {"removed": ["group-admin-user"]})
+    monkeypatch.setattr(settings, "oidc_group_team_mapping", {"removed-group": "removed"})
 
-    assert "group-admin-user" not in service.configured_team_ids()
+    assert "removed-group" not in service.configured_team_ids()
     assert await service.retirement_reason("removed") == "configured_reference"
     assert await service.retire_removed_teams() == []
     upstream.team_info.assert_not_awaited()
@@ -138,7 +128,6 @@ async def test_retirement_pass_starts_even_when_last_hierarchy_group_was_removed
     from app.services import organization_sync
 
     monkeypatch.setattr(settings, "organization_hierarchy", OrganizationHierarchy())
-    monkeypatch.setattr(settings, "organization_cleanup_enabled", True)
     monkeypatch.setattr(settings, "analytics_enabled", False)
     monkeypatch.setattr(litellm, "start_client", AsyncMock())
     monkeypatch.setattr(litellm, "close_client", AsyncMock())
@@ -147,3 +136,14 @@ async def test_retirement_pass_starts_even_when_last_hierarchy_group_was_removed
     monkeypatch.setattr(organization_sync, "run_reconciliation", AsyncMock())
     async with lifespan(app):
         first.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_every_reconciliation_attempt_retires_removed_teams_without_a_flag(monkeypatch, retirement):
+    from app.services import organization_sync
+
+    monkeypatch.setattr(organization_sync, "reconcile", AsyncMock())
+    retire = AsyncMock(return_value=[])
+    monkeypatch.setattr(organization_retirement, "retire_removed_teams", retire)
+    assert await organization_sync.reconciliation_attempt() is True
+    retire.assert_awaited_once()

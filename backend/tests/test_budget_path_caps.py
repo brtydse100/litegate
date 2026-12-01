@@ -1,0 +1,87 @@
+"""Key caps stop spend at every budgeted team on a person's path."""
+
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.config import settings
+from app.organization import OrganizationHierarchy
+from app.services import budget_enforcement as enforcement, budget_pass, litellm, organization_store as store, organization_sync as sync
+
+
+@pytest.fixture
+def org(monkeypatch):
+    tree = OrganizationHierarchy.model_validate(
+        {
+            "levels": [
+                {"name": "Division", "groups": [{"members": [{"name": "Root", "litellmTeamId": "root", "budget": {"groupTotal": 100}}]}]},
+                {
+                    "name": "Team",
+                    "groups": [
+                        {
+                            "parent": "Root",
+                            "members": [
+                                {"name": "LeafA", "litellmTeamId": "a", "userIds": ["ann", "ben"], "ssoGroups": ["a"], "budget": {"groupTotal": 80}},
+                                {"name": "LeafB", "litellmTeamId": "b", "userIds": ["cat"], "ssoGroups": ["b"]},
+                            ],
+                        }
+                    ],
+                },
+            ]
+        }
+    )
+    monkeypatch.setattr(settings, "organization_hierarchy", tree)
+    monkeypatch.setattr(enforcement, "_spent", {})
+    monkeypatch.setattr(enforcement, "_primed", True)
+    monkeypatch.setattr(enforcement, "_snapshot", None)
+    monkeypatch.setattr(enforcement, "_marked", set())
+    for user in ("ann", "ben", "cat"):
+        store.remember(user, f"{user}@example.invalid", "explicit", [])
+        enforcement.mark_participant(user)
+    return tree
+
+
+def caps(**spend) -> tuple:
+    for user, value in spend.items():
+        enforcement.observe_spend(user, value)
+    enforcement.refresh()
+    return tuple(sync.resolve_identity(store.get(user)).per_user for user in ("ann", "ben", "cat"))
+
+
+def test_unbudgeted_leaf_is_capped_by_its_budgeted_parent(org):
+    # LeafA splits 80 equally; LeafB has no budget but stops at Root's 100.
+    assert caps() == (40, 40, 100)
+
+
+def test_cap_stops_at_the_leaf_remaining(org):
+    # ann spent 70 of LeafA's 80: ben may only spend the 10 that is left.
+    assert caps(ann=70) == (70, 10, 30)
+
+
+def test_cap_stops_at_an_ancestor_remaining(org):
+    # cat spent 85 of Root's 100: LeafA still has 80 but Root only 15 left.
+    assert caps(cat=85) == (15, 15, 100)
+
+
+def test_cap_never_falls_below_spend(org):
+    # Root is overspent between passes: nobody may spend more, nobody is cut below spend.
+    assert caps(ann=30, cat=90) == (30, 0, 90)
+
+
+@pytest.mark.asyncio
+async def test_a_member_with_conflicting_mappings_does_not_fail_the_pass(org, monkeypatch):
+    store.remember("eve", "eve@example.invalid", "sso", ["a", "b"])  # Two leaves: a conflict.
+    keys = {
+        user: {"token": f"{user}-key", "user_id": user, "team_id": team, "spend": 0, "max_budget": 100}
+        for user, team in (("ann", "a"), ("ben", "a"), ("cat", "b"), ("eve", "a"))
+    }
+    listing = AsyncMock(side_effect=lambda user: [keys[user]])
+    update = AsyncMock(side_effect=lambda token, changes: keys[token.removesuffix("-key")].update(changes))
+    monkeypatch.setattr(litellm, "list_user_keys", listing)
+    monkeypatch.setattr(litellm, "update_key", update)
+    monkeypatch.setattr(litellm, "get_key_info", AsyncMock(side_effect=lambda token: keys[token.removesuffix("-key")]))
+    operation = AsyncMock(return_value="done")
+    assert await budget_pass.full_pass(operation) == "done"
+    # Everyone else's caps were lowered; eve's key was neither read nor changed.
+    assert [keys[user]["max_budget"] for user in ("ann", "ben", "cat", "eve")] == [40, 40, 100, 100]
+    assert "eve" not in [call.args[0] for call in listing.await_args_list]

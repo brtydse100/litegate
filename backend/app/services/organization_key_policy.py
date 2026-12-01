@@ -1,4 +1,4 @@
-"""Verified lowest-team key allowances; ancestor budgets are reporting targets."""
+"""Verified lowest-team key allowances; budgeted ancestors also cap keys."""
 
 import asyncio
 

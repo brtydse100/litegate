@@ -76,6 +76,8 @@ async def test_administrator_can_permanently_delete_with_audit(native, path):
     from app.services import audit
 
     _, state = native
+    # Enforced organization budgets retain managed keys; delete an unmanaged one.
+    state["keys"]["key-old"]["team_id"] = "manual"
     _key_ops.clear()
     token = _make_jwt("alice", "alice@example.com", "admin", "sso")
     async with httpx.AsyncClient(
