@@ -14,6 +14,11 @@
   edges. A short
   `team_budget_overrides` block overrides caps for the teams that differ, and admins can set a custom cap or
   unlimited per team.
+- **Native windows on LiteLLM with scheduled team budgets.** When LiteLLM
+  supports them ([BerriAI/litellm#56337](https://github.com/BerriAI/litellm/pull/56337),
+  unreleased), LiteGate detects it at startup and lets LiteLLM enforce each
+  team's windows; otherwise it falls back to moving budgets itself. Teams switch
+  only between windows.
 - The Teams page shows the open window on every team: spend of its cap, what
   is left and when it resets. See
   [Scheduled team budget windows](../configuration.md#scheduled-team-budget-windows-nightly).
@@ -26,7 +31,8 @@
 
 ## Upgrade Notes
 
-- Budget windows work on stock LiteLLM. While they are on, every team's own
+- Budget windows work on stock LiteLLM; a LiteLLM with scheduled team budgets
+  is detected and used automatically. While they are on, every team's own
   budget and reset period are replaced by the windows (organization group spend
   becomes all-time spend). Run a single replica. They are off unless `team_budget_windows` (`TEAM_BUDGET_WINDOWS`, Helm
   `config.teamBudgetWindows`) is set.

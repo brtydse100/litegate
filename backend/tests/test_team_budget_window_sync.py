@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from app.budget_windows import BudgetWindows
 from app.config import settings
 from app.services import litellm, local_users, organization_client as upstream, team_budget_window_sync as sync, team_budget_windows as windows
+from app.services import team_window_native
 from app.services.team_window_state import STATE
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -30,6 +31,8 @@ SCHEDULE = {
 def setup(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "team_budget_windows", BudgetWindows.model_validate(SCHEDULE))
     monkeypatch.setattr(settings, "local_users_db_path", str(tmp_path / "sync.db"))
+    # LiteLLM without scheduled team budgets: LiteGate enforces the windows.
+    monkeypatch.setattr(team_window_native, "_native", False)
     local_users.init_db()
 
 

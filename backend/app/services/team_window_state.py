@@ -19,7 +19,7 @@ STATE = "litegate_window_state"
 CLOSED = {"window": None, "opened_at": None, "start_spend": None, "cap": None}
 
 
-def _spend(team: dict) -> float:
+def team_spend(team: dict) -> float:
     spend = team.get("spend")
     return float(spend) if isinstance(spend, (int, float)) and not isinstance(spend, bool) else 0.0
 
@@ -43,7 +43,7 @@ def target(team: dict, now: datetime, chosen: Optional[dict] = None) -> tuple[Op
         return None, dict(CLOSED), chosen
     window, opened = open_now
     cap = caps(chosen, team.get("team_id"))[window.id]
-    spend, stored, opened_at = _spend(team), state(team), opened.isoformat()
+    spend, stored, opened_at = team_spend(team), state(team), opened.isoformat()
     start = stored.get("start_spend")
     same = stored.get("window") == window.id and stored.get("opened_at") == opened_at
     # A spend below the recorded start means LiteLLM's spend was reset or
@@ -79,4 +79,4 @@ def window_spend(team: dict) -> float:
     start = state(team).get("start_spend")
     if not isinstance(start, (int, float)) or isinstance(start, bool):
         return 0.0
-    return max(0.0, _spend(team) - start)
+    return max(0.0, team_spend(team) - start)

@@ -1,11 +1,14 @@
 """The window timer: keeps every team's LiteLLM cap on the open window (nightly).
 
-At startup it catches every team up (missed edges, changed caps, teams created
-outside LiteGate) and removes #54147 scheduled ``budget_limits`` entries left by
-earlier nightly builds. Then it sleeps to each window edge, in steps of at most
-a minute so clock jumps and sleep are tolerated, and applies the edge to every
-team; failed writes are retried every minute until the next edge. With
-``TEAM_BUDGET_WINDOWS`` unset it removes the caps it set earlier.
+At startup it detects whether LiteLLM enforces the windows natively (see
+``team_window_native``), then catches every team up (missed edges, changed
+caps, teams created outside LiteGate, a change of mode) and removes scheduled
+``budget_limits`` entries from teams LiteGate enforces. Then it sleeps to each
+window edge, in steps of at most a minute so clock jumps and sleep are
+tolerated, and applies the edge to every team that needs it: native teams only
+for member splits or a change of mode. Failed writes are retried every minute
+until the next edge. With ``TEAM_BUDGET_WINDOWS`` unset it removes the caps it
+set earlier.
 """
 
 import asyncio
@@ -17,9 +20,9 @@ from typing import Optional
 from fastapi import HTTPException
 
 from app.config import settings
-from app.services import audit, litellm, organization_client as upstream, team_window_split as split_state
-from app.services.team_budget_windows import caps, entries, metadata, overrides, scheduled, team_lock
-from app.services.team_window_state import STATE, changes
+from app.services import audit, litellm, organization_client as upstream, team_window_native as native, team_window_split as split_state
+from app.services.team_budget_windows import caps, entries, metadata, overrides, scheduled, team_lock, unscheduled
+from app.services.team_window_state import STATE
 
 CONCURRENCY = 5
 MAX_PAGES = 50
@@ -64,10 +67,7 @@ async def _write_all(jobs: dict[str, Callable[[], Awaitable[bool]]]) -> tuple[in
 
 def _plan(team: dict, now: datetime) -> dict:
     """The update that puts this team on the window open at ``now``; empty when it already is."""
-    update = changes(team, now)
-    if any(scheduled(entry) for entry in entries(team)):
-        update["budget_limits"] = [entry for entry in entries(team) if not scheduled(entry)]
-    return update
+    return native.plan(team, now)
 
 
 def _candidate(team: dict, now: datetime) -> bool:
@@ -176,7 +176,10 @@ async def cleanup() -> int:
             full = await upstream.team_info(team["team_id"])
             await _set_members(team["team_id"], full, dict.fromkeys(split_state.roster(full)))
         kept = {name: value for name, value in metadata(team).items() if name not in (STATE, split_state.MEMBERS)}
-        await litellm.update_team(team["team_id"], {"max_budget": None, "metadata": kept})
+        update = {"max_budget": None, "metadata": kept}
+        if any(scheduled(entry) for entry in entries(team)):
+            update["budget_limits"] = unscheduled(team)
+        await litellm.update_team(team["team_id"], update)
         return True
 
     jobs = {team["team_id"]: (lambda team=team: clear(team)) for team in teams if STATE in metadata(team) or split_state.MEMBERS in metadata(team)}
@@ -202,6 +205,7 @@ async def run() -> None:
     if config is None:
         await cleanup()
         return
+    await native.detect()
     now = clock()
     failed = await _pass(now)
     edge = config.next_edge(now)
@@ -212,6 +216,9 @@ async def run() -> None:
             edge = config.next_edge(now)
             continue
         await asyncio.sleep(min(TICK_SECONDS, (edge - now).total_seconds()))
+        if native.mode() is None and await native.detect() is not None:
+            # The mode is known now: teams outside a window can switch.
+            failed = None
         if failed != [] and clock() < edge:
             # None: the pass did not finish, so retry every team.
             failed = await _pass(clock(), None if failed is None else set(failed))

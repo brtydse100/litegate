@@ -1,7 +1,9 @@
 """Each team's caps for the shared scheduled budget windows (nightly).
 
-LiteGate owns the schedule (``TEAM_BUDGET_WINDOWS``) and enforces it on stock
-LiteLLM by moving each team's ``max_budget`` (see ``team_window_state``). A
+LiteGate owns the schedule (``TEAM_BUDGET_WINDOWS``). A LiteLLM build with
+scheduled team budgets enforces it natively (see ``team_window_native``);
+otherwise LiteGate enforces it by moving each team's ``max_budget`` (see
+``team_window_state``). A
 team's cap in a window comes from, in order: the team's entry in the
 configuration's ``team_budget_overrides`` block (read-only in the UI), a custom
 cap or unlimited an administrator chose, or the window's
@@ -46,8 +48,13 @@ def metadata(team: dict) -> dict:
 
 
 def scheduled(entry: dict) -> bool:
-    """A LiteLLM #54147 scheduled entry, written by earlier nightly builds."""
+    """A LiteLLM scheduled entry: native window caps, or left by earlier nightly builds."""
     return entry.get("schedule") is not None or str(entry.get("budget_duration") or "").startswith(SCHEDULE_PREFIX)
+
+
+def unscheduled(team: dict) -> list[dict]:
+    """The team's plain budget_limits entries (scheduled ones are the windows')."""
+    return [entry for entry in entries(team) if not scheduled(entry)]
 
 
 def configured(team_id: str | None) -> dict[str, float | None]:
@@ -113,7 +120,9 @@ async def apply(team_id: str | None, changes: dict, window_budgets: dict | None)
         team = {"team_id": team_id, **((await upstream.team_info(team_id)).get("team_info") or {})}
     if isinstance(changes.get("metadata"), dict):
         team["metadata"] = changes["metadata"]
-    return {**changes, **team_window_state.changes(team, clock(), choose(team, window_budgets or {}))}
+    from app.services import team_window_native
+
+    return {**changes, **team_window_native.plan(team, clock(), choose(team, window_budgets or {}), created=team_id is None)}
 
 
 def decorate(team: dict) -> dict:
@@ -130,16 +139,20 @@ async def usage(team_id: str) -> dict:
     config = settings.team_budget_windows
     if config is None:
         raise HTTPException(status_code=404, detail="Scheduled budget windows are not configured")
-    info = (await upstream.team_info(team_id)).get("team_info")
+    from app.services import team_window_native
+
+    full = await upstream.team_info(team_id)
+    info = full.get("team_info")
     if not isinstance(info, dict):
         raise HTTPException(status_code=404, detail="Team not found")
+    native = team_window_native.native(info)
     now = clock()
     chosen, fixed = overrides(info), configured(team_id)
     limits, starts = caps(chosen, team_id), config.next_starts(now)
     open_now = config.occurrence(now)
     open_id = open_now[0].id if open_now else None
-    # Spend counts only once the timer has recorded the open window.
-    recorded = team_window_state.state(info).get("window") == open_id
+    # Spend counts only once the timer has recorded the open window (or LiteLLM counts it).
+    recorded = native or team_window_state.state(info).get("window") == open_id
     windows = []
     for window in config.public()["windows"]:
         name = window["id"]
@@ -150,7 +163,9 @@ async def usage(team_id: str) -> dict:
                 "max_budget": limits[name],
                 "source": "custom" if name in chosen and name not in fixed else CONFIG,
                 "locked": name in fixed,
-                "current_spend": team_window_state.window_spend(info) if active and recorded else 0,
+                "current_spend": (team_window_native.window_spend(info, full, window["label"]) if native else team_window_state.window_spend(info))
+                if active and recorded
+                else 0,
                 "active": active,
                 "next_start": starts[name].isoformat(),
             }

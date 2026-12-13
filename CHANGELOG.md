@@ -18,6 +18,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   LiteGate enforces the windows on stock LiteLLM by setting each team's
   `max_budget` at every window edge; a team's own budget and reset period are
   managed by the windows while they are on.
+- On a LiteLLM with scheduled team budgets (BerriAI/litellm#56337), detected at
+  startup, LiteLLM enforces each team's windows as scheduled `budget_limits`
+  entries and reports the open window's spend; teams switch between modes only
+  outside an open window. Member splits stay with LiteGate's window timer.
 - Each budget window's team budget can be split among the team's members on
   the Organization page: a team of people shows its split editor directly, and
   a group with sub-teams lists its teams as collapsed, nested sections.
