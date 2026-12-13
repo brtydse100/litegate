@@ -12,7 +12,12 @@ from app.services import budget_enforcement, litellm, organization_store
 def guard_single_key(existing: list[dict]) -> None:
     """Call for a managed owner before applying an enforced per-user share."""
     if budget_enforcement.enforced() and len(existing) > 1:
-        raise HTTPException(409, "Multiple keys require aggregate budget accounting; existing controls were preserved")
+        raise HTTPException(
+            409,
+            f"Multiple keys require aggregate budget accounting; existing controls were preserved. This account has {len(existing)} keys, "
+            "but an enforced organization budget tracks one key per person. An administrator should reduce it to one key in LiteLLM "
+            "without losing its recorded spend",
+        )
 
 
 def guard_new_key(existing: list[dict]) -> None:

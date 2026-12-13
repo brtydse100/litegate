@@ -28,6 +28,21 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   `overcommitted`, and lists people only on teams without sub-teams.
 - One person with conflicting or removed mappings no longer fails the
   organization sweep for everyone; their key keeps its current cap.
+- Moving a person to another team in Helm no longer stops with a 409 when the
+  old team is managed by LiteGate: keys move to the new team, take its settings,
+  and each move is audited as `organization.key_moved` with the settings that no
+  longer apply. A team LiteGate does not manage still blocks the move, now naming
+  the team and its exact settings.
+- Synchronization errors explain what happened and what an administrator should
+  change: conflicts name the matching `userIds`/`ssoGroups` entries and team
+  paths, removed mappings name the identifiers no team lists. People see their
+  own error on My key; owners see it on the Organization page with teams
+  outside their scope hidden.
+- A failed SSO sign-in no longer shows raw JSON: the callback redirects to
+  `/login?error=<code>` with only a short code, and the login page explains it.
+- Teams removed from Helm, including explicit `litellmTeamId` teams, are deleted
+  once they have no members and no keys. Teams still in Helm and teams never
+  part of the hierarchy are kept.
 
 ### Removed
 

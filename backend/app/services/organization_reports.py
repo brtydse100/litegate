@@ -8,7 +8,7 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.services import litellm, litellm_snapshot, organization_client as upstream, organization_discovery as discovery
-from app.services import organization_members as members
+from app.services import organization_members as members, organization_messages as messages
 from app.services.organization_access import GLOBAL_SCOPE, OrganizationScope
 
 _usage_cache: dict[tuple, tuple[float, list[dict]]] = {}
@@ -220,13 +220,8 @@ async def users(node_id: str | list[str] | None, page: int, size: int, scope: Or
                 "per_user": node.per_user,
                 "duration": node.duration,
                 "budget_spend": litellm.total_key_spend(keys) if keys is not None else None,
-                "sync_error": (
-                    identity.get("sync_error")
-                    if scope.global_admin
-                    else "Organization synchronization is pending"
-                    if identity.get("sync_error")
-                    else None
-                )
+                # Owners see the cause too, without teams outside their scope.
+                "sync_error": (messages.scoped(identity["sync_error"], scope) if identity.get("sync_error") else None)
                 or ("Could not read the user's key metadata" if keys is None else None),
             }
         )

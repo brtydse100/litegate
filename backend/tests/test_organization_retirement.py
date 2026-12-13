@@ -147,3 +147,34 @@ async def test_every_reconciliation_attempt_retires_removed_teams_without_a_flag
     monkeypatch.setattr(organization_retirement, "retire_removed_teams", retire)
     assert await organization_sync.reconciliation_attempt() is True
     retire.assert_awaited_once()
+
+
+def populated(members: list, keys: list) -> dict:
+    return {
+        "team_info": {"team_id": "old-explicit", "members_with_roles": [{"user_id": user} for user in members]},
+        "team_memberships": [],
+        "keys": keys,
+        "total_keys": len(keys),
+    }
+
+
+@pytest.mark.asyncio
+async def test_removed_explicit_team_waits_for_its_last_member_and_key(monkeypatch, retirement):
+    organization_retirement.mark_managed(["old-explicit"])
+    for remote, reason in ((populated(["stays"], []), "members_present"), (populated([], [{"token": "hash"}]), "keys_present")):
+        monkeypatch.setattr(upstream, "team_info", AsyncMock(return_value=remote))
+        assert await organization_retirement.retire_removed_teams() == [{"team_id": "old-explicit", "status": "review_required", "reason": reason}]
+    litellm.delete_team.assert_not_awaited()
+    monkeypatch.setattr(upstream, "team_info", AsyncMock(return_value=populated([], [])))
+    assert await organization_retirement.retire_removed_teams() == [{"team_id": "old-explicit", "status": "deleted"}]
+    litellm.delete_team.assert_awaited_once_with("old-explicit")
+
+
+@pytest.mark.asyncio
+async def test_empty_teams_still_in_helm_and_never_managed_teams_are_kept(monkeypatch, retirement):
+    organization_retirement.mark_managed([node.team_id for node in settings.organization_hierarchy.nodes.values()])
+    # "unmanaged" exists in LiteLLM but LiteGate never created, adopted or synchronized it.
+    monkeypatch.setattr(upstream, "team_info", AsyncMock(return_value=populated([], [])))
+    assert await organization_retirement.retire_removed_teams() == []
+    litellm.delete_team.assert_not_awaited()
+    upstream.team_info.assert_not_awaited()

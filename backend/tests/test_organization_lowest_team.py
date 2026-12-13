@@ -71,8 +71,17 @@ async def native(monkeypatch, tmp_path):
                         + state.get("roster_only", {}).get(team_id, []),
                     },
                     "team_memberships": members,
+                    "keys": [key for key in state["keys"].values() if key["team_id"] == team_id],
+                    "total_keys": sum(key["team_id"] == team_id for key in state["keys"].values()),
                 },
             )
+        if path == "/team/member_delete":
+            state["members"].pop((team_id, data["user_id"]), None)
+            return httpx.Response(200, json={})
+        if path == "/team/delete":
+            for deleted in data["team_ids"]:
+                state["teams"].pop(deleted)
+            return httpx.Response(200, json={})
         if path == "/user/info":
             owner = request.url.params.get("user_id")
             return httpx.Response(
@@ -268,31 +277,71 @@ async def test_concurrent_creation_does_not_issue_two_unique_keys(native):
     assert sum(path == "/key/generate" for _, path, _ in state["calls"]) == 1
 
 
+def moved_events() -> list[dict]:
+    from app.services import local_users
+
+    with local_users.connect() as db:
+        rows = db.execute("SELECT target, details_json FROM audit_events WHERE action='organization.key_moved'").fetchall()
+    return [{"target": row["target"], **json.loads(row["details_json"])} for row in rows]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("restriction", [{"models": ["approved-model"]}, {"blocked": True}, {"rpm_limit": 10}, {"tpm_limit": 100}])
-async def test_ancestor_restrictions_cannot_silently_disappear_on_a_leaf(native, restriction):
-    _, state = native
+async def test_keys_leave_a_managed_team_with_restrictions_and_the_move_is_audited(native, restriction):
+    tree, state = native
     state["teams"]["engineering"].update(restriction)
-    with pytest.raises(HTTPException, match="ancestor.*restrictions"):
+    state["keys"]["key-old"]["key_alias"] = "laptop"
+    node = await sync.remember("alice", "alice@example.com", "sso", ["squad1"])
+    assert state["keys"]["key-old"]["team_id"] == node.team_id
+    (event,) = moved_events()
+    assert event == {
+        "target": "alice",
+        "key_alias": "laptop",
+        "from_team": "engineering",
+        "to_team": node.team_id,
+        "path": list(node.path),
+        "settings_no_longer_applied": sorted(restriction),
+    }
+    assert "key-old" not in json.dumps(event)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("restriction", [{"models": ["approved-model"]}, {"blocked": True}, {"rpm_limit": 10}, {"tpm_limit": 100}])
+async def test_unmanaged_source_restrictions_block_the_move_with_the_exact_settings(native, restriction):
+    _, state = native
+    state["teams"]["legacy"] = {"team_id": "legacy", "team_alias": "Legacy", "max_budget": None, "spend": 0, **restriction}
+    state["keys"]["key-old"]["team_id"] = "legacy"
+    with pytest.raises(HTTPException) as error:
         await sync.remember("alice", "alice@example.com", "sso", ["squad1"])
-    assert state["keys"]["key-old"]["team_id"] == "engineering"
+    assert error.value.status_code == 409
+    detail = error.value.detail
+    assert '"Legacy" (legacy) is not managed by LiteGate' in detail and f"sets {next(iter(restriction))}," in detail
+    assert "should remove these settings from team" in detail
+    assert store.get("alice")["sync_error"] == detail
+    assert state["keys"]["key-old"]["team_id"] == "legacy"
     assert state["user_budget"] == 25
-    # Enforced budgets may lower the cap at sign-in, but the key never moves.
     assert not any(path == "/key/update" and "team_id" in data for _, path, data in state["calls"])
+    assert moved_events() == []
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("restriction", [{"allowed_models": ["approved-model"]}, {"rpm_limit": 0}, {"budget_id": "linked"}])
 async def test_source_member_restrictions_must_be_verified_before_moving_a_key(native, restriction):
-    _, state = native
+    tree, state = native
     state["members"][("engineering", "alice")] = {"max_budget": 25}
     state["bad_member_record"] = {"litellm_budget_table": {"max_budget": 25}, **restriction}
     if "budget_id" in restriction:
         state["bad_member_record"]["litellm_budget_table"] = None
-    with pytest.raises(HTTPException):
-        await sync.remember("alice", "alice@example.com", "sso", ["squad1"])
-    assert state["keys"]["key-old"]["team_id"] == "engineering"
-    assert state["user_budget"] == 25
+        with pytest.raises(HTTPException):
+            await sync.remember("alice", "alice@example.com", "sso", ["squad1"])
+        assert state["keys"]["key-old"]["team_id"] == "engineering"
+        assert state["user_budget"] == 25
+        return
+    # A verified member control in a managed team is reported, not a blocker.
+    from app.services import organization_key_policy as key_policy
+
+    (move,) = await key_policy.guard_ancestor_restrictions(tree.resolve("alice", ["squad1"]), "alice", [state["keys"]["key-old"]])
+    assert (move["from_team"], move["dropped"]) == ("engineering", sorted(restriction))
 
 
 @pytest.mark.asyncio
@@ -305,11 +354,42 @@ async def test_uncapped_roster_only_source_member_can_migrate_to_the_lowest_team
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("rpm", [0, 120])
-async def test_roster_only_source_cannot_lose_default_member_rate_limits(native, rpm):
-    _, state = native
+async def test_roster_only_source_default_member_rate_limits(native, rpm):
+    tree, state = native
     state["roster_only"] = {"engineering": [{"user_id": "alice", "role": "user"}]}
     state["teams"]["engineering"]["team_member_budget_table"] = {"max_budget": None, "rpm_limit": rpm}
-    with pytest.raises(HTTPException, match="ancestor.*restrictions"):
-        await sync.remember("alice", "alice@example.com", "sso", ["squad1"])
-    assert state["keys"]["key-old"]["team_id"] == "engineering"
-    assert state["user_budget"] == 25
+    await sync.remember("alice", "alice@example.com", "sso", ["squad1"])
+    assert state["keys"]["key-old"]["team_id"] == tree.resolve("alice", ["squad1"]).team_id
+    assert moved_events()[0]["settings_no_longer_applied"] == ["rpm_limit"]
+
+
+@pytest.mark.asyncio
+async def test_a_team_removed_from_helm_is_deleted_once_its_moved_member_left(native):
+    from app.services import organization_retirement as retirement
+
+    _, state = native
+    # "legacy" was an explicit litellmTeamId group before Helm moved alice to squad1.
+    retirement.mark_managed(["legacy"])
+    state["teams"]["legacy"] = {"team_id": "legacy", "max_budget": None, "spend": 0, "models": ["old-model"]}
+    state["members"][("legacy", "alice")] = {"max_budget": None}
+    state["keys"]["key-old"]["team_id"] = "legacy"
+    store.remember("alice", "alice@example.com", "sso", ["squad1"])
+    store.synced("alice", "legacy", {})
+    assert await retirement.retirement_reason("legacy") == "local_identity_reference"
+
+    node = await sync.remember("alice", "alice@example.com", "sso", ["squad1"])
+    assert store.get("alice")["team_id"] == node.team_id and store.get("alice")["sync_error"] is None
+    assert ("legacy", "alice") not in state["members"]
+    assert moved_events()[0]["settings_no_longer_applied"] == ["models"]
+    assert {"team_id": "legacy", "status": "deleted"} in await retirement.retire_removed_teams()
+    assert "legacy" not in state["teams"]
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_remembers_explicit_hierarchy_teams_for_later_cleanup(native):
+    from app.services import organization_retirement as retirement
+
+    await sync.reconcile()
+    assert "engineering" in retirement.owned_teams()
+    assert await retirement.retire_removed_teams() == []
+    assert "engineering" in native[1]["teams"]

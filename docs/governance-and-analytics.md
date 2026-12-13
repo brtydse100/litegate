@@ -242,9 +242,10 @@ validation. Neither polling nor a LiteGate configuration lock enforces inference
 ## Removed group retirement
 
 Cleanup always runs. It changes only teams
-LiteGate created (recorded when its own create request is confirmed) or adopted
-by name during a restructure; other pre-existing and operator teams are never
-candidates. With each reconciliation pass, a candidate that is no longer
+LiteGate created (recorded when its own create request is confirmed), adopted
+by name during a restructure, or synchronized as a hierarchy group (including
+explicit `litellmTeamId` teams); teams that were never part of the hierarchy
+are never candidates. With each reconciliation pass, a candidate that is no longer
 configured or referenced by another setting is handled as follows:
 
 - Members whose synchronized group now lives in another team are removed from

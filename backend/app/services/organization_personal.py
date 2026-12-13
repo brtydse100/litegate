@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.models import CurrentUser
-from app.services import litellm, organization_key_policy as key_policy, organization_store as store
+from app.services import litellm, organization_key_policy as key_policy, organization_messages as messages, organization_store as store
 from app.services.organization_sync import resolve, resolve_identity
 
 
@@ -43,7 +43,8 @@ async def personal_policy(user: CurrentUser, keys: list[dict] | None = None) -> 
         result["path"] = list(node.path)
         result["notice"] = f"You were moved to {' / '.join(node.path)}. Your key moves there within about a minute."
     elif not valid:
-        result["sync_error"] = error or "Your organization mapping was removed; contact an administrator"
+        groups = identity["groups"] if identity else []
+        result["sync_error"] = error or messages.mapping_removed(user.user_id, identity["email"] if identity else user.email, groups)
     if any(key.get("team_id") != team_id for key in keys or []):
         result["sync_error"] = result["sync_error"] or "Your key's team assignment is not synchronized; its user allowance is unavailable"
         return result

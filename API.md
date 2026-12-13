@@ -161,7 +161,11 @@ not a separate user or member allowance. Missing budget metadata still returns
 healthy key metadata with `user_budget_available: false`, null budget/spend, and
 a policy warning. Null budget means no individual cap only when
 `user_budget_available` is true. Removed or conflicting mappings retain managed
-status and report a warning. See [Organization hierarchy](docs/organization.md).
+status and report a warning. `policy_error` is the signed-in user's own
+synchronization error in plain language (for example a key move blocked by an
+unmanaged team's settings), naming only their own identifiers and the teams
+involved. Organization people listings show owners each person's `sync_error`
+with team paths and names outside the owner's scope replaced. See [Organization hierarchy](docs/organization.md).
 Managed keys belong to their owner's deepest mapped group. Each hierarchy group
 has a unique real LiteLLM team. `group_total` is that group's informational target;
 `group_spend` sums its team and descendant teams once each. Ancestor targets do
@@ -189,10 +193,13 @@ Portal SSO supports verified OIDC ID tokens or generic OAuth with authenticated
 UserInfo. Both use `GET /api/auth/login` and `GET /api/auth/callback`; the latter
 requires an authorization `code` and browser-bound signed `state` matching its
 HttpOnly state cookie. `GET /api/auth/config` reports `sso_enabled: true` for
-either configured mode. Generic provider failures or malformed identities return
-502, an explicitly unverified email returns 403 when
-`generic_require_verified_email` is enabled (the default), and invalid state
-returns 400. Set that option to `false` to permit unverified email in generic SSO.
+either configured mode. A failed callback (invalid state, provider failure,
+malformed identity, an explicitly unverified email when
+`generic_require_verified_email` is enabled (the default), or an organization
+mapping error) issues no session and redirects with `303` to
+`/login?error=<code>`; the URL carries only the code (see
+[sign-in error codes](docs/authentication.md#sign-in-error-codes)).
+Set that option to `false` to permit unverified email in generic SSO.
 Generic UserInfo role fields never grant administrator privileges. See
 [authentication setup](docs/authentication.md#generic-oauth-sso).
 

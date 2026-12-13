@@ -15,13 +15,15 @@ from app.services import analytics_store, local_users
 from app.services import generic_sso
 from app.services import key_team_migration
 from app.services import oidc as oidc_svc
-from app.services import organization_sync
+from app.services import organization_messages, organization_sync
 from app.services.sso_legacy import resolve_sso_user_id
 from app.services.sso_identity import lookup_binding, provider_authority
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 _OIDC_STATE_COOKIE = "litegate_oidc_state"
 _SESSION_COOKIE = "litegate_session"
+_CANONICAL_PATH = organization_messages.CANONICAL_PATH
+_EXPIRED = {"Invalid state", "SSO configuration changed; start a new login"}
 
 
 def _login_client_id(request: Request) -> str:
@@ -99,6 +101,22 @@ async def callback(
     state: str = Query(...),
     state_cookie: str | None = Cookie(default=None, alias=_OIDC_STATE_COOKIE),
 ):
+    """Finish SSO; a failure returns to the login page with only a short error code.
+
+    Names, emails and team details never enter the URL: the member's detailed
+    synchronization error stays in their stored status for administrators.
+    """
+    try:
+        return await _callback(code, state, state_cookie)
+    except HTTPException as exc:
+        expired = isinstance(exc.detail, str) and exc.detail in _EXPIRED
+        error = "sign_in_expired" if expired else organization_messages.login_error_code(exc.detail) or "sign_in_failed"
+        response = RedirectResponse(f"{settings.root_url}/login?error={error}", status_code=303)
+        response.delete_cookie(_OIDC_STATE_COOKIE, path="/api/auth")
+        return response
+
+
+async def _callback(code: str, state: str, state_cookie: str | None):
     if not state_cookie or not hmac.compare_digest(state, state_cookie) or not oidc_svc.validate_state(state):
         raise HTTPException(status_code=400, detail="Invalid state")
     nonce = oidc_svc.state_nonce(state)
@@ -135,12 +153,12 @@ async def callback(
     def validate_user_id(canonical_id: str) -> None:
         proposed_node = organization_sync.resolve(canonical_id, settings.oidc_groups(claims), email=email, source="sso")
         if legacy_node and proposed_node != legacy_node:
-            raise HTTPException(status_code=409, detail="The canonical SSO identity must retain its organizationHierarchy path")
+            raise HTTPException(status_code=409, detail=_CANONICAL_PATH)
 
     user_id = await resolve_sso_user_id(provider, user_id, email, validate_user_id=validate_user_id)
     node = await organization_sync.record_identity(user_id, email, "sso", settings.oidc_groups(claims))
     if legacy_node and node != legacy_node:
-        raise HTTPException(status_code=409, detail="The canonical SSO identity must retain its organizationHierarchy path")
+        raise HTTPException(status_code=409, detail=_CANONICAL_PATH)
     if settings.oidc_require_team_mapping and not group_team_ids and node is None:
         raise HTTPException(status_code=403, detail="Your SSO groups are not mapped to a LiteLLM team")
     team_ids = list(group_team_ids)

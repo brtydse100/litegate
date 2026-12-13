@@ -80,9 +80,12 @@ test("a callback without its browser state cookie fails closed", async ({
 }) => {
   const response = await page.request.get(
     "/api/auth/callback?code=synthetic-invalid-code&state=synthetic-invalid-state",
+    { maxRedirects: 0 },
   );
-  expect(response.status()).toBe(400);
-  expect((await response.json()).detail).toBe("Invalid state");
+  expect(response.status()).toBe(303);
+  expect(response.headers().location).toMatch(
+    /\/login\?error=sign_in_expired$/,
+  );
   expect((await page.request.get("/api/auth/me")).status()).toBe(401);
 });
 

@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import LogoMark from "../components/LogoMark";
 import ThemeToggle from "../components/ThemeToggle";
 import { useAuth } from "../hooks/useAuth";
 import { useFavicon } from "../hooks/useFavicon";
 import { buttonPrimary, fieldInput, fieldLabel } from "../components/ui";
+import { loginErrorMessage } from "./loginErrors";
 
 interface AuthConfig {
   sso_enabled: boolean;
@@ -40,6 +41,8 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [searchParams] = useSearchParams();
+  const signInError = loginErrorMessage(searchParams.get("error"));
 
   const {
     data: cfg,
@@ -105,6 +108,15 @@ export default function Login() {
         </section>
         <div className="flex w-full flex-col gap-4 rounded-2xl border border-line-soft bg-card p-6 shadow-[0_1px_3px_rgb(0_0_0/0.04)]">
           <h2 className="text-[17px] font-semibold text-ink">Sign in</h2>
+
+          {signInError && (
+            <p
+              role="alert"
+              className="rounded-xl bg-danger-tint px-3.5 py-3 text-sm text-danger"
+            >
+              {signInError}
+            </p>
+          )}
 
           {isLoading && (
             <div className="h-11 w-full animate-pulse rounded-lg bg-well" />

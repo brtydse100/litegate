@@ -17,10 +17,15 @@ _reported: dict[str, str] = {}
 
 def mark_created(team_id: str) -> None:
     """Call only after this installation's create operation is confirmed."""
+    mark_managed([team_id])
+
+
+def mark_managed(team_ids) -> None:
+    """Remember teams that served as organization groups, including explicit
+    ``litellmTeamId`` teams, so they are cleaned up once removed from the hierarchy."""
+    now = datetime.now(timezone.utc).isoformat()
     with local_users.connect() as db:
-        db.execute(
-            "INSERT OR IGNORE INTO organization_owned_teams(team_id, created_at) VALUES (?, ?)", (team_id, datetime.now(timezone.utc).isoformat())
-        )
+        db.executemany("INSERT OR IGNORE INTO organization_owned_teams(team_id, created_at) VALUES (?, ?)", [(team, now) for team in team_ids])
 
 
 def owned_teams() -> list[str]:
@@ -42,7 +47,7 @@ def configured_team_ids() -> set[str]:
 
 
 def managed_team_ids() -> set[str]:
-    """Teams LiteGate created or adopted by name: the only ones cleanup may change."""
+    """Teams LiteGate created, adopted by name or synchronized as groups: the only ones cleanup may change."""
     from app.services import organization_bindings
 
     return set(owned_teams()) | organization_bindings.bound_team_ids()

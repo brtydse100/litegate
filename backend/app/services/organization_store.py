@@ -72,7 +72,7 @@ def bind_team(user_id: str, team_id: str) -> None:
 
 def failed(user_id: str, message: str) -> None:
     with connect() as db:
-        db.execute("UPDATE organization_identities SET sync_error=? WHERE user_id=?", (message[:300], user_id))
+        db.execute("UPDATE organization_identities SET sync_error=? WHERE user_id=?", (message[:1000], user_id))
     _changed()
 
 

@@ -9,7 +9,7 @@ from app.organization import OrganizationNode
 from app.services import budget_enforcement, budget_pass, key_rotation_freeze, litellm_client
 from app.services import organization_key_policy as key_policy, organization_sync as sync
 from app.services import organization_client as upstream, organization_discovery as discovery, organization_store as store
-from app.services import organization_bindings as bindings
+from app.services import organization_bindings as bindings, organization_retirement
 
 
 async def reconcile() -> None:
@@ -42,6 +42,8 @@ async def reconcile() -> None:
                 sync._logger.warning("Organization root %s synchronization failed: %s", root.team_id, exc.detail)
 
     await asyncio.gather(*(prepare_root(root) for root in settings.organization_hierarchy.nodes.values()))
+    # Explicit litellmTeamId teams become cleanup candidates once removed from the hierarchy.
+    await asyncio.to_thread(organization_retirement.mark_managed, sorted(ready))
     if budget_pass.cross_group_pending():
         # Money moved between groups: apply every decrease before any group raises.
         await budget_pass.full_pass()

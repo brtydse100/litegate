@@ -595,6 +595,9 @@ describe("personal key storage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "mapping was removed",
     );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Administrators see this message on their Organization page",
+    );
     expect(screen.queryByText(/Key status:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Policy unavailable/)).not.toBeInTheDocument();
   });

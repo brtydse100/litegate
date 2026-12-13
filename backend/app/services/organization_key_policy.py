@@ -1,4 +1,4 @@
-"""Verified lowest-team key allowances; budgeted ancestors also cap keys."""
+"""Verified lowest-team key allowances, key moves between teams; budgeted ancestors also cap keys."""
 
 import asyncio
 
@@ -6,7 +6,8 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.organization import OrganizationNode, MembershipConflict
-from app.services import budget_enforcement, litellm, organization_client as upstream, organization_store as store
+from app.services import audit, budget_enforcement, litellm, organization_client as upstream, organization_store as store
+from app.services import organization_messages as messages
 
 
 def key_policy(node: OrganizationNode) -> dict:
@@ -17,73 +18,107 @@ def matches(key: dict, node: OrganizationNode) -> bool:
     return all(field in key and key[field] == value for field, value in key_policy(node).items())
 
 
-async def guard_ancestor_restrictions(node: OrganizationNode, user_id: str, keys: list[dict]) -> None:
-    """Require an operator review rather than silently dropping native controls."""
-    source_teams = {key.get("team_id") for key in keys if key.get("team_id") != node.team_id}
-    limits = ("rpm_limit", "tpm_limit", "max_parallel_requests")
-    policies = (
-        "models",
-        "allowed_models",
-        "model_rpm_limit",
-        "model_tpm_limit",
-        "model_aliases",
-        "guardrails",
-        "permissions",
-        "object_permission",
-        "object_permission_id",
-        "mcp_rpm_limit",
-        "tag_rpm_limit",
-        "mcp_servers",
-        "mcp_access_groups",
-        "policies",
-        "prompts",
-        "allowed_routes",
-        "enforced_params",
-        "aliases",
-        "config",
-    )
-    ancestors = [
-        ancestor.team_id
-        for ancestor in settings.organization_hierarchy.nodes.values()
-        if ancestor.team_id != node.team_id and node.path[: len(ancestor.path)] == ancestor.path
+_LIMITS = ("rpm_limit", "tpm_limit", "max_parallel_requests")
+_POLICIES = (
+    "models",
+    "allowed_models",
+    "model_rpm_limit",
+    "model_tpm_limit",
+    "model_aliases",
+    "guardrails",
+    "permissions",
+    "object_permission",
+    "object_permission_id",
+    "mcp_rpm_limit",
+    "tag_rpm_limit",
+    "mcp_servers",
+    "mcp_access_groups",
+    "policies",
+    "prompts",
+    "allowed_routes",
+    "enforced_params",
+    "aliases",
+    "config",
+)
+
+
+def _restrictions(info: dict, user_id: str) -> list[str]:
+    """Native team and member controls that a key stops inheriting when it leaves the team."""
+    team = info.get("team_info")
+    if not isinstance(team, dict):
+        raise HTTPException(status_code=502, detail="Could not verify the source team's restrictions")
+    member = upstream.membership(info, user_id)
+    roster = team.get("members_with_roles")
+    if not isinstance(roster, list) or not isinstance(info.get("team_memberships"), list):
+        raise HTTPException(status_code=502, detail="Could not verify the source team member's restrictions")
+    roster_member = next((item for item in roster if item.get("user_id") == user_id), None)
+    if member is not None or roster_member is not None:
+        upstream.member_budget(info, user_id)  # Reject unhydrated linked policy records.
+    upstream.default_member_budget(info)  # Verify linked default policies before inspecting rate/model controls.
+    records = [
+        team,
+        team.get("team_member_budget_table") or {},
+        member or {},
+        roster_member or {},
+        (member or {}).get("litellm_budget_table") or {},
     ]
-    teams = dict.fromkeys([*ancestors, *sorted(team for team in source_teams if team)])
-    for team_id in teams:
+    for record in list(records):
+        metadata = record.get("metadata")
+        if metadata is not None:
+            if not isinstance(metadata, dict):
+                raise HTTPException(status_code=502, detail="Could not verify source team policy metadata")
+            records.append(metadata)
+    found = {"blocked"} if any(record.get("blocked") for record in records) else set()
+    found.update(field for field in _LIMITS for record in records if record.get(field) is not None)
+    found.update(field for field in _POLICIES for record in records if record.get(field))
+    return sorted(found)
+
+
+async def guard_ancestor_restrictions(node: OrganizationNode, user_id: str, keys: list[dict]) -> list[dict]:
+    """Plan moving keys into the member's team.
+
+    A key leaving a team LiteGate manages simply takes the new team's settings;
+    the returned plan lets ``record_moves`` audit what stopped applying. A team
+    LiteGate does not manage keeps its native controls until an administrator
+    reviews them, so its restrictions block the move with the exact settings.
+    """
+    from app.services import organization_retirement
+
+    sources = sorted({key["team_id"] for key in keys if key.get("team_id") and key["team_id"] != node.team_id})
+    managed = {item.team_id for item in settings.organization_hierarchy.nodes.values()}
+    managed |= await asyncio.to_thread(organization_retirement.managed_team_ids) if sources else set()
+    dropped: dict[str, list[str]] = {}
+    for team_id in sources:
         info = await upstream.team_info(team_id)
-        team = info.get("team_info")
-        if not isinstance(team, dict):
-            raise HTTPException(status_code=502, detail="Could not verify ancestor team restrictions")
-        member = upstream.membership(info, user_id) if team_id in source_teams else None
-        roster_member = None
-        if team_id in source_teams:
-            roster = team.get("members_with_roles")
-            if not isinstance(roster, list) or not isinstance(info.get("team_memberships"), list):
-                raise HTTPException(status_code=502, detail="Could not verify the source team member's restrictions")
-            roster_member = next((item for item in roster if item.get("user_id") == user_id), None)
-            if member is not None or roster_member is not None:
-                upstream.member_budget(info, user_id)  # Reject unhydrated linked policy records.
-        upstream.default_member_budget(info)  # Verify linked default policies before inspecting rate/model controls.
-        records = [
-            team,
-            team.get("team_member_budget_table") or {},
-            member or {},
-            roster_member or {},
-            (member or {}).get("litellm_budget_table") or {},
-        ]
-        for record in list(records):
-            metadata = record.get("metadata")
-            if metadata is not None:
-                if not isinstance(metadata, dict):
-                    raise HTTPException(status_code=502, detail="Could not verify source or ancestor team policy metadata")
-                records.append(metadata)
-        if any(
-            record.get("blocked") or any(record.get(field) is not None for field in limits) or any(record.get(field) for field in policies)
-            for record in records
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail=f"Review source or ancestor team {team_id} restrictions in LiteLLM before migration; model, blocking and rate policies are not inherited",
-            )
+        dropped[team_id] = _restrictions(info, user_id)
+        if dropped[team_id] and team_id not in managed:
+            alias = (info.get("team_info") or {}).get("team_alias")
+            label = f'"{alias}" ({team_id})' if isinstance(alias, str) and alias and alias != team_id else team_id
+            raise HTTPException(status_code=409, detail=messages.move_blocked(label, dropped[team_id], node.path))
+    return [
+        {"key": key, "from_team": key.get("team_id"), "dropped": dropped.get(key.get("team_id") or "", [])}
+        for key in keys
+        if key.get("team_id") != node.team_id
+    ]
+
+
+async def record_moves(user_id: str, node: OrganizationNode, moves: list[dict]) -> None:
+    """Audit each key that moved to the member's team; never records key secrets."""
+    for move in moves:
+        await asyncio.to_thread(
+            audit.record,
+            actor_id="system:organization",
+            actor_email="",
+            action="organization.key_moved",
+            target=user_id,
+            details={
+                "key_alias": move["key"].get("key_alias"),
+                "from_team": move["from_team"],
+                "to_team": node.team_id,
+                "path": list(node.path),
+                "settings_no_longer_applied": move["dropped"],
+            },
+        )
 
 
 async def apply_key(node: OrganizationNode, key: dict) -> None:

@@ -81,6 +81,19 @@ def test_incompatible_group_matches_are_rejected():
         tree.resolve("user", ["squad1", "squad2"])
 
 
+def test_a_conflict_names_the_colliding_entries_and_teams():
+    tree = OrganizationHierarchy.model_validate(example())
+    with pytest.raises(MembershipConflict) as error:
+        tree.resolve("local:alice", ["external-squad1"])
+    conflict = error.value
+    assert conflict.paths == [["Engineering", "Digital", "squad1"], ["Engineering", "Digital", "squad2"]]
+    assert conflict.entries == ['ssoGroups "external-squad1"', 'userIds "local:alice"']
+    message = str(conflict)
+    assert 'ssoGroups "external-squad1", userIds "local:alice"' in message
+    assert "Engineering / Digital / squad1 and Engineering / Digital / squad2" in message
+    assert "should remove one of these entries" in message
+
+
 @pytest.mark.parametrize(
     "change",
     [

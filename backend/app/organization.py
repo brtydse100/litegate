@@ -67,7 +67,20 @@ class OrganizationNode:
 
 
 class MembershipConflict(ValueError):
-    pass
+    """Names the conflicting team paths and the entries that matched them."""
+
+    def __init__(self, paths: list[tuple[str, ...]] | None = None, entries: list[str] | None = None):
+        self.paths = [list(path) for path in dict.fromkeys(paths or [])]
+        self.entries = list(dict.fromkeys(entries or []))[:6]
+        message = "Organization mappings conflict; each user must belong to one organizational path"
+        if self.paths:
+            teams = " and ".join(" / ".join(path) for path in self.paths[:4])
+            matched = f" by {', '.join(self.entries)}" if self.entries else ""
+            message += (
+                f". This account is matched{matched}, which point to {teams}. "
+                "An administrator should remove one of these entries from organizationHierarchy so they lead to one team"
+            )
+        super().__init__(message)
 
 
 def _person_key(value: str) -> str:
@@ -151,34 +164,35 @@ class OrganizationHierarchy(BaseModel):
         # Also reject a single mapping that could never resolve to one path.
         matches: dict[tuple[str, str], list[OrganizationNode]] = {}
         for node in self.nodes.values():
-            for kind, values in (("group", node.member.ssoGroups), ("user", node.member.userIds)):
+            for kind, values in (("ssoGroups", node.member.ssoGroups), ("userIds", node.member.userIds)):
                 for value in values:
-                    matches.setdefault((kind, value.casefold() if kind == "group" else _person_key(value)), []).append(node)
-        for nodes in matches.values():
-            self._compatible(nodes)
+                    matches.setdefault((kind, value.casefold() if kind == "ssoGroups" else _person_key(value)), []).append(node)
+        for (kind, value), nodes in matches.items():
+            self._compatible([(node, [f'{kind} "{value}"']) for node in nodes])
         return self
 
     @staticmethod
-    def _compatible(matches: list[OrganizationNode]) -> OrganizationNode | None:
+    def _compatible(matches: list[tuple[OrganizationNode, list[str]]]) -> OrganizationNode | None:
+        """Matched groups, each with the userIds/ssoGroups entries that matched it."""
         if not matches:
             return None
-        deepest = max(matches, key=lambda node: node.level)
-        if any(deepest.path[: len(node.path)] != node.path for node in matches):
-            raise MembershipConflict("Organization mappings conflict; each user must belong to one organizational path")
+        deepest = max((node for node, _ in matches), key=lambda node: node.level)
+        if any(deepest.path[: len(node.path)] != node.path for node, _ in matches):
+            raise MembershipConflict([node.path for node, _ in matches], [entry for _, entries in matches for entry in entries])
         return deepest
 
     def resolve(self, user_id: str, groups: list[str], *, email: str = "", source: str = "") -> OrganizationNode | None:
         claimed = {group.strip().casefold() for group in groups}
         email = email.strip().casefold() if source in {"sso", "configured_email"} else ""
-        return self._compatible(
-            [
-                node
-                for node in self.nodes.values()
-                if user_id in node.member.userIds
-                or (email and any("@" in value and value.casefold() == email for value in node.member.userIds))
-                or claimed.intersection(group.casefold() for group in node.member.ssoGroups)
+        matches: list[tuple[OrganizationNode, list[str]]] = []
+        for node in self.nodes.values():
+            entries = [
+                f'userIds "{value}"' for value in node.member.userIds if value == user_id or (email and "@" in value and value.casefold() == email)
             ]
-        )
+            entries += [f'ssoGroups "{group}"' for group in node.member.ssoGroups if group.casefold() in claimed]
+            if entries:
+                matches.append((node, entries))
+        return self._compatible(matches)
 
     @cached_property
     def parent_ids(self) -> frozenset[str]:

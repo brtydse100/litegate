@@ -180,3 +180,23 @@ async def test_omitted_usage_scope_groups_by_authorized_roots(monkeypatch, scope
     assert result["users"] == 1
     assert [group["id"] for group in result["by_group"]] == [root.id]
     assert result["issues"] == []
+
+
+@pytest.mark.asyncio
+async def test_owners_see_sync_errors_without_teams_outside_their_scope(scoped):
+    from app.organization import MembershipConflict
+    from app.services import organization_access as access, organization_messages as messages
+
+    tree, _, actor = scoped
+    conflict = MembershipConflict([("Engineering", "Digital", "squad1"), ("Marketing", "Campaigns")], ['ssoGroups "grp-a"', 'ssoGroups "grp-b"'])
+    blocked = messages.move_blocked('"Legacy" (legacy-team)', ["models"], ("Engineering", "Digital", "squad1"))
+    store.failed("alice", f"{conflict}. {blocked}")
+    owner = (await reports.users(None, 1, 25, await access.resolve_scope(actor)))["users"][0]["sync_error"]
+    assert "Digital / squad1 and a team outside your scope" in owner
+    assert "current LiteLLM team (outside your scope) is not managed" in owner
+    assert "settings from team (outside your scope) in LiteLLM" in owner
+    assert 'ssoGroups "grp-a", ssoGroups "grp-b"' in owner
+    for hidden in ("Engineering", "Marketing", "Campaigns", "Legacy", "legacy-team"):
+        assert hidden not in owner
+    admin = (await reports.users(None, 1, 25))["users"]
+    assert next(user for user in admin if user["user_id"] == "alice")["sync_error"] == f"{conflict}. {blocked}"[:1000]

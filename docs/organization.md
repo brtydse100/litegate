@@ -143,7 +143,8 @@ children without an explicit ID until it can check.
 
 ### Cleaning up after a restructure
 
-LiteGate also empties and deletes teams it created or adopted once they leave
+LiteGate also empties and deletes teams that were part of the hierarchy (created,
+adopted, or an explicit `litellmTeamId` team it synchronized) once they leave
 the configuration. For example, if groups
 A, B and C become A and B, and C's people move to B:
 
@@ -153,7 +154,8 @@ A, B and C become A and B, and C's people move to B:
 3. C is deleted when a fresh read shows no members and no keys
    (`organization.team_deleted`).
 
-Teams LiteGate never created or adopted, and teams referenced by other settings
+Teams still in Helm are kept even when empty. Teams that were never part of the
+hierarchy, and teams referenced by other settings
 (SSO default team, key team and group mappings) are never changed. Keys or people LiteGate does not manage keep
 the team for review. Nothing is deleted while no groups are configured. See
 [removed group retirement](governance-and-analytics.md#removed-group-retirement).
@@ -436,14 +438,37 @@ reset schedule is established by LiteLLM for that new key.
 Rotation verifies live owned-key counters after replacement policy updates and
 before deleting originals. If LiteLLM cannot confirm carried spend, LiteGate
 rejects the rotation and revokes the replacement, retaining the original key.
-Ancestor model, blocking, permission, and rate policies are not inherited by native
-child teams. LiteGate blocks provisioning or migration when it detects these
-restrictions on an ancestor (including member rate limits on a key's source team).
-An operator must review and explicitly configure the intended controls in LiteLLM
-before removing the ancestor restrictions and retrying synchronization.
-When a user's configured root changes, LiteGate adds the destination memberships
-and moves their keys without removing old memberships or resetting their spend
-records. Administrators can review and remove stale memberships separately.
+### Moving people between teams
+
+When Helm moves a person to another team, their next sign-in or the next
+synchronization pass does the rest; no administrator action is needed when the
+old team is one LiteGate manages (in the hierarchy now, or created, adopted or
+synchronized as a hierarchy group before):
+
+- Their keys move to the new team with their spend and take the new team's
+  settings. Model, blocking, permission and rate settings of the old team (or of
+  the person's membership in it) stop applying; each moved key is audited as
+  `organization.key_moved` with the key alias, the old and new team and the
+  settings that no longer apply. Key secrets are never recorded.
+- They leave managed teams outside their new path
+  (`organization.membership_removed`).
+- An old team that is no longer in Helm is deleted once it is empty (see
+  [Cleaning up after a restructure](#cleaning-up-after-a-restructure)).
+
+What still needs an administrator, shown in plain language to the person on
+**My key** and to administrators and owners on the **Organization** page:
+
+- **The key is in a team LiteGate does not manage and that team sets models,
+  blocking, permission or rate settings.** The message names the team and the
+  exact settings (for example `models, rpm_limit`). Remove them from that team
+  in LiteLLM, or set them on the new team first; the move finishes on the next
+  pass.
+- **Conflicting mappings.** The message names the matching `userIds`/`ssoGroups`
+  entries and the team paths they point to; remove one so they lead to one team.
+- **A removed mapping.** The message names the user ID, email and sign-in groups
+  that no team lists any more; add one of them to a team, or retire the key.
+- **More than one key under an enforced budget.** Reduce the account to one key
+  in LiteLLM without losing its recorded spend.
 
 Managed budgets and membership are read-only in LiteGate. Managed teams cannot
 be deleted or used for manual member moves. Bulk-key budget/team changes report

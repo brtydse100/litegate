@@ -154,6 +154,26 @@ signatures and claims; generic mode authenticates identity through UserInfo.
 ID-token times (`iat`, `exp`) tolerate up to 10 seconds of clock difference
 between the identity provider and LiteGate; keep both synchronized (NTP).
 
+## Sign-in error codes
+
+When an SSO sign-in fails, LiteGate issues no session, clears the sign-in state
+cookie and sends the browser to `/login?error=<code>`. The URL carries only the
+code, never names, emails or team details; the login page explains it in plain
+language. Organization errors keep their detailed cause (entries, teams and
+settings) in the person's synchronization status, which administrators see on
+the Organization page.
+
+| Code | Meaning |
+| --- | --- |
+| `organization_mapping_conflict` | The person's `userIds`/`ssoGroups` matches point to more than one team path. |
+| `organization_mapping_removed` | No team in `organizationHierarchy` lists the person any more. |
+| `organization_identity_mismatch` | The sign-in would join an existing account placed in a different team. |
+| `organization_key_move_blocked` | The key's current team is not managed by LiteGate and has settings that would stop applying. |
+| `organization_multiple_keys` | An enforced organization budget allows one key per person. |
+| `team_not_mapped` | `ssoRequireTeamMapping` is on and no group maps to a team. |
+| `sign_in_expired` | Invalid or expired sign-in state, or the SSO mode changed; sign in again. |
+| `sign_in_failed` | Any other failure, such as the identity provider or LiteLLM being unavailable. |
+
 ## Assigning administrators
 
 SSO users receive administrator access when their email or group matches the
