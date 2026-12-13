@@ -159,7 +159,9 @@ window id; null = unlimited, `"config"` = follow the configuration). This also
 works on Helm-managed teams. LiteGate records custom choices in the team's
 LiteLLM metadata (`litegate_window_budgets`) and sets the team's `max_budget`
 for the open window (its spend when the window opened plus the cap; null when
-unlimited), with the window state in `litegate_window_state`; a created team
+unlimited), with the window state in `litegate_window_state` (on a LiteLLM with
+scheduled team budgets it writes scheduled `budget_limits` entries instead,
+`max_budget` stays null and the state is `{"mode": "native"}`); a created team
 gets every configured cap it does not override. Changing a window that the configuration's `team_budget_overrides` block sets for
 that team returns `409`. Unknown windows, `window_budgets` without a configured
 schedule, and `max_budget`, `budget_duration` or `budget_limits` while windows

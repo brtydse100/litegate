@@ -426,8 +426,43 @@ Startup validates the schedule (a known timezone, `HH:MM`
 times, no overlapping windows) and rejects duplicate ids and `team_budget_overrides`
 entries that name an unknown window.
 
-LiteGate enforces the windows on any LiteLLM version, through the team
-`max_budget` LiteLLM already enforces:
+The windows are enforced in one of two modes, chosen at every LiteGate start:
+
+- **Native (LiteLLM with scheduled team budgets).** LiteLLM builds that include
+  [BerriAI/litellm#56337](https://github.com/BerriAI/litellm/pull/56337)
+  (not in a LiteLLM release yet) enforce the windows themselves. Each team's
+  capped windows become `budget_limits` entries with the window's `schedule`;
+  an unlimited window has no entry, and LiteGate leaves the team's own
+  `max_budget` empty. LiteLLM keeps one spend counter per window period, so a
+  restart or a cap change never refills a window, and the Teams page reads the
+  open window's spend from LiteLLM's `budget_limits_usage`. Plain (unscheduled)
+  `budget_limits` entries a team already has are kept; scheduled entries belong
+  to the windows.
+- **LiteGate (any other LiteLLM).** LiteGate enforces the windows itself through
+  the team `max_budget` LiteLLM already enforces, as described below.
+
+At every start LiteGate briefly creates a team named
+`litegate-window-probe-<hex>` with one scheduled budget and deletes it again
+(webhooks or reports watching LiteLLM teams may see it). If LiteLLM stores the schedule under its `sched:` label,
+LiteGate uses native mode; if LiteLLM rejects it or drops the schedule, LiteGate
+mode. The result is logged once and kept until the next start; while LiteLLM
+cannot be reached, LiteGate mode applies and the check is repeated every minute.
+A team changes mode only outside every window, or at the edge of a window
+LiteGate has not started counting for it, so no team gets an open window's cap
+twice; a team created in native mode starts native at once.
+In native mode a changed cap applies at once (LiteLLM keeps the period's spend
+under the same window), but a changed schedule (window days or hours) reaches a
+team only once no window is open for it; until then its old scheduled entries
+stay, with the new caps on the windows that did not change. If LiteGate finds
+at startup that LiteLLM no longer supports scheduled budgets (for example after
+a downgrade) while a native team's window is open, it fails closed: the team's
+`max_budget` is set to its current spend, so it cannot spend more, until that
+window ends (recorded in `litegate_window_state`, so a restart keeps it). From
+the next window LiteGate enforces the windows itself. Member splits are
+always applied by LiteGate at window edges, so teams with a split still need
+LiteGate's window timer and a single replica in native mode.
+
+In LiteGate mode:
 
 - When a window opens, LiteGate records the team's spend and sets its
   `max_budget` to that spend plus the window's cap, so the team can spend
@@ -468,16 +503,17 @@ LiteGate enforces the windows on any LiteLLM version, through the team
   Organization-managed teams get the same team-level window caps on top of their
   per-user key budgets.
 - At startup and at every window edge, LiteGate puts every team on the open
-  window, writing only the teams that differ. This applies changed
+  window, writing only the teams that differ (in native mode, only teams that
+  change mode or caps, and teams with a member split). This applies changed
   `default_team_budget` and `team_budget_overrides` values and gives teams
   created outside LiteGate (directly in LiteLLM or by the organization sync)
   their caps. Failed writes are retried every minute until the next edge. Each
   pass is audited once as `team.budget_windows_applied`. Team IDs under
   `team_budget_overrides` that LiteLLM does not have are logged as a warning.
-- Scheduled `budget_limits` entries written by earlier nightly builds are
-  removed at startup; plain `budget_limits` entries are kept.
+- In LiteGate mode, scheduled `budget_limits` entries (from native mode or
+  earlier nightly builds) are removed; plain `budget_limits` entries are kept.
 - Removing `team_budget_windows` clears, at the next start, the `max_budget`
-  LiteGate set on each team and its window state. The team's earlier budget and
+  and scheduled `budget_limits` LiteGate set on each team and its window state. The team's earlier budget and
   reset period are not restored.
 - LiteGate runs the window timer in its own process, so run one replica (as
   production already requires).
