@@ -5,6 +5,8 @@ import os
 os.environ.setdefault("LITELLM_MASTER_KEY", "sk-test")
 os.environ.setdefault("JWT_SECRET", "test-secret-at-least-32-characters")
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi import HTTPException
 
@@ -30,18 +32,19 @@ def unenforced_budgets(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def resolved_team_bindings(monkeypatch):
-    """Team reuse by name is checked once per process; tests that need it opt in."""
-    from app.services import organization_bindings
+def isolated_team_issues(monkeypatch):
+    """Team problems shown to administrators are process-wide."""
+    from app.services import organization_bindings, organization_retirement, organization_teams
 
-    monkeypatch.setattr(organization_bindings, "_resolved", True)
-    monkeypatch.setattr(organization_bindings, "_skipped", {})
+    monkeypatch.setattr(organization_bindings, "_same_named", {})
+    monkeypatch.setattr(organization_retirement, "_issues", [])
+    monkeypatch.setattr(organization_teams, "_issues", {})
 
 
 @pytest.fixture(autouse=True)
 def isolated_report_and_pass_state(monkeypatch):
     """Overview status caching and verified budget passes are process-wide."""
-    from app.services import budget_pass, key_listing, litellm_snapshot, organization_members, organization_reports
+    from app.services import budget_pass, key_listing, litellm_snapshot, organization_bindings, organization_members, organization_reports
 
     monkeypatch.setattr(organization_reports, "_status_cache", {})
     litellm_snapshot.clear()
@@ -55,6 +58,7 @@ def isolated_report_and_pass_state(monkeypatch):
 
     for snapshot in (litellm_snapshot.teams, litellm_snapshot.keys_by_user):
         monkeypatch.setattr(snapshot, "_load", unavailable)
+    monkeypatch.setattr(organization_bindings, "litellm_snapshot", SimpleNamespace(load_teams=unavailable))
     monkeypatch.setattr(budget_pass, "_generation", 1)
     monkeypatch.setattr(budget_pass, "_clean", 0)
     monkeypatch.setattr(budget_pass, "_settling", None)

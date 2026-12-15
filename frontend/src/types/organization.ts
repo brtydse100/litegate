@@ -1,10 +1,18 @@
+/** A LiteLLM team an administrator must look at; owners never receive these. */
+export interface OrganizationTeamIssue {
+  team_id: string;
+  name: string;
+  error: string;
+}
+
 export interface OrganizationGroup {
   id: string;
   name: string;
   level: number;
   path: string[];
   parent_id: string | null;
-  team_id: string;
+  /** Null when the ID would name groups outside an owner's scope. */
+  team_id: string | null;
   members: number;
   per_user: number | null;
   duration: string | null;
@@ -20,6 +28,7 @@ export interface OrganizationOverview {
   groups: OrganizationGroup[];
   total_users: number;
   issues: Array<{ user_id: string; error: string }>;
+  team_issues?: OrganizationTeamIssue[];
 }
 
 export interface OrganizationUserPage {

@@ -5,6 +5,7 @@ from functools import cached_property
 from hashlib import sha256
 import json
 import re
+import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
@@ -88,16 +89,34 @@ def _person_key(value: str) -> str:
     return value.casefold() if "@" in value else value
 
 
+_MAX_READABLE = 100
+
+
+def readable_team_id(path: tuple[str, ...], node_id: str) -> str:
+    """``litegate-<slug of path>``, with a path hash only when the slug lost part of a name.
+
+    Accents fold to ASCII, and spaces and punctuation become one hyphen. Letters
+    and symbols without an ASCII form, and paths too long for an ID, are lost, so
+    those get the hash. Two groups with the same ID are refused at startup. The ID
+    depends on the group's own path, never on siblings.
+    """
+    text = "".join(char for char in unicodedata.normalize("NFKD", " ".join(path)) if not unicodedata.combining(char))
+    slug = re.sub(r"[^a-z0-9]+", "-", text.encode("ascii", "ignore").decode().lower()).strip("-")
+    if text.isascii() and 0 < len(slug) <= _MAX_READABLE:
+        return f"litegate-{slug}"
+    return "-".join(part for part in ("litegate", slug[:_MAX_READABLE].strip("-"), node_id[:10]) if part)
+
+
 class OrganizationHierarchy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     levels: list[OrganizationLevel] = Field(default_factory=list, max_length=8)
-    # Group ID -> LiteLLM team adopted by name; explicit litellmTeamId still wins.
+    # Group ID -> LiteLLM team an earlier version adopted by name.
     _team_bindings: dict[str, str] = PrivateAttr(default_factory=dict)
 
     def bound(self, bindings: dict[str, str]) -> "OrganizationHierarchy":
-        """A copy whose groups use the given adopted LiteLLM teams."""
+        """A copy that also recognizes the teams earlier versions adopted."""
         copy = self.model_copy()
-        copy.__dict__.pop("nodes", None)
+        copy.__dict__.pop("team_nodes", None)
         copy._team_bindings = dict(bindings)
         return copy
 
@@ -109,7 +128,7 @@ class OrganizationHierarchy(BaseModel):
     def nodes(self) -> dict[str, OrganizationNode]:
         result: dict[str, OrganizationNode] = {}
         previous: dict[str, OrganizationNode] = {}
-        team_ids: set[str] = set()
+        teams: dict[str, tuple[str, ...]] = {}
         level_names: set[str] = set()
         for depth, level in enumerate(self.levels):
             if level.name.casefold() in level_names:
@@ -129,10 +148,13 @@ class OrganizationHierarchy(BaseModel):
                         raise ValueError(f"Top-level group {member.name} requires litellmTeamId")
                     path = (*parent.path, member.name) if parent else (member.name,)
                     node_id = sha256(json.dumps(path, ensure_ascii=False).encode()).hexdigest()[:24]
-                    team_id = member.litellmTeamId or self._team_bindings.get(node_id) or f"litegate-org-{node_id}"
-                    if team_id in team_ids:
-                        raise ValueError("Every organization group requires a distinct LiteLLM team ID")
-                    team_ids.add(team_id)
+                    team_id = member.litellmTeamId or readable_team_id(path, node_id)
+                    if team_id in teams:
+                        raise ValueError(
+                            "Every organization group requires a distinct LiteLLM team ID; "
+                            f"{'/'.join(teams[team_id])} and {'/'.join(path)} both use {team_id}. Rename one or set another litellmTeamId"
+                        )
+                    teams[team_id] = path
                     budget = member.budget
                     per_user = budget.perUser if "perUser" in budget.model_fields_set else parent.per_user if parent else None
                     duration = budget.duration if "duration" in budget.model_fields_set else parent.duration if parent else None
@@ -203,5 +225,28 @@ class OrganizationHierarchy(BaseModel):
     def roots(self) -> list[OrganizationNode]:
         return [node for node in self.nodes.values() if node.parent_id is None]
 
+    def lineage(self, node: OrganizationNode) -> list[OrganizationNode]:
+        """The group and its ancestors, root first."""
+        result = [node]
+        while result[0].parent_id:
+            result.insert(0, self.nodes[result[0].parent_id])
+        return result
+
+    def earlier_team_ids(self, node: OrganizationNode) -> list[str]:
+        """IDs earlier versions gave this group's team: adopted by name, or derived from its path hash."""
+        adopted = self._team_bindings.get(node.id)
+        return [team for team in (adopted, f"litegate-org-{node.id}") if team and team != node.team_id]
+
+    @cached_property
+    def team_nodes(self) -> dict[str, OrganizationNode]:
+        """Every current and earlier team ID with its group; a current ID always wins."""
+        earlier = {team: node for node in self.nodes.values() for team in self.earlier_team_ids(node)}
+        return {**earlier, **{node.team_id: node for node in self.nodes.values()}}
+
+    @property
+    def usage_team_ids(self) -> list[str]:
+        """Teams holding the groups' usage: LiteLLM keeps it under the earlier team after an ID change."""
+        return sorted(team for team, node in self.team_nodes.items() if team == node.team_id or not node.member.litellmTeamId)
+
     def is_managed_team(self, team_id: str | None) -> bool:
-        return bool(team_id) and any(node.team_id == team_id for node in self.nodes.values())
+        return bool(team_id) and team_id in self.team_nodes

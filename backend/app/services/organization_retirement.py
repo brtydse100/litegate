@@ -6,18 +6,48 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 
 from app.config import settings
-from app.services import audit, litellm, local_users, organization_store
+from app.services import audit, litellm, local_users, organization_messages as messages, organization_store
 from app.services import organization_client as upstream
 
+# Kept teams shown to administrators after the last pass.
+_issues: list[dict] = []
 # Last reason audited per team. The periodic reconciler would otherwise record
 # an identical event every pass. Production is single-replica, so process-local
 # state suffices; a restart re-reports each candidate once.
 _reported: dict[str, str] = {}
+# LiteLLM adds the account behind its master key to every team created with it.
+# The name is a constant in LiteLLM, not a setting.
+_BUILT_IN_ADMIN = "default_user_id"
 
 
-def mark_created(team_id: str) -> None:
+def mark_created(team_id: str, node_id: str) -> None:
     """Call only after this installation's create operation is confirmed."""
-    mark_managed([team_id])
+    now = datetime.now(timezone.utc).isoformat()
+    with local_users.connect() as db:
+        db.execute(
+            """INSERT INTO organization_owned_teams(team_id, created_at, node_id) VALUES (?, ?, ?)
+            ON CONFLICT(team_id) DO UPDATE SET node_id=excluded.node_id""",
+            (team_id, now, node_id),
+        )
+
+
+def assign(team_id: str, node_id: str) -> None:
+    """Remember which group a managed team serves: another group can later get the same readable ID."""
+    with local_users.connect() as db:
+        db.execute("UPDATE organization_owned_teams SET node_id=? WHERE team_id=? AND node_id IS NOT ?", (node_id, team_id, node_id))
+
+
+def assigned(team_id: str) -> str | None:
+    """The group a managed team was last prepared for; None for teams from earlier versions."""
+    with local_users.connect() as db:
+        row = db.execute("SELECT node_id FROM organization_owned_teams WHERE team_id=?", (team_id,)).fetchone()
+    return row[0] if row else None
+
+
+def settings_owner(team_id: str):
+    """The configured group whose settings this team holds, if any."""
+    tree, node_id = settings.organization_hierarchy, assigned(team_id)
+    return tree.nodes.get(node_id) if node_id else tree.team_nodes.get(team_id)
 
 
 def mark_managed(team_ids) -> None:
@@ -33,6 +63,15 @@ def owned_teams() -> list[str]:
         return [row[0] for row in db.execute("SELECT team_id FROM organization_owned_teams ORDER BY team_id")]
 
 
+def is_owned(team_id: str) -> bool:
+    with local_users.connect() as db:
+        return db.execute("SELECT 1 FROM organization_owned_teams WHERE team_id=?", (team_id,)).fetchone() is not None
+
+
+def issues() -> list[dict]:
+    return list(_issues)
+
+
 def external_team_ids() -> set[str]:
     """Teams referenced by configuration other than the organization hierarchy."""
     references: set[str] = set()
@@ -43,41 +82,82 @@ def external_team_ids() -> set[str]:
 
 
 def configured_team_ids() -> set[str]:
-    return {node.team_id for node in settings.organization_hierarchy.nodes.values()} | external_team_ids()
+    """Teams configuration names by ID; cleanup never deletes them."""
+    pinned = {node.member.litellmTeamId for node in settings.organization_hierarchy.nodes.values() if node.member.litellmTeamId}
+    return pinned | external_team_ids()
 
 
 def managed_team_ids() -> set[str]:
     """Teams LiteGate created, adopted by name or synchronized as groups: the only ones cleanup may change."""
-    from app.services import organization_bindings
-
-    return set(owned_teams()) | organization_bindings.bound_team_ids()
+    return set(owned_teams())
 
 
-def _members(info: dict) -> set[str]:
+def _is_person(row, info: dict) -> bool:
+    """False only for LiteLLM's built-in account as a team admin without a key in the team."""
+    if not isinstance(row, dict) or row.get("user_id") != _BUILT_IN_ADMIN:
+        return True
+    roster, keys = (info.get("team_info") or {}).get("members_with_roles"), info.get("keys") or []
+    roles = [item.get("role") for item in roster or [] if isinstance(item, dict) and item.get("user_id") == _BUILT_IN_ADMIN]
+    return set(roles) != {"admin"} or any(not isinstance(key, dict) or key.get("user_id") == _BUILT_IN_ADMIN for key in keys)
+
+
+def member_ids(info: dict) -> set[str]:
     team = info.get("team_info") if isinstance(info.get("team_info"), dict) else {}
     rows = [*(team.get("members_with_roles") or []), *(info.get("team_memberships") or [])]
-    return {row["user_id"] for row in rows if isinstance(row, dict) and isinstance(row.get("user_id"), str)}
+    return {row["user_id"] for row in rows if isinstance(row, dict) and isinstance(row.get("user_id"), str) and _is_person(row, info)}
 
 
 async def retirement_reason(team_id: str) -> str:
+    return (await _inspect(team_id))[0]
+
+
+async def missing(team_id: str) -> bool:
+    """Only a successful answer proves a team does not exist."""
+    try:
+        return await litellm.get_team(team_id) is None
+    except HTTPException:
+        return False
+
+
+async def _inspect(team_id: str) -> tuple[str, dict]:
+    """Why a team must stay, or "empty", with the fresh read it is based on."""
     if team_id in configured_team_ids():
-        return "configured_reference"
-    identities = await asyncio.to_thread(organization_store.list_identities)
-    if any(identity.get("team_id") == team_id for identity in identities):
-        return "local_identity_reference"
+        return "configured_reference", {}
     try:
         info = await upstream.team_info(team_id)
     except HTTPException:
+        info = None
+    if await asyncio.to_thread(organization_store.team_referenced, team_id):
+        return "local_identity_reference", info or {}
+    if info is None:
+        return "remote_check_unavailable", {}
+    reason = _remote_reason(team_id, info)
+    return (await _key_reason(team_id) if reason == "empty" else reason), info
+
+
+async def _key_reason(team_id: str) -> str:
+    """Team info omits expired keys and has no count, so the key list must confirm there are none."""
+    try:
+        listed = await upstream.request("GET", "/key/list", params={"team_id": team_id, "page": 1, "size": 1, "return_full_object": "true"})
+    except HTTPException:
         return "remote_check_unavailable"
+    keys, total = listed.get("keys"), listed.get("total_count")
+    if isinstance(keys, list) and keys:
+        return "keys_present"
+    return "empty" if keys == [] and type(total) is int and total == 0 else "remote_check_incomplete"
+
+
+def _remote_reason(team_id: str, info: dict) -> str:
     team = info.get("team_info")
     if not isinstance(team, dict) or team.get("team_id") != team_id:
         return "remote_check_incomplete"
     members, memberships, keys = team.get("members_with_roles"), info.get("team_memberships"), info.get("keys")
-    if any(isinstance(rows, list) and rows for rows in (members, memberships)):
+    if any(isinstance(rows, list) and any(_is_person(row, info) for row in rows) for rows in (members, memberships)):
         return "members_present"
     if isinstance(keys, list) and keys:
         return "keys_present"
-    if members != [] or memberships != [] or keys != [] or type(info.get("total_keys")) is not int or info["total_keys"] != 0:
+    total = info.get("total_keys", 0)  # Not sent by every LiteLLM version.
+    if not isinstance(members, list) or not isinstance(memberships, list) or keys != [] or type(total) is not int or total != 0:
         return "remote_check_incomplete"
     return "empty"
 
@@ -111,19 +191,20 @@ async def _release_moved_members(team_id: str) -> None:
         info = await upstream.team_info(team_id)
     except HTTPException:
         return
-    for user_id in sorted(_members(info)):
+    for user_id in sorted(member_ids(info)):
         identity = await asyncio.to_thread(organization_store.get, user_id)
         if identity and identity.get("team_id") and identity["team_id"] != team_id and not identity.get("sync_error"):
+            if any(key.get("team_id") == team_id for key in await litellm.list_user_keys(user_id)):
+                continue  # LiteLLM deletes a removed member's keys in that team; the key must move first.
             await _remove_member(team_id, user_id, "team_removed")
 
 
 def _forget(team_id: str) -> None:
     with local_users.connect() as db:
         db.execute("DELETE FROM organization_owned_teams WHERE team_id=?", (team_id,))
-        db.execute("DELETE FROM organization_team_bindings WHERE team_id=?", (team_id,))
 
 
-async def _delete(team_id: str) -> None:
+async def _delete(team_id: str, reason: str) -> None:
     await litellm.delete_team(team_id)
     await asyncio.to_thread(_forget, team_id)
     await asyncio.to_thread(
@@ -132,38 +213,73 @@ async def _delete(team_id: str) -> None:
         actor_email="",
         action="organization.team_deleted",
         target=team_id,
-        details={"reason": "removed_from_organization"},
+        details={"reason": reason},
     )
 
 
 async def retire_removed_teams() -> list[dict]:
-    """Empty and delete managed teams that are no longer configured.
+    """Delete managed teams that are empty and that no group needs.
 
-    Members who already moved to their new group are removed, and the team is
-    deleted only when a fresh read shows no members and no keys. Anything else
-    stays and is audited for review. Without any configured groups nothing is
-    deleted, so an empty or unreadable hierarchy cannot remove every team.
+    That covers teams of removed groups, a group's earlier team after its people
+    moved, and the team of a configured group nobody is in. Members who already
+    moved are removed first, and a team is deleted only when a fresh read shows
+    no members and no keys. Anything else stays and is reported. Without any
+    configured groups nothing is deleted, so an empty or unreadable hierarchy
+    cannot remove every team.
     """
-    results = []
+    global _issues
+    from app.services import organization_teams
+
     configured = configured_team_ids()
-    deletion = bool(settings.organization_hierarchy.levels)
-    candidates = set()
-    for team_id in sorted(await asyncio.to_thread(managed_team_ids)):
-        if team_id in configured:
-            continue
-        candidates.add(team_id)
-        if deletion and await retirement_reason(team_id) == "members_present":
+    groups = {node.team_id: node for node in settings.organization_hierarchy.nodes.values()}
+    used = await asyncio.to_thread(organization_teams.groups_in_use)
+    candidates = [
+        team_id
+        for team_id in sorted(await asyncio.to_thread(managed_team_ids))
+        if team_id not in configured and (team_id not in groups or groups[team_id].id not in used)
+    ]
+    semaphore = asyncio.Semaphore(5)
+
+    async def one(team_id: str):
+        async with semaphore:
+            return await _retire(team_id, groups.get(team_id))
+
+    outcomes = [item for item in await asyncio.gather(*(one(team_id) for team_id in candidates)) if item]
+    # Forget teams that were reconfigured or removed so a recurrence is audited.
+    for team_id in set(_reported) - {result["team_id"] for result, _ in outcomes if result["status"] != "deleted"}:
+        del _reported[team_id]
+    _issues = [issue for _, issue in outcomes if issue]
+    return [result for result, _ in outcomes]
+
+
+async def _retire(team_id: str, group) -> tuple[dict, dict | None] | None:
+    """One candidate, under the lock a sign-in takes to create or use the same team."""
+    from app.services import organization_sync, organization_teams
+
+    tree = settings.organization_hierarchy
+    async with organization_sync.lock_for("team", team_id):
+        reason, info = await _inspect(team_id)
+        if tree.levels and reason == "members_present":
             await _release_moved_members(team_id)
-        reason = await retirement_reason(team_id)
-        if deletion and reason == "empty":
-            await _delete(team_id)
-            _reported.pop(team_id, None)
-            results.append({"team_id": team_id, "status": "deleted"})
-            continue
-        result = {"team_id": team_id, "status": "review_required", "reason": reason}
-        results.append(result)
-        if _reported.get(team_id) == reason:
-            continue
+            reason, info = await _inspect(team_id)
+        if not info and await missing(team_id):
+            await asyncio.to_thread(_forget, team_id)  # Already deleted in LiteLLM.
+            return None
+        owner = tree.team_nodes.get(team_id)
+        if tree.levels and reason == "empty":
+            # A person is recorded before their team is used, so this sees a sign-in in progress.
+            if group and group.id in await asyncio.to_thread(organization_teams.groups_in_use):
+                return None
+            try:
+                holder = await asyncio.to_thread(settings_owner, team_id)
+                if holder:
+                    await asyncio.to_thread(organization_teams.keep_settings, holder, team_id, info)
+                await _delete(team_id, "group_without_people" if group else "replaced_by_new_team" if owner else "removed_from_organization")
+                return {"team_id": team_id, "status": "deleted"}, None
+            except ValueError:
+                reason = "settings_unreadable"
+    result = {"team_id": team_id, "status": "review_required", "reason": reason}
+    if _reported.get(team_id) != reason:
         _reported[team_id] = reason
         await asyncio.to_thread(
             audit.record,
@@ -174,7 +290,7 @@ async def retire_removed_teams() -> list[dict]:
             outcome="success",
             details=result,
         )
-    # Forget teams that were reconfigured or removed so a recurrence is audited.
-    for team_id in set(_reported) - candidates:
-        del _reported[team_id]
-    return results
+    alias = (info.get("team_info") or {}).get("team_alias")
+    people = sorted(member_ids(info)) if reason == "members_present" else []
+    error = messages.team_kept(reason, people, configured=owner is not None)
+    return result, {"team_id": team_id, "name": " / ".join(owner.path) if owner else alias or team_id, "error": error} if error else None

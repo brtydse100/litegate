@@ -33,6 +33,26 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   and each move is audited as `organization.key_moved` with the settings that no
   longer apply. A team LiteGate does not manage still blocks the move, now naming
   the team and its exact settings.
+- **Breaking:** organization teams without `litellmTeamId` get readable LiteLLM
+  IDs such as `litegate-engineering-platform-team` instead of
+  `litegate-org-<hash>`. Two groups whose names give the same ID, such as
+  `Platform Team` and `Platform-Team`, are refused at startup: rename one or set
+  `litellmTeamId`.
+  After the upgrade LiteGate copies each earlier team's settings, confirms them,
+  moves people and keys with their spend, and deletes the empty earlier team.
+  LiteLLM's past team usage stays under the earlier team ID; LiteGate's report
+  includes both.
+- LiteGate no longer reuses LiteLLM teams by name. Same-named teams it does not
+  manage stay untouched and are shown to administrators; set `litellmTeamId` to
+  use one. Teams adopted by 2.23 move to readable IDs like the others.
+- A group's LiteLLM team is created when its first person exists in LiteLLM and
+  deleted when nobody and no key is left; its settings are kept and restored.
+  Teams with `litellmTeamId` in Helm are never deleted.
+- Empty teams are now really deleted on LiteLLM 1.98: its built-in
+  `default_user_id` team admin no longer counts as a person, and LiteGate
+  confirms through LiteLLM's key list that no key is left.
+- Administrators see LiteLLM teams that could not be deleted or moved on the
+  Organization page, with the reason and what to do.
 - Synchronization errors explain what happened and what an administrator should
   change: conflicts name the matching `userIds`/`ssoGroups` entries and team
   paths, removed mappings name the identifiers no team lists. People see their
@@ -45,8 +65,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   default team to keep refusing them.
 - The "Sign in" heading on the login page is centered.
 - Teams removed from Helm, including explicit `litellmTeamId` teams, are deleted
-  once they have no members and no keys. Teams still in Helm and teams never
-  part of the hierarchy are kept.
+  once they have no members and no keys. Teams never part of the hierarchy are
+  kept.
 
 ### Removed
 

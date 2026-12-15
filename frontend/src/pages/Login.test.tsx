@@ -155,6 +155,13 @@ describe("sign-in error codes", () => {
     );
   });
 
+  it("explains a team whose settings are still being moved", async () => {
+    renderWithError("organization_team_not_ready");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "settings are still being moved",
+    );
+  });
+
   it("falls back to a generic explanation for unknown codes", async () => {
     renderWithError("<script>unknown</script>");
     expect(await screen.findByRole("alert")).toHaveTextContent(

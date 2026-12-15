@@ -243,10 +243,12 @@ validation. Neither polling nor a LiteGate configuration lock enforces inference
 
 Cleanup always runs. It changes only teams
 LiteGate created (recorded when its own create request is confirmed), adopted
-by name during a restructure, or synchronized as a hierarchy group (including
+by name in version 2.23, or synchronized as a hierarchy group (including
 explicit `litellmTeamId` teams); teams that were never part of the hierarchy
-are never candidates. With each reconciliation pass, a candidate that is no longer
-configured or referenced by another setting is handled as follows:
+are never candidates. Candidates are teams of removed groups, a group's earlier
+team after its ID changed, and the team of a configured group without people. A
+configured `litellmTeamId` team or one referenced by another setting is never a
+candidate. Each reconciliation pass handles them as follows:
 
 - Members whose synchronized group now lives in another team are removed from
   it (`organization.membership_removed`). People moving between groups also
@@ -256,7 +258,10 @@ configured or referenced by another setting is handled as follows:
 - Anything else (unknown members, keys, a local identity still pointing at it,
   or an incomplete read) records `review_required` with the reason. A candidate
   is audited only when first found or when its reason changes (and once more
-  after an application restart).
+  after an application restart). Administrators also see it on the Organization
+  page with what to do.
+- Before a configured group's team is deleted, its settings are saved and later
+  restored; if they cannot be read, the team stays.
 
 LiteLLM's team delete cannot require the team to still be empty, so a member
 or key added directly in LiteLLM between the final check and the delete is

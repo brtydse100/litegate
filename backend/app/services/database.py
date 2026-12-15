@@ -111,13 +111,21 @@ def _organization_participants(db: sqlite3.Connection) -> None:
 
 
 def _organization_team_bindings(db: sqlite3.Connection) -> None:
-    # Groups adopted by name keep their LiteLLM team across renames and moves.
-    # A row outlives its group so the adopted team remains a cleanup candidate.
+    # LiteLLM teams adopted by name; since readable team IDs, only a migration source.
     db.execute(
         """CREATE TABLE IF NOT EXISTS organization_team_bindings (
             node_id TEXT PRIMARY KEY, team_id TEXT NOT NULL UNIQUE,
             group_name TEXT NOT NULL, path_json TEXT NOT NULL, adopted_at TEXT NOT NULL)"""
     )
+
+
+def _organization_team_settings(db: sqlite3.Connection) -> None:
+    from app.services import organization_teams
+
+    organization_teams.create_table(db)
+    db.execute("ALTER TABLE organization_owned_teams ADD COLUMN node_id TEXT")
+    # Adopted teams are managed teams; their rows stay as the source of the ID migration.
+    db.execute("INSERT OR IGNORE INTO organization_owned_teams(team_id, created_at) SELECT team_id, adopted_at FROM organization_team_bindings")
 
 
 # Append migrations in order; each callable receives the same reserved transaction.
@@ -128,6 +136,7 @@ MIGRATIONS = (
     _analytics_failures,
     _organization_participants,
     _organization_team_bindings,
+    _organization_team_settings,
 )
 
 

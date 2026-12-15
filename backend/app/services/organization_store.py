@@ -64,10 +64,29 @@ def synced(user_id: str, team_id: str, policy: dict) -> None:
 
 
 def bind_team(user_id: str, team_id: str) -> None:
-    """Retain the root before an upstream mutation whose result may be uncertain."""
+    """Retain the root before an upstream mutation whose result may be uncertain.
+
+    Another team clears the applied policy, so an interrupted move never looks settled.
+    """
     with connect() as db:
-        db.execute("UPDATE organization_identities SET team_id=? WHERE user_id=?", (team_id, user_id))
+        db.execute("UPDATE organization_identities SET team_id=?, policy_json=NULL WHERE user_id=? AND team_id IS NOT ?", (team_id, user_id, team_id))
     _changed()
+
+
+def team_referenced(team_id: str) -> bool:
+    with connect() as db:
+        return db.execute("SELECT 1 FROM organization_identities WHERE team_id=? LIMIT 1", (team_id,)).fetchone() is not None
+
+
+def earlier_teams(node_id: str, team_id: str) -> list[str]:
+    """Other teams people were last synchronized into for this same group."""
+    with connect() as db:
+        rows = db.execute(
+            """SELECT DISTINCT team_id FROM organization_identities WHERE team_id IS NOT NULL AND team_id != ?
+            AND json_extract(policy_json, '$.node_id')=? ORDER BY team_id""",
+            (team_id, node_id),
+        )
+        return [row[0] for row in rows]
 
 
 def failed(user_id: str, message: str) -> None:

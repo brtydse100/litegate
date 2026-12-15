@@ -169,6 +169,7 @@ the Organization page.
 | `organization_mapping_removed` | No team in `organizationHierarchy` lists the person any more. |
 | `organization_identity_mismatch` | The sign-in would join an existing account placed in a different team. |
 | `organization_key_move_blocked` | The key's current team is not managed by LiteGate and has settings that would stop applying. |
+| `organization_team_not_ready` | The settings of the person's LiteLLM team could not be copied to its new team ID yet. |
 | `organization_multiple_keys` | An enforced organization budget allows one key per person. |
 | `team_not_mapped` | `ssoRequireTeamMapping` is on, nothing maps the person to a team, and no default team applies. |
 | `sign_in_expired` | Invalid or expired sign-in state, or the SSO mode changed; sign in again. |
