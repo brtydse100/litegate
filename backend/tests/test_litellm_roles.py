@@ -66,6 +66,29 @@ async def test_startup_pass_covers_local_and_organization_people(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_failed_switches_are_retried_and_confirmed_viewers_not_read_again(monkeypatch):
+    """Runs without an organization hierarchy; people discovered later are covered too."""
+    local_users.create_user("bob", "bob@example.com", "synthetic-password-1")
+    roles = {"local:bob": "internal_user", "carol": "internal_user", "dana": "internal_user_viewer"}
+    read = AsyncMock(side_effect=lambda user_id: {"user_info": {"user_role": roles[user_id]}})
+    monkeypatch.setattr(litellm, "get_user", read)
+    monkeypatch.setattr(litellm, "update_user_role", AsyncMock(side_effect=HTTPException(502, "down")))
+    assert await litellm_roles.restrict_known_users() == 0
+
+    organization_store.remember("carol", "carol@example.com", "explicit", [])
+    organization_store.remember("dana", "dana@example.com", "explicit", [])
+    update = AsyncMock()
+    monkeypatch.setattr(litellm, "update_user_role", update)
+    assert await litellm_roles.restrict_known_users() == 2
+    assert {call.args[0] for call in update.await_args_list} == {"local:bob", "carol"}
+    assert audits() == 2
+
+    read.reset_mock()
+    assert await litellm_roles.restrict_known_users() == 0
+    read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_startup_pass_failure_is_contained(monkeypatch):
     monkeypatch.setattr(litellm_roles, "known_user_ids", lambda: (_ for _ in ()).throw(RuntimeError("database locked")))
     assert await litellm_roles.restrict_known_users() == 0

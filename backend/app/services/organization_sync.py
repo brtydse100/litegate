@@ -11,7 +11,7 @@ from app.config import settings
 
 from app.organization import MembershipConflict, OrganizationNode
 from app.services import audit, budget_enforcement, key_cleanup, key_spend, litellm, organization_key_policy as key_policy
-from app.services import budget_key_guards, budget_pass, key_rotation_freeze
+from app.services import budget_key_guards, budget_pass, extra_keys, key_rotation_freeze
 from app.services import organization_client as upstream, organization_messages as messages, organization_store as store
 from app.services import organization_discovery as discovery  # noqa: F401 - used by organization_reconcile and tests
 
@@ -152,8 +152,7 @@ async def sync_identity(identity: dict, info: dict, *, defer_finalization: bool 
             current = info if ancestor.team_id == node.team_id else await upstream.team_info(ancestor.team_id)
             if upstream.membership(current, identity["user_id"]) is None:
                 await litellm.add_team_member(ancestor.team_id, identity["user_id"])
-    for key in existing:
-        await key_policy.apply_key(node, key)
+    await key_policy.apply_keys(node, existing, moves)
     await key_policy.record_moves(identity["user_id"], node, moves)
     if not defer_finalization:
         await finalize_identity(identity, node, existing)
@@ -202,7 +201,7 @@ async def generate_key(user_id: str, email: str, team_id: str | None, **options)
         return await _generate_key(user_id, email, team_id, **options)
 
 
-async def _generate_key(user_id: str, email: str, team_id: str | None, *, replacing: bool = False, **options) -> dict:
+async def _generate_key(user_id: str, email: str, team_id: str | None, *, replacing: bool = False, extras=(), **options) -> dict:
     await asyncio.to_thread(budget_enforcement.mark_participant, user_id)
     node = await prepare_user(user_id, email)
     if node is None:
@@ -214,10 +213,11 @@ async def _generate_key(user_id: str, email: str, team_id: str | None, *, replac
         email = identity["email"].strip().casefold()
     if not {"initial_spend", "key_alias"}.intersection(options) and await litellm.list_user_keys(user_id):
         raise HTTPException(status_code=409, detail="This user already has a key; regenerate it instead")
-    result = await upstream.generate_key(user_id, email, node.team_id, **{**options, "max_budget": node.per_user, "budget_duration": node.duration})
+    allowed = key_policy.beside(node, extras).per_user
+    result = await upstream.generate_key(user_id, email, node.team_id, **{**options, "max_budget": allowed, "budget_duration": node.duration})
     try:
         async with lock_for("team", node.team_id):
-            await key_policy.normalize_individual_caps(node, user_id)
+            await key_policy.normalize_individual_caps(node, user_id, extras=extras)
     except BaseException:
         await key_cleanup.revoke_created_key(result["key"])
         raise
@@ -233,8 +233,7 @@ async def rotate_key(user_id: str, email: str, team_id: str | None, *, key_alias
     key_rotation_freeze.active.add(user_id)
     try:
         async with lock_for("user", user_id):
-            existing = await key_spend.current_keys(user_id)
-            await budget_key_guards.guard_rotation(user_id, existing)
+            existing, _ = await budget_key_guards.guard_rotation(user_id, await key_spend.current_keys(user_id))
             froze = await key_rotation_freeze.freeze(user_id, existing)
         try:
             if froze:
@@ -256,8 +255,9 @@ async def _rotate_key(user_id: str, email: str, team_id: str | None, *, key_alia
     from app.services import key_budgets, key_rotation_policy
 
     async with lock_for("user", user_id):
-        existing = await key_spend.current_keys(user_id)
-        await budget_key_guards.guard_rotation(user_id, existing)
+        # Blocked extras are neither replaced, copied, unblocked nor deleted.
+        existing, extras = await budget_key_guards.guard_rotation(user_id, await key_spend.current_keys(user_id))
+        key_alias = budget_key_guards.free_alias(key_alias, extras)
         controls = await key_rotation_policy.snapshot(user_id, [key_rotation_freeze.original(key) for key in existing])
         if key_rotation_policy.requires_assistance(existing):
             raise HTTPException(
@@ -274,7 +274,7 @@ async def _rotate_key(user_id: str, email: str, team_id: str | None, *, key_alia
                     await litellm.update_key(token, {"key_alias": f"litegate-rotation-{token_hex(16)}"})
                     break
             result = await _generate_key(
-                user_id, email, team_id, replacing=True, initial_spend=litellm.total_key_spend(existing), key_alias=key_alias
+                user_id, email, team_id, replacing=True, extras=extras, initial_spend=litellm.total_key_spend(existing), key_alias=key_alias
             )
             try:
                 await key_budgets.preserve_rotation_budget(user_id, existing, result["key"])
@@ -362,6 +362,7 @@ async def run_reconciliation(failed: bool = False) -> None:
             pass
         _wake.clear()
         failed = await reconciliation_attempt() is False
+        extra_keys.start_people_pass()
 
 
 def changes_inherited_allowance(changes: dict) -> bool:

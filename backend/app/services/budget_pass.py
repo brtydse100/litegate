@@ -26,7 +26,7 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.organization import MembershipConflict
-from app.services import budget_enforcement as enforcement, budget_key_guards, key_spend, litellm, organization_store as store
+from app.services import budget_enforcement as enforcement, budget_key_guards, key_spend, litellm, organization_store as store, person_keys
 
 _logger = logging.getLogger(__name__)
 _gates = WeakKeyDictionary()
@@ -176,13 +176,13 @@ def _groups_for(user_id: str, identities: list[dict], current_keys: list[dict]) 
 
 
 async def _collect(identities, own: str | None = None):
-    """Observe every member's keys; return them and the people skipped.
+    """Observe every member's keys; return them and the people skipped, with why.
 
-    Another person with conflicting or removed mappings is skipped (their caps
-    stay as they are), so one invalid membership cannot fail everyone's pass.
-    The operation's ``own`` user still fails.
+    Another person with conflicting or removed mappings, or with several working
+    keys, is skipped (their caps stay as they are), so one person cannot fail
+    everyone's pass. The operation's ``own`` user still fails.
     """
-    observations, skipped = {}, set()
+    observations, skipped = {}, {}
     semaphore = asyncio.Semaphore(5)
 
     async def one(identity):
@@ -194,14 +194,23 @@ async def _collect(identities, own: str | None = None):
             if identity["user_id"] == own:
                 raise
             _logger.warning("Skipping %s in this budget pass: %s", identity["user_id"], exc.detail)
-            skipped.add(identity["user_id"])
+            skipped[identity["user_id"]] = "Organization membership could not be verified; keeping the current key budget until the next pass"
             return
         if node is None:
             return
         async with semaphore:
             user_id = identity["user_id"]
             current = await litellm.list_user_keys(user_id)
-            budget_key_guards.guard_single_key(current)
+            try:
+                budget_key_guards.guard_single_key(current)
+            except HTTPException as exc:
+                if user_id == own:
+                    raise
+                _logger.warning("Skipping %s in this budget pass: %s", user_id, exc.detail)
+                skipped[user_id] = str(exc.detail)
+                # What they spent still counts against their team.
+                await enforcement.observe(user_id, current)
+                return
             verified_keys = []
             for key in current:
                 if "team_id" not in key or "user_id" not in key:
@@ -234,12 +243,14 @@ async def _decrease(identities, observations):
         if node is None:
             continue
         try:
-            target = enforcement.allowance(node, identity["user_id"]).per_user
+            share = enforcement.allowance(node, identity["user_id"]).per_user
         except HTTPException as exc:
             # Membership changed mid-pass: keep this person's caps; others continue.
             _logger.warning("Keeping %s's key budget in this pass: %s", identity["user_id"], exc.detail)
             continue
-        for key in observations.get(identity["user_id"], []):
+        primary, extras = person_keys.split(observations[identity["user_id"]])
+        for key in [*primary, *extras]:
+            target = share if key in extras else person_keys.remaining(share, extras)
             if target is None:
                 continue
             if "max_budget" not in key:

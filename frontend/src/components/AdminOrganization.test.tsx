@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import {
@@ -37,13 +38,21 @@ vi.mock("../api/client", () => ({
   },
 }));
 
+function CurrentLocation() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="location">{pathname + search}</output>;
+}
+
 function renderOrganization() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const view = render(
     <QueryClientProvider client={client}>
-      <AdminOrganization />
+      <MemoryRouter>
+        <AdminOrganization />
+        <CurrentLocation />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   return { ...view, client };
@@ -105,6 +114,21 @@ describe("organization dashboard contracts", () => {
       client.clear();
       vi.useRealTimers();
     }
+  });
+
+  it("lists people with blocked extra keys and opens them on the Keys page", async () => {
+    renderOrganization();
+    const attention = await screen.findByRole("region", {
+      name: "Needs attention",
+    });
+    const open = await within(attention).findByRole("button", {
+      name: "Open keys: 1 person with blocked extra keys",
+    });
+    expect(attention).toHaveTextContent("maya: maya-notebook");
+    fireEvent.click(open);
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/keys?blocked=true",
+    );
   });
 
   it("offers manual status refresh and uses deployment-neutral wording", async () => {

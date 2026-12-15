@@ -190,8 +190,11 @@ on top.
   decrease aborts the operation without raising caps. A person with conflicting
   or removed mappings is skipped (their key keeps its current cap) instead of
   failing everyone else's pass.
-- Enforced accounts support **one key**. Multiple-key owners stop the operation
-  before existing controls are removed. Additional key creation is rejected.
+- Enforced accounts support **one working key**.
+  [Extra keys are blocked](litellm-key-lockdown.md#extra-keys-people-already-made)
+  and their spend still counts. Someone who still has several working keys is
+  skipped with a stored error instead of failing everyone else's pass.
+  Additional key creation is rejected.
 - Members replace their own key with **Regenerate key**. LiteGate first blocks the
   old key, waits `KEY_ROTATION_SETTLE_SECONDS` (12 by default; keep it above
   LiteLLM's `proxy_batch_write_at`) for batched spend writes, then creates

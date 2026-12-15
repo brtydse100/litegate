@@ -85,10 +85,31 @@ let installationKeys: KeyInfo[] = [
     user_id: "priya",
     user_email: "priya@example.com",
   },
+  {
+    token: "key-maya-notebook",
+    key_alias: "maya-notebook",
+    spend: 4.1,
+    models: ["gpt-5"],
+    user_id: "maya",
+    user_email: "maya@example.com",
+    blocked: true,
+  },
 ];
 
+/** Shown to the demo's ordinary user; administrators' keys are never blocked. */
+const demoExtraKey: KeyInfo = {
+  token: "key-alex-laptop",
+  key_alias: "alex-laptop",
+  spend: 2.35,
+  models: [],
+  user_id: "demo-admin",
+  blocked: true,
+  blocked_extra: true,
+};
+
 for (const key of installationKeys)
-  Object.assign(key, organizationKeyPolicy(key.user_id ?? ""));
+  if (!key.blocked)
+    Object.assign(key, organizationKeyPolicy(key.user_id ?? ""));
 demoUser.team_ids = [organizationKeyPolicy(demoUser.user_id)!.team_id];
 
 // Demo team owners: one owns a team of people, one a team of teams. Like
@@ -268,14 +289,20 @@ async function body(request: Request): Promise<Record<string, unknown>> {
   }
 }
 
-function matchesKey(key: KeyInfo, search: string, teamId: string) {
+function matchesKey(
+  key: KeyInfo,
+  search: string,
+  teamId: string,
+  blocked: string | null,
+) {
   const haystack = [key.key_alias, key.user_email, key.user_id, key.team_id]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
   return (
     (!search || haystack.includes(search.toLowerCase())) &&
-    (!teamId || key.team_id === teamId)
+    (!teamId || key.team_id === teamId) &&
+    (blocked === null || Boolean(key.blocked) === (blocked === "true"))
   );
 }
 
@@ -388,6 +415,7 @@ async function mockResponse(request: Request): Promise<Response> {
               levels: overview.levels.slice(owned.level),
               groups: overview.groups.filter(inOwnedScope).map(scoped),
               total_users: organizationUsers([owned.id], 1).total,
+              blocked_extra_keys: [],
             }
           : overview,
       );
@@ -405,6 +433,7 @@ async function mockResponse(request: Request): Promise<Response> {
           .filter((group) => (parent ? true : group.id === owned.id))
           .map(scoped),
         total_users: organizationUsers([owned.id], 1).total,
+        blocked_extra_keys: [],
       });
     }
     if (path.startsWith("/api/v1/organization/groups/")) {
@@ -429,6 +458,7 @@ async function mockResponse(request: Request): Promise<Response> {
         users: page.users.map((user) => ({
           ...user,
           path: owned ? user.path.slice(owned.level) : user.path,
+          blocked_extra_keys: owned ? [] : user.blocked_extra_keys,
         })),
       });
     }
@@ -498,7 +528,12 @@ async function mockResponse(request: Request): Promise<Response> {
   if (path === "/api/keys/operation-limit")
     return json({ limit: 10, remaining: 10, retry_after: 0 });
   if (path === "/api/keys" && method === "GET")
-    return json({ keys: personalKeys });
+    return json({
+      keys:
+        demoUser.role === "admin"
+          ? personalKeys
+          : [...personalKeys, demoExtraKey],
+    });
   if (path === "/api/keys" && method === "POST") {
     const key = "sk-litegate-demo-created-9b2c";
     const created: KeyInfo = {
@@ -553,6 +588,7 @@ async function mockResponse(request: Request): Promise<Response> {
         key,
         url.searchParams.get("search") ?? "",
         url.searchParams.get("team_id") ?? "",
+        url.searchParams.get("blocked"),
       ),
     );
     return json({
@@ -569,6 +605,7 @@ async function mockResponse(request: Request): Promise<Response> {
         key,
         url.searchParams.get("search") ?? "",
         url.searchParams.get("team_id") ?? "",
+        url.searchParams.get("blocked"),
       ),
     );
     return json({

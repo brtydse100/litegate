@@ -9,6 +9,23 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed
 
+- **Breaking:** each person has one working key. Extra keys people made
+  themselves in LiteLLM **stop working on upgrade**: LiteGate keeps the key it
+  issued (otherwise the most recently used one) and blocks the rest. Nothing is
+  deleted, and administrators' keys are never blocked. An administrator can give
+  a blocked key back on the Keys page by blocking the person's current key and
+  unblocking the other. Blocks are audited as `key.extra_blocked`, shown to the
+  person on My key and to administrators on the Organization page, and their
+  spend still counts toward budgets. See
+  [Lock down key creation](docs/litellm-key-lockdown.md#extra-keys-people-already-made).
+- A LiteGate administrator with several working keys can still sign in under an
+  organization budget. Their keys and caps stay as they are, and the
+  Organization page reports the problem.
+- One person with several working keys no longer stops budget synchronization for
+  their whole team.
+- Switching people to LiteLLM's view-only role is retried with the regular
+  synchronization until it succeeds, and covers people the organization sweep
+  discovers.
 - **Breaking:** people (`userIds`, `ssoGroups`) belong only on teams without
   sub-teams. A group with sub-teams that lists people makes LiteGate refuse to
   start; move those people to a team without sub-teams.

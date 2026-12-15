@@ -39,6 +39,7 @@ import {
   BudgetCard,
   CreateKeyCard,
   DetailsCard,
+  ExtraKeysNotice,
   KeyCard,
   LinkCard,
   RegenerateButton,
@@ -97,7 +98,8 @@ export default function Home() {
   const keys = useQuery({ queryKey: ["keys"], queryFn: api.listKeys });
   const { operationsBlocked, retryAfter, refreshOperationLimit } =
     useOperationLimit();
-  const keyList = keys.data?.keys ?? [];
+  const ownKeys = keys.data?.keys ?? [];
+  const keyList = ownKeys.filter((key) => !key.blocked_extra);
   const hasKey = keyList.length > 0;
   const newKeyIdentifier =
     newKey &&
@@ -341,6 +343,7 @@ export default function Home() {
       <div className="flex min-w-0 flex-[999_1_520px] flex-col gap-5">
         <h1 className="sr-only">My key</h1>
         {notices}
+        <ExtraKeysNotice keys={ownKeys.filter((key) => key.blocked_extra)} />
         {keys.isLoading ? (
           <div
             role="status"

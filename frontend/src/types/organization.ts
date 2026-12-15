@@ -20,6 +20,8 @@ export interface OrganizationOverview {
   groups: OrganizationGroup[];
   total_users: number;
   issues: Array<{ user_id: string; error: string }>;
+  /** Key names only, for system administrators; absent from older backends. */
+  blocked_extra_keys?: Array<{ user_id: string; keys: string[] }>;
 }
 
 export interface OrganizationUserPage {
@@ -30,6 +32,7 @@ export interface OrganizationUserPage {
     per_user: number | null;
     duration: string | null;
     budget_spend: number | null;
+    blocked_extra_keys?: string[];
     sync_error: string | null;
   }>;
   page: number;
