@@ -45,7 +45,7 @@ for Docker Compose or [`.env.example`](../.env.example) for local development.
 | `oidc_jwks_uri` | empty | Manual signing-key endpoint; set with the authorization and token endpoints |
 | `oidc_groups_claim` | `groups` | Group path in the verified ID token or generic UserInfo; dot notation supported |
 | `oidc_group_team_mapping` | `{}` | SSO group to existing LiteLLM team ID or team-ID list |
-| `oidc_require_team_mapping` | `false` | Deny SSO login when no configured team matches |
+| `oidc_require_team_mapping` | `false` | Deny SSO login when no configured team matches and no default team is set |
 | `sso_default_team_id` | empty | Existing LiteLLM team added to every SSO user in addition to group-mapped teams |
 | `inherit_litellm_admin` | `false` | Grant LiteGate admin access to a matching full LiteLLM `proxy_admin` |
 | `admin_emails` | empty | Comma-separated SSO administrator emails |
@@ -155,7 +155,7 @@ the first matched team in configuration order becomes the primary team for new
 or regenerated keys. Existing keys require regeneration or an administrator
 update. Teams and their budget/model policy must already exist in LiteLLM. A
 mapping error fails login; enabling `oidc_require_team_mapping` also rejects an
-SSO user with neither a group nor organization-email mapping. See
+SSO user with no group mapping, organization-email mapping or default team. See
 [Authentication and security](authentication.md#mapping-sso-groups-to-litellm-teams)
 for lifecycle and removal behavior.
 

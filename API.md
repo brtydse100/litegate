@@ -205,8 +205,8 @@ Generic UserInfo role fields never grant administrator privileges. See
 
 Organization hierarchy members' `userIds` accept exact user IDs and normalized
 SSO emails. Email and group matches must share one organizational path.
-`oidc_require_team_mapping` accepts either assignment; a default team alone
-does not satisfy it. Local identities never inherit policy by SSO email.
+`oidc_require_team_mapping` accepts either assignment, or a default team
+outside the hierarchy. Local identities never inherit policy by SSO email.
 First SSO login provisions the actual subject without a key. Existing 2.15.0
 canonical bindings remain valid; no provisioning endpoints are added.
 Generic OAuth uses `generic_require_verified_email` consistently for every

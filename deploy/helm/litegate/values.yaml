@@ -139,7 +139,8 @@ config:
   #     - "team-platform"
   #     - "team-shared-services"
 
-  # True requires an SSO group or organization email mapping match.
+  # True requires an SSO group or organization email mapping match, or a
+  # default team (ssoDefaultTeamId).
   ssoRequireTeamMapping: false
   # Deprecated compatibility option; prefer ssoRequireTeamMapping.
   # If either option is true, team mapping remains required.

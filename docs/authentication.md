@@ -170,7 +170,7 @@ the Organization page.
 | `organization_identity_mismatch` | The sign-in would join an existing account placed in a different team. |
 | `organization_key_move_blocked` | The key's current team is not managed by LiteGate and has settings that would stop applying. |
 | `organization_multiple_keys` | An enforced organization budget allows one key per person. |
-| `team_not_mapped` | `ssoRequireTeamMapping` is on and no group maps to a team. |
+| `team_not_mapped` | `ssoRequireTeamMapping` is on, nothing maps the person to a team, and no default team applies. |
 | `sign_in_expired` | Invalid or expired sign-in state, or the SSO mode changed; sign in again. |
 | `sign_in_failed` | Any other failure, such as the identity provider or LiteLLM being unavailable. |
 
@@ -244,14 +244,17 @@ keys. A mapping or membership error fails the login instead of allowing a user
 to continue without the intended team controls.
 
 Set `oidc_require_team_mapping: true` to deny SSO login when none of the user's
-groups or configured organization email assignments has a team. Leave it `false` while rolling the feature out or
+groups or configured organization email assignments has a team and no default
+team is set. Leave it `false` while rolling the feature out or
 when unmapped SSO users should retain the global key defaults.
 
 Set `sso_default_team_id` to add every SSO user to one existing LiteLLM team.
 This membership is added alongside all group-mapped teams. The first mapped
 team is primary for generated keys; when no group matches, the default team is
-primary. The default team does not satisfy `oidc_require_team_mapping: true`,
-which requires an explicit SSO-group or organization-email mapping.
+primary. The default team satisfies `oidc_require_team_mapping: true`, so people
+your SSO provider admits without a mapped group join the default team instead of
+being refused. Leave `sso_default_team_id` empty to require an explicit mapping.
+A default team that is part of `organizationHierarchy` does not count.
 
 To reuse LiteLLM's platform-owner assignment, set `inherit_litellm_admin: true`.
 LiteGate then grants its admin role only when the matching LiteLLM user has the

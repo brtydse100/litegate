@@ -159,12 +159,12 @@ async def _callback(code: str, state: str, state_cookie: str | None):
     node = await organization_sync.record_identity(user_id, email, "sso", settings.oidc_groups(claims))
     if legacy_node and node != legacy_node:
         raise HTTPException(status_code=409, detail=_CANONICAL_PATH)
-    if settings.oidc_require_team_mapping and not group_team_ids and node is None:
-        raise HTTPException(status_code=403, detail="Your SSO groups are not mapped to a LiteLLM team")
     team_ids = list(group_team_ids)
     default_team_id = settings.sso_default_team_id.strip()
     if default_team_id and default_team_id not in team_ids and not settings.organization_hierarchy.is_managed_team(default_team_id):
         team_ids.append(default_team_id)
+    if settings.oidc_require_team_mapping and not team_ids and node is None:
+        raise HTTPException(status_code=403, detail="Your SSO groups are not mapped to a LiteLLM team")
 
     provisioned_user = await llm.ensure_user_exists(user_id, email)
     if provisioned_user is None and (node or team_ids or settings.oidc_require_team_mapping or settings.inherit_litellm_admin):

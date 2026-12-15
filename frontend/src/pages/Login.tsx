@@ -107,7 +107,9 @@ export default function Login() {
           </div>
         </section>
         <div className="flex w-full flex-col gap-4 rounded-2xl border border-line-soft bg-card p-6 shadow-[0_1px_3px_rgb(0_0_0/0.04)]">
-          <h2 className="text-[17px] font-semibold text-ink">Sign in</h2>
+          <h2 className="text-center text-[17px] font-semibold text-ink">
+            Sign in
+          </h2>
 
           {signInError && (
             <p

@@ -141,11 +141,38 @@ async def test_sso_callback_optionally_inherits_only_full_litellm_admin(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_sso_callback_rejects_user_without_required_team_mapping(monkeypatch):
+async def test_default_team_satisfies_required_team_mapping(monkeypatch):
     state = auth.oidc_svc.generate_state()
     monkeypatch.setattr(auth.settings, "oidc_group_team_mapping", {"Engineering": "team-eng"})
     monkeypatch.setattr(auth.settings, "oidc_require_team_mapping", True)
     monkeypatch.setattr(auth.settings, "sso_default_team_id", "team-everyone")
+    monkeypatch.setattr(auth.settings, "inherit_litellm_admin", False)
+
+    with (
+        patch.object(auth.oidc_svc, "validate_state", return_value=True),
+        patch.object(auth.oidc_svc, "exchange_code", new=AsyncMock(return_value={"id_token": "id"})),
+        patch.object(
+            auth.oidc_svc,
+            "verify_id_token",
+            new=AsyncMock(return_value={"sub": "user", "email": "user@example.com", "groups": ["Finance"]}),
+        ),
+        patch.object(auth.llm, "ensure_user_exists", new=AsyncMock(return_value={"user_id": "user"})),
+        patch.object(auth.llm, "sync_user_team_memberships", new=AsyncMock()) as sync,
+        patch.object(auth.key_team_migration, "migrate_user_keys", new=AsyncMock()) as migrate,
+    ):
+        response = await auth.callback("code", state, state_cookie=state)
+
+    sync.assert_awaited_once_with("user", "user@example.com", ["team-everyone"])
+    migrate.assert_awaited_once_with("user", "user@example.com", "team-everyone")
+    assert decode_portal_token(_response_cookie(response, "litegate_session")).team_ids == ["team-everyone"]
+
+
+@pytest.mark.asyncio
+async def test_sso_callback_rejects_user_without_required_team_mapping(monkeypatch):
+    state = auth.oidc_svc.generate_state()
+    monkeypatch.setattr(auth.settings, "oidc_group_team_mapping", {"Engineering": "team-eng"})
+    monkeypatch.setattr(auth.settings, "oidc_require_team_mapping", True)
+    monkeypatch.setattr(auth.settings, "sso_default_team_id", "")
 
     with (
         patch.object(auth.oidc_svc, "validate_state", return_value=True),

@@ -40,6 +40,10 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   outside their scope hidden.
 - A failed SSO sign-in no longer shows raw JSON: the callback redirects to
   `/login?error=<code>` with only a short code, and the login page explains it.
+- `sso_default_team_id` now satisfies `oidc_require_team_mapping`: an SSO user
+  who matches no team joins the default team instead of being refused. Clear the
+  default team to keep refusing them.
+- The "Sign in" heading on the login page is centered.
 - Teams removed from Helm, including explicit `litellmTeamId` teams, are deleted
   once they have no members and no keys. Teams still in Helm and teams never
   part of the hierarchy are kept.
