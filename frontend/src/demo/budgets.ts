@@ -2,15 +2,13 @@ import type { BudgetGroup, BudgetView, PerUserLimit } from "../types/budgets";
 import { demoGroups, demoMembers } from "./organization";
 
 /**
- * Browser-only budget planning, following the backend's rules: child
- * allocations and manual overrides are reserved first and the rest is shared
- * equally by other direct members, capped by the per-user limit. Delegated
+ * Browser-only budget planning, following the backend's rules: a parent team's
+ * budget is split among its child teams, and a team of people gives each
+ * person their manual override or an equal share (budget / people), capped by
+ * the per-user limit. Splits may add up to more than the budget. Delegated
  * owners redistribute inside their scope but cannot change their own team's
  * assigned total, raise their own allowance or set per-user limits.
  */
-
-const ALLOCATION_ERROR =
-  "Assigned envelope cannot cover child budgets, manual allocations, and consumed spend";
 
 // Synthetic envelopes in cents: each team's share of its department.
 const initialEnvelopes: Record<string, number> = {
@@ -52,9 +50,8 @@ export interface BudgetActor {
 type State = typeof state;
 type Row = {
   assigned: number;
-  allocated: number | null;
+  allocated: number;
   remainder: number | null;
-  shortfall: number;
   users: Record<string, number | null>;
 };
 
@@ -67,44 +64,35 @@ const perUserOf = (current: State, id: string) =>
 function allocate(current: State) {
   const rows: Record<string, Row> = {};
   for (const group of demoGroups) {
-    const assigned = current.envelopes[group.id] ?? 0;
-    const children = demoGroups
-      .filter((child) => child.parent_id === group.id)
-      .reduce((sum, child) => sum + (current.envelopes[child.id] ?? 0), 0);
-    const direct = demoMembers
+    const assigned = current.envelopes[group.id];
+    const children = demoGroups.filter((child) => child.parent_id === group.id);
+    const people = demoMembers
       .filter((member) => member.node === group.id)
       .map((member) => member.user_id)
       .sort();
-    const manual = direct.filter((user) => user in current.overrides);
-    const automatic = direct.filter((user) => !(user in current.overrides));
-    let available =
-      assigned -
-      children -
-      manual.reduce((sum, user) => sum + current.overrides[user], 0);
-    if (available < 0) {
-      rows[group.id] = {
-        assigned,
-        allocated: null,
-        remainder: null,
-        shortfall: -available,
-        users: Object.fromEntries(
-          direct.map((user) => [user, current.overrides[user] ?? null]),
-        ),
-      };
-      continue;
-    }
-    const share = automatic.length
-      ? Math.floor(available / automatic.length)
-      : 0;
-    available -= share * automatic.length;
+    const share =
+      assigned === undefined || !people.length
+        ? null
+        : Math.floor(assigned / people.length);
+    const users = Object.fromEntries(
+      people.map((user) => [user, current.overrides[user] ?? share]),
+    );
+    // Parents split among child teams, teams of people among people; either
+    // may add up to more than the budget, which still stops spend.
+    const allocated = children.length
+      ? children.reduce(
+          (sum, child) => sum + (current.envelopes[child.id] ?? 0),
+          0,
+        )
+      : Object.values(users).reduce<number>(
+          (sum, value) => sum + (value ?? 0),
+          0,
+        );
     rows[group.id] = {
-      assigned,
-      allocated: assigned - available,
-      remainder: available,
-      shortfall: 0,
-      users: Object.fromEntries(
-        direct.map((user) => [user, current.overrides[user] ?? share]),
-      ),
+      assigned: assigned ?? 0,
+      allocated,
+      remainder: assigned === undefined ? null : assigned - allocated,
+      users,
     };
   }
   return rows;
@@ -113,8 +101,7 @@ function allocate(current: State) {
 /** The allowance a member's key gets: the share, never above the cap. */
 function displayed(current: State, groupId: string, value: number | null) {
   const cap = perUserOf(current, groupId);
-  if (!(current.envelopes[groupId] ?? 0)) return cap;
-  if (value === null) return null;
+  if (value === null) return cap;
   return cap === null ? value / 100 : Math.min(value / 100, cap);
 }
 
@@ -133,10 +120,9 @@ export function budgetView(actor: BudgetActor): BudgetView {
         parent_id: group.parent_id,
         duration: group.duration,
         assigned: row.assigned / 100,
-        allocated: cents(row.allocated),
-        reserved: 0,
+        allocated: row.allocated / 100,
         remainder: cents(row.remainder),
-        allocation_error: row.shortfall ? ALLOCATION_ERROR : null,
+        overcommitted: row.remainder !== null && row.remainder < 0,
         used: null,
         remaining: null,
         can_edit_envelope:
@@ -157,7 +143,7 @@ export function budgetView(actor: BudgetActor): BudgetView {
           mode:
             userId in state.overrides
               ? "manual"
-              : state.envelopes[group.id]
+              : group.id in state.envelopes
                 ? "automatic"
                 : "fixed",
           used: null,
@@ -168,8 +154,9 @@ export function budgetView(actor: BudgetActor): BudgetView {
     });
   return {
     revision: state.revision,
-    mode: "preview",
-    applied: false,
+    // Like the backend, budgets are always enforced with a hierarchy.
+    mode: "enforced",
+    applied: true,
     pending: false,
     capability: {
       supported: false,
@@ -186,7 +173,7 @@ const fail = (status: number, detail: string): Result => ({
   body: { detail },
 });
 
-/** Applies a change unless it worsens a deficit or raises the actor's own share. */
+/** Applies a change unless it raises the actor's own share. */
 function edit(
   actor: BudgetActor,
   revision: unknown,
@@ -204,10 +191,6 @@ function edit(
   if (refused) return refused;
   const before = allocate(state);
   const after = allocate(next);
-  if (
-    Object.keys(after).some((id) => after[id].shortfall > before[id].shortfall)
-  )
-    return fail(409, ALLOCATION_ERROR);
   const own = demoMembers.find((member) => member.user_id === actor.userId);
   if (!actor.admin && own) {
     const was = before[own.node].users[actor.userId] ?? 0;

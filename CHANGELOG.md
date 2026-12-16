@@ -7,6 +7,57 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** people (`userIds`, `ssoGroups`) belong only on teams without
+  sub-teams. A group with sub-teams that lists people makes LiteGate refuse to
+  start; move those people to a team without sub-teams.
+- **Breaking:** Organization access comes from a new `owners:` list on any
+  hierarchy group (user IDs or emails). Each owner must also be listed in
+  `userIds` of a team without sub-teams. Native LiteLLM team-admin roles no
+  longer grant Organization access.
+- Cleanup of retired organization teams always runs, budget planning is
+  available, and organization budgets are enforced whenever
+  `organizationHierarchy` is configured.
+- **Breaking:** a parent team's budget is split among its child teams only, and
+  a team of people gives each person their manual amount or the team's budget
+  divided by its participants. Splits may add up to more than the budget; this
+  is saved with a warning instead of rejected. Key caps now stop spend at every
+  budgeted team on a person's path, including a configured `groupTotal` on a
+  parent team. The budgets API drops `allocation_error` and `reserved`, adds
+  `overcommitted`, and lists people only on teams without sub-teams.
+- One person with conflicting or removed mappings no longer fails the
+  organization sweep for everyone; their key keeps its current cap.
+- Moving a person to another team in Helm no longer stops with a 409 when the
+  old team is managed by LiteGate: keys move to the new team, take its settings,
+  and each move is audited as `organization.key_moved` with the settings that no
+  longer apply. A team LiteGate does not manage still blocks the move, now naming
+  the team and its exact settings.
+- Synchronization errors explain what happened and what an administrator should
+  change: conflicts name the matching `userIds`/`ssoGroups` entries and team
+  paths, removed mappings name the identifiers no team lists. People see their
+  own error on My key; owners see it on the Organization page with teams
+  outside their scope hidden.
+- A failed SSO sign-in no longer shows raw JSON: the callback redirects to
+  `/login?error=<code>` with only a short code, and the login page explains it.
+- `sso_default_team_id` now satisfies `oidc_require_team_mapping`: an SSO user
+  who matches no team joins the default team instead of being refused. Clear the
+  default team to keep refusing them.
+- The "Sign in" heading on the login page is centered.
+- Teams removed from Helm, including explicit `litellmTeamId` teams, are deleted
+  once they have no members and no keys. Teams still in Helm and teams never
+  part of the hierarchy are kept.
+
+### Removed
+
+- **Breaking:** `organization_access_designations` and
+  `organization_group_admins` (replace both with `owners:` on the groups),
+  `organization_cleanup_enabled`, `hierarchical_budgets_enabled` and
+  `hierarchical_budgets_enforced`, with their environment variables and Helm
+  `config` values. LiteGate refuses to start, and Helm refuses to render, while
+  any of them is still set; delete them from `config.yaml`, the environment and
+  Helm values.
+
 ## [2.23.2] - 2026-11-25
 
 ### Security

@@ -50,5 +50,20 @@ async def test_a_moved_user_is_told_where_and_keeps_their_current_budget(monkeyp
 async def test_a_removed_mapping_is_still_a_warning(monkeypatch):
     store.remember("u", "u@example.com", "sso", [])
     key = await key_status(monkeypatch, "engineering")
-    assert key["policy_error"] == "Your organization mapping was removed; contact an administrator"
+    assert key["policy_error"].startswith("Your managed organization mapping was removed")
+    assert 'user ID "u"' in key["policy_error"] and 'email "u@example.com"' in key["policy_error"]
     assert key["policy_notice"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_user_sees_their_own_blocked_move_and_what_the_administrator_should_do(monkeypatch):
+    from app.services import organization_messages
+
+    store.remember("u", "u@example.com", "sso", ["squad1"])
+    store.remember("other", "other@example.com", "sso", ["squad1"])
+    store.failed("other", "another person's problem")
+    blocked = organization_messages.move_blocked('"Legacy" (legacy)', ["models", "rpm_limit"], ("Engineering", "Digital", "squad1"))
+    store.failed("u", blocked)
+    key = await key_status(monkeypatch, "legacy")
+    assert key["policy_error"] == blocked
+    assert "sets models, rpm_limit" in blocked and "An administrator should remove these settings" in blocked

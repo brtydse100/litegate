@@ -105,18 +105,11 @@ litellm_ui_url: "http://localhost:4000/ui/model_hub"
 # Key defaults (applied to every generated key)
 # Store full keys in SQLite so owners and administrators can reveal them.
 save_api_keys_in_db: false
-organization_access_designations: {}
-organization_group_admins: {}
-# Remove moved members from old managed teams and delete emptied removed teams.
-organization_cleanup_enabled: false
 # Seconds between full organization sweeps; budget edits wake it sooner.
 organization_sync_interval_seconds: 900
 analytics_enabled: true
 analytics_retention_days: 90
 analytics_batch_concurrency: 5
-hierarchical_budgets_enabled: false
-# Split each groupTotal equally among signed-in members and cap their keys.
-hierarchical_budgets_enforced: false
 # Seconds an enforced key is paused during regeneration so LiteLLM records its spend.
 key_rotation_settle_seconds: 12
 # key_max_budget: 10.0

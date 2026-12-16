@@ -29,6 +29,8 @@ def setup(monkeypatch, tmp_path):
     _login_failures.clear()
     local_users.init_db()
     monkeypatch.setattr(litellm, "add_team_member", AsyncMock())
+    # Stale-membership cleanup always runs after a policy change.
+    monkeypatch.setattr(litellm, "list_user_team_ids", AsyncMock(return_value=[]))
     monkeypatch.setattr(
         upstream,
         "team_info",
@@ -95,6 +97,14 @@ async def test_sso_mapping_sets_budget_team_before_issuing_a_session(monkeypatch
     assert store.get("u")["policy"]["per_user"] == 100
 
 
+def login_error(response) -> str:
+    """A rejected sign-in returns to the login page with only an error code."""
+    assert response.status_code == 303
+    location = response.headers["location"]
+    assert location.startswith(f"{settings.root_url}/login?error=")
+    return location.split("?error=", 1)[1]
+
+
 @pytest.mark.asyncio
 async def test_conflicting_sso_groups_never_issue_session(monkeypatch):
     monkeypatch.setattr(oidc, "exchange_code", AsyncMock(return_value={"id_token": "verified-token"}))
@@ -105,7 +115,7 @@ async def test_conflicting_sso_groups_never_issue_session(monkeypatch):
     async with client() as browser:
         browser.cookies.set("litegate_oidc_state", state, path="/api/auth")
         response = await browser.get("/api/auth/callback", params={"state": state, "code": "code"})
-        assert response.status_code == 403
+        assert login_error(response) == "organization_mapping_conflict"
         assert "litegate_session" not in browser.cookies
     provision.assert_not_awaited()
 
@@ -251,10 +261,11 @@ async def test_verified_membership_rejection_blocks_key_creation_with_an_existin
         browser.cookies.set("litegate_session", auth._make_jwt("u", "u@example.com"), path="/api")
         browser.cookies.set("litegate_oidc_state", state, path="/api/auth")
         rejected = await browser.get("/api/auth/callback", params={"state": state, "code": "code"})
-        assert rejected.status_code == 403
+        assert login_error(rejected).startswith("organization_mapping_")
         assert store.get("u")["groups"] == groups
         assert store.get("u")["sync_error"]
-        assert (await browser.post(path)).status_code == 403
+        # Enforced budgets fail closed before the mapping check is reached.
+        assert (await browser.post(path)).status_code == 409
     generate.assert_not_awaited()
 
 
@@ -291,9 +302,10 @@ async def test_an_older_inflight_login_cannot_restore_removed_verified_groups(mo
         try:
             await asyncio.wait_for(entered.wait(), 2)
             rejected = await second.get("/api/auth/callback", params={"state": second_state, "code": "later"})
-            assert rejected.status_code == 403
+            assert login_error(rejected) == "organization_mapping_removed"
             release.set()
-            assert (await earlier).status_code == 403
+            # Enforced budgets refuse the stale login before the mapping check.
+            assert login_error(await earlier)
             assert store.get("u")["groups"] == []
         finally:
             release.set()

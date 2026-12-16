@@ -32,7 +32,7 @@ Select a group row to open its edit panel and usage report, or expand it to
 fetch its direct children. When a branch would show more than three nested
 levels, the table re-roots at the opened group and a breadcrumb leads back up.
 The edit panel saves the group budget and per-person limit through the budget
-endpoints when hierarchical budgets are enabled; otherwise it is read-only.
+endpoints for people allowed to change them; otherwise it is read-only.
 Deeper groups load the same way as you open them. Child lists, team
 details, users and usage have separate loading/error states and retry controls;
 navigation remains usable while a slow branch or chart request completes.
@@ -77,7 +77,7 @@ organizationHierarchy:
         - members:
             - name: Engineering
               litellmTeamId: engineering
-              ssoGroups: ["engineering-users"]
+              owners: ["local:alice"]
               budget: { duration: "30d", groupTotal: 5000, perUser: 200 }
             - name: Marketing
               litellmTeamId: marketing
@@ -87,7 +87,7 @@ organizationHierarchy:
       groups:
         - parent: Engineering
           members:
-            - { name: Digital, ssoGroups: ["digital-users"], budget: { perUser: 50 } }
+            - { name: Digital, budget: { perUser: 50 } }
         - parent: Marketing
           members:
             - { name: Campaigns, ssoGroups: ["campaign-users"] }
@@ -104,6 +104,12 @@ organizationHierarchy:
           members:
             - { name: Social, ssoGroups: ["social-users"] }
 ```
+
+People (`userIds` and `ssoGroups`) belong only on teams without sub-teams; a
+group with sub-teams that lists people makes LiteGate refuse to start.
+`owners` may be set on any group and grants Organization access to that group
+and its sub-teams; each owner must also be listed in `userIds` of a team without
+sub-teams (see [scoped access](governance-and-analytics.md#scoped-organization-access)).
 
 `members` lists **groups within that level**, rather than people. Each bundle
 declares its `parent` once, referencing the immediately preceding level. Root
@@ -137,8 +143,9 @@ children without an explicit ID until it can check.
 
 ### Cleaning up after a restructure
 
-With `organization_cleanup_enabled: true`, LiteGate also empties and deletes teams
-it created or adopted once they leave the configuration. For example, if groups
+LiteGate also empties and deletes teams that were part of the hierarchy (created,
+adopted, or an explicit `litellmTeamId` team it synchronized) once they leave
+the configuration. For example, if groups
 A, B and C become A and B, and C's people move to B:
 
 1. Each person's keys move to B with their spend, as for any group change.
@@ -147,9 +154,9 @@ A, B and C become A and B, and C's people move to B:
 3. C is deleted when a fresh read shows no members and no keys
    (`organization.team_deleted`).
 
-Teams LiteGate never created or adopted, and teams referenced by other settings
-(SSO default team, key team, group mappings, designations and group
-administrators) are never changed. Keys or people LiteGate does not manage keep
+Teams still in Helm are kept even when empty. Teams that were never part of the
+hierarchy, and teams referenced by other settings
+(SSO default team, key team and group mappings) are never changed. Keys or people LiteGate does not manage keep
 the team for review. Nothing is deleted while no groups are configured. See
 [removed group retirement](governance-and-analytics.md#removed-group-retirement).
 
@@ -173,11 +180,12 @@ services:
         {"levels":[
           {"name":"Division","groups":[{"members":[
             {"name":"Engineering","litellmTeamId":"engineering",
-             "ssoGroups":["engineers"],"budget":{"perUser":100,"duration":"30d"}}
+             "owners":["alice@example.com"],"budget":{"perUser":100,"duration":"30d"}}
           ]}]},
           {"name":"Team","groups":[{"parent":"Engineering","members":[
             {"name":"Platform","userIds":["alice@example.com","local:operator"],
-             "budget":{"perUser":50}}
+             "budget":{"perUser":50}},
+            {"name":"Applications","ssoGroups":["engineers"]}
           ]}]}
         ]}
 ```
@@ -369,11 +377,12 @@ personal-user and team-member caps are removed only after the key policy is
 applied and verified. Normal creation remains limited to one key per user,
 including concurrent creation requests.
 
-`groupTotal` is an informational tracking target, allowed at any level, unless
-[enforced equal splits](governance-and-analytics.md#enforced-equal-splits) are
-enabled; then it is shared equally by the group's signed-in members.
+`groupTotal` is allowed at any level. A parent's budget is split among its child
+teams, a team without sub-teams shares it among its signed-in people, and spend
+stops at every budgeted team on a person's path through
+[enforced equal splits](governance-and-analytics.md#enforced-equal-splits).
 Engineering's $5,000 target compares against direct-team and descendant-team
-usage, counting each distinct team once. Exceeding it does **not** block keys.
+usage, counting each distinct team once.
 Managed teams have no native shared spend cap; individual keys enforce the
 inherited allowance. Native shared budgets on unrelated, unmanaged teams remain
 unchanged. Detailed historical user graphs attribute usage to current membership.
@@ -411,8 +420,8 @@ LiteLLM's reset scheduling. Lowering a cap below current spend may prevent furth
 requests immediately. Failures are shown in the admin dashboard.
 
 **Rate limits:** Hierarchy budgets are USD spending allowances, not request or token rate limits.
-`perUser` sets each managed key's spend allowance; `groupTotal` only tracks
-aggregate spend unless enforced equal splits are enabled. Neither field sets requests per minute (RPM), tokens per minute
+`perUser` sets each managed key's spend allowance; `groupTotal` is split and
+enforced as described above. Neither field sets requests per minute (RPM), tokens per minute
 (TPM), or concurrent request limits, and the hierarchy has no inherited rate-limit
 fields. For newly generated keys, use root-level `key_rpm_limit`, `key_tpm_limit`,
 and `key_max_parallel_requests` in `config.yaml` (or their uppercase environment
@@ -429,14 +438,37 @@ reset schedule is established by LiteLLM for that new key.
 Rotation verifies live owned-key counters after replacement policy updates and
 before deleting originals. If LiteLLM cannot confirm carried spend, LiteGate
 rejects the rotation and revokes the replacement, retaining the original key.
-Ancestor model, blocking, permission, and rate policies are not inherited by native
-child teams. LiteGate blocks provisioning or migration when it detects these
-restrictions on an ancestor (including member rate limits on a key's source team).
-An operator must review and explicitly configure the intended controls in LiteLLM
-before removing the ancestor restrictions and retrying synchronization.
-When a user's configured root changes, LiteGate adds the destination memberships
-and moves their keys without removing old memberships or resetting their spend
-records. Administrators can review and remove stale memberships separately.
+### Moving people between teams
+
+When Helm moves a person to another team, their next sign-in or the next
+synchronization pass does the rest; no administrator action is needed when the
+old team is one LiteGate manages (in the hierarchy now, or created, adopted or
+synchronized as a hierarchy group before):
+
+- Their keys move to the new team with their spend and take the new team's
+  settings. Model, blocking, permission and rate settings of the old team (or of
+  the person's membership in it) stop applying; each moved key is audited as
+  `organization.key_moved` with the key alias, the old and new team and the
+  settings that no longer apply. Key secrets are never recorded.
+- They leave managed teams outside their new path
+  (`organization.membership_removed`).
+- An old team that is no longer in Helm is deleted once it is empty (see
+  [Cleaning up after a restructure](#cleaning-up-after-a-restructure)).
+
+What still needs an administrator, shown in plain language to the person on
+**My key** and to administrators and owners on the **Organization** page:
+
+- **The key is in a team LiteGate does not manage and that team sets models,
+  blocking, permission or rate settings.** The message names the team and the
+  exact settings (for example `models, rpm_limit`). Remove them from that team
+  in LiteLLM, or set them on the new team first; the move finishes on the next
+  pass.
+- **Conflicting mappings.** The message names the matching `userIds`/`ssoGroups`
+  entries and the team paths they point to; remove one so they lead to one team.
+- **A removed mapping.** The message names the user ID, email and sign-in groups
+  that no team lists any more; add one of them to a team, or retire the key.
+- **More than one key under an enforced budget.** Reduce the account to one key
+  in LiteLLM without losing its recorded spend.
 
 Managed budgets and membership are read-only in LiteGate. Managed teams cannot
 be deleted or used for manual member moves. Bulk-key budget/team changes report
@@ -461,9 +493,9 @@ replacement before the operation finishes.
 
 Administrators open **Organization** to filter users and graphs by any level,
 inspect effective allowances and current-cycle spend, and compare daily spend,
-tokens, logged requests, groups, and models. Qualifying designated group
-administrators can access their authorized subtree through LiteGate-managed or
-native roles; other ordinary users and all LiteLLM-key identities remain denied.
+tokens, logged requests, groups, and models. Group owners
+(`owners:`) can access their authorized subtree; native LiteLLM team-admin roles,
+other ordinary users and all LiteLLM-key identities remain denied.
 See [scoped access and budget planning](governance-and-analytics.md).
 
 Groups without child groups show **Usage by member**, with each person's email
@@ -524,8 +556,8 @@ accepts exact existing user IDs and SSO email addresses. Email matching trims
 whitespace and ignores case; existing ID matching remains exact. Authenticated SSO claims can match by email. Startup can also discover an
 existing remote account as an operator assignment; local accounts require exact IDs.
 
-Email and `ssoGroups` matches use the same single-path resolver. Compatible
-ancestor matches select the deepest team and its inherited budget. Conflicting
+Email and `ssoGroups` matches use the same single-path resolver. People match
+only teams without sub-teams, which inherit budgets from their ancestors. Conflicting
 paths reject access rather than selecting one by order. Ancestor membership,
 key migration, and enforced allowances use the existing hierarchy lifecycle.
 

@@ -29,6 +29,9 @@ test("@smoke microspend usage cards stay readable", async ({ page }) => {
           { date: "2026-01-01", spend: 0.000001, tokens: 0, requests: 0 },
         ],
       };
+    // Budgets are not part of these checks.
+    if (url.pathname === "/api/v1/organization/budgets")
+      return route.fulfill({ status: 404, json: { detail: "Not Found" } });
     await route.fulfill({ json: body });
   });
   await page.goto("/organization");
@@ -79,6 +82,9 @@ test("organization fetches direct children and selected data progressively", asy
         url.searchParams.get("start_date")!,
         url.searchParams.get("end_date")!,
       );
+    // Budgets are not part of these checks.
+    if (url.pathname === "/api/v1/organization/budgets")
+      return route.fulfill({ status: 404, json: { detail: "Not Found" } });
     await route.fulfill({ json: body });
   });
   await page.goto("/organization");

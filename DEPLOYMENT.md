@@ -90,7 +90,7 @@ organizationHierarchy:
         - members:
             - name: Engineering
               litellmTeamId: engineering
-              ssoGroups: [engineers]
+              owners: [alice@example.com]
               budget: { perUser: 100, duration: "30d", groupTotal: 5000 }
     - name: Team
       groups:
@@ -99,13 +99,17 @@ organizationHierarchy:
             - name: Platform
               userIds: [alice@example.com, "local:operator"]
               budget: { perUser: 50 }
+            - name: Applications
+              ssoGroups: [engineers]
 ```
 
 Both supplied Compose files already mount this config read-only at
-`/app/backend/config.yaml`. This example assigns matching SSO users to Engineering
-with a $100 per-key allowance every 30 days; Platform members inherit the duration
-and override the allowance to $50. `groupTotal` tracks Engineering's combined
-spend, without enforcing a shared cap. RPM, TPM, and concurrent request limits
+`/app/backend/config.yaml`. People belong only on teams without sub-teams, and
+Alice owns Engineering. Matching SSO users join Applications with Engineering's
+$100 per-key allowance every 30 days; Platform members inherit the duration
+and override the allowance to $50. `groupTotal` is Engineering's shared budget,
+enforced on members' keys through
+[enforced equal splits](docs/governance-and-analytics.md#enforced-equal-splits). RPM, TPM, and concurrent request limits
 are separate controls; they are not inherited hierarchy budgets. See
 [Organization hierarchy](docs/organization.md) for full policy details and the
 complete [YAML](docs/examples/organization-hierarchy.yaml) and

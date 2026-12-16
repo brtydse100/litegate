@@ -163,7 +163,8 @@ async def test_managed_allowance_updates_preserve_windows_and_rotation_carries_s
         tree.roots[0].member.budget.perUser = None
         monkeypatch.setattr(settings, "organization_hierarchy", OrganizationHierarchy.model_validate(tree.model_dump(exclude_unset=True)))
         await organization_sync.synchronize_user(user_id)
-        assert (await litellm.get_key_info(keys[0]))["max_budget"] is None
+        # Without a per-user limit, Engineering's groupTotal still caps every key below it.
+        assert (await litellm.get_key_info(keys[0]))["max_budget"] == 5000
         info = await organization.team_info(leaf.team_id)
         assert organization.member_budget(info, user_id)["per_user"] is None
         assert organization_store.get(user_id)["team_id"] == leaf.team_id

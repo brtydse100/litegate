@@ -19,6 +19,11 @@
 {{- if or .Values.config.organizationMapping .Values.config.organizationMappingFile -}}
 {{- fail "organizationMapping/organizationMappingFile were removed in 2.15.1; migrate emails to organizationHierarchy.levels[].groups[].members[].userIds" -}}
 {{- end -}}
+{{- range $key, $replacement := dict "organizationAccessDesignations" "declare owners: on organization groups" "organizationGroupAdmins" "declare owners: on organization groups" "organizationCleanupEnabled" "remove it; cleanup of retired organization teams is always on" "hierarchicalBudgetsEnabled" "remove it; budget planning is available whenever organizationHierarchy is configured" "hierarchicalBudgetsEnforced" "remove it; organization budgets are enforced whenever organizationHierarchy is configured" -}}
+{{- if hasKey $.Values.config $key -}}
+{{- fail (printf "config.%s was removed; %s" $key $replacement) -}}
+{{- end -}}
+{{- end -}}
 {{- if hasKey .Values.config "oidcRequireTeamMapping" -}}
 {{- $requireTeamMapping = or $requireTeamMapping .Values.config.oidcRequireTeamMapping -}}
 {{- end -}}
@@ -47,15 +52,10 @@ data:
   LOCAL_USERS_ENABLED: {{ .Values.config.localUsersEnabled | quote }}
   LOCAL_USERS_DB_PATH: {{ .Values.config.localUsersDbPath | quote }}
   SAVE_API_KEYS_IN_DB: {{ .Values.config.saveApiKeysInDb | quote }}
-  ORGANIZATION_ACCESS_DESIGNATIONS: {{ .Values.config.organizationAccessDesignations | toJson | quote }}
-  ORGANIZATION_GROUP_ADMINS: {{ .Values.config.organizationGroupAdmins | toJson | quote }}
-  ORGANIZATION_CLEANUP_ENABLED: {{ .Values.config.organizationCleanupEnabled | quote }}
   ORGANIZATION_SYNC_INTERVAL_SECONDS: {{ .Values.config.organizationSyncIntervalSeconds | quote }}
   ANALYTICS_ENABLED: {{ .Values.config.analyticsEnabled | quote }}
   ANALYTICS_RETENTION_DAYS: {{ .Values.config.analyticsRetentionDays | quote }}
   ANALYTICS_BATCH_CONCURRENCY: {{ .Values.config.analyticsBatchConcurrency | quote }}
-  HIERARCHICAL_BUDGETS_ENABLED: {{ .Values.config.hierarchicalBudgetsEnabled | quote }}
-  HIERARCHICAL_BUDGETS_ENFORCED: {{ .Values.config.hierarchicalBudgetsEnforced | quote }}
   KEY_ROTATION_SETTLE_SECONDS: {{ .Values.config.keyRotationSettleSeconds | quote }}
   AUDIT_RETENTION_DAYS: {{ .Values.config.auditRetentionDays | quote }}
   AUDIT_CLEANUP_BATCH_SIZE: {{ .Values.config.auditCleanupBatchSize | quote }}

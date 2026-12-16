@@ -34,8 +34,8 @@ function view(revision = 4): BudgetView {
         duration: "30d",
         assigned: 20,
         allocated: 20,
-        reserved: 0,
         remainder: 0,
+        overcommitted: false,
         used: null,
         remaining: null,
         can_edit_envelope: false,
@@ -200,21 +200,20 @@ it("keeps a rejected draft, reports it and reloads budgets for a retry", async (
   );
 });
 
-it("keeps invalid allocations visible and states when allowances are enforced", async () => {
-  const broken = view();
-  broken.applied = true;
-  broken.mode = "enforced";
-  Object.assign(broken.groups[0], {
-    allocated: null,
-    remainder: null,
-    allocation_error: "Child allocations exceed the assigned budget",
+it("warns without blocking when allowances overcommit the team budget", async () => {
+  const over = view();
+  over.applied = true;
+  over.mode = "enforced";
+  Object.assign(over.groups[0], {
+    allocated: 30,
+    remainder: -10,
+    overcommitted: true,
   });
-  Object.assign(broken.groups[0].users[0], { allocation: null });
-  setup(broken);
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Engineering: Child allocations exceed the assigned budget",
+  setup(over);
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Engineering: People's allowances add up to more than this team's budget; spend stops at this team's budget.",
   );
-  expect(screen.getByText("Automatic: Unavailable")).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(screen.getByText(/Enforced: these allowances/)).toBeVisible();
 });
 

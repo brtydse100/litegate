@@ -29,9 +29,10 @@ async def lifespan(_: FastAPI):
     # beside startup, and anyone it misses switches at their next sign-in.
     roles_task = asyncio.create_task(litellm_roles.restrict_known_users())
     try:
-        if settings.organization_hierarchy.levels or settings.organization_cleanup_enabled:
-            started = await organization_sync.reconciliation_attempt()
-            organization_task = asyncio.create_task(organization_sync.run_reconciliation(failed=started is False))
+        # Always runs: without a hierarchy it only reports teams left over from
+        # a removed one, and never deletes them.
+        started = await organization_sync.reconciliation_attempt()
+        organization_task = asyncio.create_task(organization_sync.run_reconciliation(failed=started is False))
         if settings.analytics_enabled:
             analytics_task = asyncio.create_task(analytics.run())
         yield
@@ -126,9 +127,7 @@ async def portal_config():
         "local_users_enabled": settings.local_users_enabled,
         "save_api_keys_in_db": settings.save_api_keys_in_db,
         "analytics_enabled": settings.analytics_enabled,
-        "organization_delegation_enabled": bool(settings.organization_access_designations),
-        "hierarchical_budgets_enabled": settings.hierarchical_budgets_enabled,
-        "hierarchical_budgets_enforced": settings.hierarchical_budgets_enforced,
+        "organization_delegation_enabled": any(node.member.owners for node in settings.organization_hierarchy.nodes.values()),
         "litellm_enterprise_enabled": settings.litellm_enterprise_enabled,
     }
 

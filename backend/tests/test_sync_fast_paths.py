@@ -15,7 +15,7 @@ from tests.test_organization_config import example
 
 
 @pytest.fixture
-def member(monkeypatch):
+def member(monkeypatch, unenforced_budgets):
     tree = OrganizationHierarchy.model_validate(example())
     monkeypatch.setattr(settings, "organization_hierarchy", tree)
     node = tree.resolve("ann", ["squad1"])

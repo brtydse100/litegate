@@ -92,11 +92,9 @@ function Metric({
 }
 
 export default function AdminOrganization({
-  budgetsEnabled = false,
   email,
   isAdmin = false,
 }: {
-  budgetsEnabled?: boolean;
   email?: string;
   /** Global administrators also see gateway readiness. */
   isAdmin?: boolean;
@@ -149,7 +147,7 @@ export default function AdminOrganization({
   const budgets = useQuery({
     queryKey: ["organization-budgets"],
     queryFn: api.organizationBudgets,
-    enabled: enabled && budgetsEnabled,
+    enabled,
     retry: false,
   });
 
@@ -536,12 +534,12 @@ export default function AdminOrganization({
     plannedRows.length === activeRoots.length && plannedRows.length > 0
       ? {
           assigned: plannedRows.reduce((sum, group) => sum + group.assigned, 0),
-          allocated: plannedRows.every((group) => group.allocated != null)
-            ? plannedRows.reduce((sum, group) => sum + group.allocated!, 0)
-            : null,
+          allocated: plannedRows.reduce(
+            (sum, group) => sum + group.allocated,
+            0,
+          ),
         }
       : null;
-  const splitOut = planned?.allocated ?? null;
   // A planned budget is the team's effective target.
   const spendTarget = planned ? planned.assigned : combinedTarget;
   const reportUsers = allActive
@@ -760,9 +758,11 @@ export default function AdminOrganization({
                 caption="Team budget"
                 sub={
                   planned
-                    ? splitOut == null
-                      ? "Allocation needs repair"
-                      : `${shortMoney(splitOut)} split out · ${shortMoney(planned.assigned - splitOut)} left`
+                    ? `${shortMoney(planned.allocated)} split out · ${
+                        planned.allocated > planned.assigned
+                          ? `${shortMoney(planned.allocated - planned.assigned)} over`
+                          : `${shortMoney(planned.assigned - planned.allocated)} left`
+                      }`
                     : root?.per_user != null
                       ? `${shortMoney(root.per_user)} per person`
                       : "No per-person limit"

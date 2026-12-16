@@ -180,6 +180,6 @@ async def test_login_does_not_issue_a_session_when_migration_fails(monkeypatch):
         patch.object(auth, "_set_session_cookie") as set_cookie,
         pytest.raises(HTTPException) as error,
     ):
-        await auth.callback("code", state, state_cookie=state)
+        await auth._callback("code", state, state_cookie=state)
     assert error.value.status_code == 502
     set_cookie.assert_not_called()

@@ -2,8 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { openGroup } from "./organizationPanel";
 
 // Real Keycloak, real LiteLLM and the real backend with enforced budgets:
-// a team administrator redistributes their team's budget but can never change
-// the team's own total, in the UI or through the API.
+// a team owner splits their team's budget among its child teams (Core holds
+// the people, Platform its own) but can never change the team's own total,
+// in the UI or through the API. Splits may add up to more than the budget.
 const origin = "http://127.0.0.1:4176";
 const password = "litegate-sso-test-password";
 const headers = { Origin: origin };
@@ -13,6 +14,7 @@ interface Group {
   id: string;
   name: string;
   assigned: number;
+  overcommitted: boolean;
   can_edit_envelope: boolean;
 }
 
@@ -41,7 +43,7 @@ async function patch(page: Page, path: string, amount: string | null) {
   });
 }
 
-test("a team admin redistributes within the team total but cannot change it", async ({
+test("a team owner splits the team total among child teams but cannot change it", async ({
   browser,
 }) => {
   const contexts = await Promise.all(
@@ -59,22 +61,22 @@ test("a team admin redistributes within the team total but cannot change it", as
     // Start from a clean allocation: only the system admin sets the total.
     const all = await view(system);
     const engineering = all.groups.find((g) => g.name === "Engineering")!;
+    const core = all.groups.find((g) => g.name === "Core")!;
     const platform = all.groups.find((g) => g.name === "Platform")!;
     expect((await patch(system, `/groups/${platform.id}`, "0")).status()).toBe(
       200,
     );
     expect(
       (
-        await patch(
-          system,
-          `/groups/${engineering.id}/users/${ordinaryUser}`,
-          null,
-        )
+        await patch(system, `/groups/${core.id}/users/${ordinaryUser}`, null)
       ).status(),
     ).toBe(200);
     expect(
       (await patch(system, `/groups/${engineering.id}`, "100")).status(),
     ).toBe(200);
+    expect((await patch(system, `/groups/${core.id}`, "60")).status()).toBe(
+      200,
+    );
 
     // UI: the team total is read-only; child allocations are editable.
     await teamAdmin.goto("/organization");
@@ -102,20 +104,28 @@ test("a team admin redistributes within the team total but cannot change it", as
       )
       .toBe(40);
 
-    // Redistributing more than the total is rejected and shown.
+    // Splitting out more than the total is saved and only flagged: spend
+    // still stops at Engineering's budget.
     await childInput.fill("150");
-    const rejected = teamAdmin.waitForResponse(
+    const overcommitted = teamAdmin.waitForResponse(
       (r) => r.request().method() === "PATCH" && r.url().includes("/budgets/"),
     );
     await platformPanel.getByRole("button", { name: "Save changes" }).click();
-    expect((await rejected).status()).toBe(409);
-    await expect(
-      platformPanel
-        .getByRole("alert")
-        .filter({ hasText: /cannot cover|exceed/i }),
-    ).toBeVisible();
-    // The rejected draft stays for correction; the saved amount is unchanged.
+    expect((await overcommitted).status()).toBe(200);
     await expect(childInput).toHaveValue("150");
+    await expect(platformPanel.getByRole("alert")).toHaveCount(0);
+    expect(
+      (await view(teamAdmin)).groups.find((g) => g.name === "Engineering")
+        ?.overcommitted,
+    ).toBe(true);
+    await teamAdmin.goto("/organization");
+    const warned = await openGroup(teamAdmin, "Engineering");
+    await expect(
+      warned.getByText(/Child budgets add up to more than this team's budget/),
+    ).toBeVisible();
+    expect(
+      (await patch(teamAdmin, `/groups/${platform.id}`, "40")).status(),
+    ).toBe(200);
 
     // API: the total cannot be changed, raised or lowered, by the team admin.
     for (const amount of ["500", "50"]) {
@@ -129,35 +139,24 @@ test("a team admin redistributes within the team total but cannot change it", as
         /parent or system administrator/,
       );
     }
-    // Lowering a member to $10 would raise the admin's own automatic share
-    // ($60 left over 3 members = $20 each, then $25): rejected.
-    const selfRaise = await patch(
-      teamAdmin,
-      `/groups/${engineering.id}/users/${ordinaryUser}`,
-      "10",
-    );
+    // The owner is one of Core's people: raising Core's budget would raise
+    // their own equal share (budget / people), so it is rejected.
+    const selfRaise = await patch(teamAdmin, `/groups/${core.id}`, "90");
     expect(selfRaise.status()).toBe(403);
     expect((await selfRaise.json()).detail).toMatch(/personal allowance/);
-    // Redistributing within the total without raising their own share works;
-    // more than the total is rejected.
-    expect(
-      (
-        await patch(
-          teamAdmin,
-          `/groups/${engineering.id}/users/${ordinaryUser}`,
-          "30",
-        )
-      ).status(),
-    ).toBe(200);
-    expect(
-      (
-        await patch(
-          teamAdmin,
-          `/groups/${engineering.id}/users/${ordinaryUser}`,
-          "1000",
-        )
-      ).status(),
-    ).toBe(409);
+    // Setting a teammate's amount does not change the owner's own share;
+    // amounts may add up to more than Core's budget.
+    for (const amount of ["30", "1000", null]) {
+      expect(
+        (
+          await patch(
+            teamAdmin,
+            `/groups/${core.id}/users/${ordinaryUser}`,
+            amount,
+          )
+        ).status(),
+      ).toBe(200);
+    }
 
     // A child-team admin cannot change their own team's total either, and
     // cannot reach the parent team at all.

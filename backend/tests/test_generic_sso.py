@@ -265,7 +265,7 @@ async def test_invalid_state_never_contacts_provider(provider, monkeypatch, kind
     exchange = AsyncMock()
     monkeypatch.setattr(generic_sso, "get_user_claims", exchange)
     with pytest.raises(HTTPException) as exc:
-        await auth.callback("code", state, state_cookie=cookie)
+        await auth._callback("code", state, state_cookie=cookie)
     assert exc.value.status_code == 400
     exchange.assert_not_awaited()
 
@@ -291,6 +291,6 @@ async def test_required_group_mapping_rejects_generic_login_without_membership(p
     mock_provider(monkeypatch)
     state = oidc.generate_state("generic")
     with pytest.raises(HTTPException) as exc:
-        await auth.callback("code", state, state_cookie=state)
+        await auth._callback("code", state, state_cookie=state)
     assert exc.value.status_code == 403
     ensure.assert_not_awaited()

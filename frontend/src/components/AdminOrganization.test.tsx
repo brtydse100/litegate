@@ -125,7 +125,8 @@ describe("organization dashboard contracts", () => {
         ).toBeGreaterThan(calls),
       { timeout: 5000 },
     );
-  });
+    // Longer than the wait above, so slow CI runners fail on it, not the test.
+  }, 10000);
 
   it("shows discovery conflicts even when no user could be adopted", async () => {
     vi.mocked(api.organizationChildren).mockResolvedValue({

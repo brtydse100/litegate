@@ -58,7 +58,6 @@ interface PortalConfig {
   save_api_keys_in_db: boolean;
   analytics_enabled?: boolean;
   organization_delegation_enabled?: boolean;
-  hierarchical_budgets_enabled?: boolean;
   litellm_enterprise_enabled: boolean;
 }
 
@@ -531,11 +530,7 @@ export default function Home() {
             }
           >
             {section === "/organization" && canViewOrganization ? (
-              <AdminOrganization
-                budgetsEnabled={!!config?.hierarchical_budgets_enabled}
-                email={user?.email}
-                isAdmin={isAdmin}
-              />
+              <AdminOrganization email={user?.email} isAdmin={isAdmin} />
             ) : section === "/my-key" || section === "/analytics" ? (
               <div className="mx-auto max-w-[1080px] px-4 pb-14 pt-9 sm:px-8">
                 {section === "/analytics" ? <PersonalAnalytics /> : myKey}

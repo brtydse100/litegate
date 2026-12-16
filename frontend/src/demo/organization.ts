@@ -184,6 +184,9 @@ const members = [
     email: "sam@example.com",
     node: "social",
     budget_spend: 31.09,
+    // Synthetic example of a key move that needs an administrator.
+    sync_error:
+      'Your key could not move to Marketing / Digital / Social Media: its current LiteLLM team "Campaigns" (demo-campaigns) is not managed by LiteGate and sets models, rpm_limit, which would stop applying after the move. An administrator should remove these settings from team "Campaigns" (demo-campaigns) in LiteLLM; the move then finishes on the next synchronization',
   },
 ];
 
@@ -280,7 +283,7 @@ export function organizationUsers(
         path: group.path,
         per_user: group.per_user,
         duration: group.duration,
-        sync_error: null,
+        sync_error: member.sync_error ?? null,
       };
     }),
     page,

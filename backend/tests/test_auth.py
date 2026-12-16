@@ -141,11 +141,38 @@ async def test_sso_callback_optionally_inherits_only_full_litellm_admin(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_sso_callback_rejects_user_without_required_team_mapping(monkeypatch):
+async def test_default_team_satisfies_required_team_mapping(monkeypatch):
     state = auth.oidc_svc.generate_state()
     monkeypatch.setattr(auth.settings, "oidc_group_team_mapping", {"Engineering": "team-eng"})
     monkeypatch.setattr(auth.settings, "oidc_require_team_mapping", True)
     monkeypatch.setattr(auth.settings, "sso_default_team_id", "team-everyone")
+    monkeypatch.setattr(auth.settings, "inherit_litellm_admin", False)
+
+    with (
+        patch.object(auth.oidc_svc, "validate_state", return_value=True),
+        patch.object(auth.oidc_svc, "exchange_code", new=AsyncMock(return_value={"id_token": "id"})),
+        patch.object(
+            auth.oidc_svc,
+            "verify_id_token",
+            new=AsyncMock(return_value={"sub": "user", "email": "user@example.com", "groups": ["Finance"]}),
+        ),
+        patch.object(auth.llm, "ensure_user_exists", new=AsyncMock(return_value={"user_id": "user"})),
+        patch.object(auth.llm, "sync_user_team_memberships", new=AsyncMock()) as sync,
+        patch.object(auth.key_team_migration, "migrate_user_keys", new=AsyncMock()) as migrate,
+    ):
+        response = await auth.callback("code", state, state_cookie=state)
+
+    sync.assert_awaited_once_with("user", "user@example.com", ["team-everyone"])
+    migrate.assert_awaited_once_with("user", "user@example.com", "team-everyone")
+    assert decode_portal_token(_response_cookie(response, "litegate_session")).team_ids == ["team-everyone"]
+
+
+@pytest.mark.asyncio
+async def test_sso_callback_rejects_user_without_required_team_mapping(monkeypatch):
+    state = auth.oidc_svc.generate_state()
+    monkeypatch.setattr(auth.settings, "oidc_group_team_mapping", {"Engineering": "team-eng"})
+    monkeypatch.setattr(auth.settings, "oidc_require_team_mapping", True)
+    monkeypatch.setattr(auth.settings, "sso_default_team_id", "")
 
     with (
         patch.object(auth.oidc_svc, "validate_state", return_value=True),
@@ -158,7 +185,7 @@ async def test_sso_callback_rejects_user_without_required_team_mapping(monkeypat
         patch.object(auth.llm, "ensure_user_exists", new=AsyncMock()) as ensure,
     ):
         with pytest.raises(HTTPException) as exc:
-            await auth.callback("code", state, state_cookie=state)
+            await auth._callback("code", state, state_cookie=state)
 
     assert exc.value.status_code == 403
     ensure.assert_not_awaited()
@@ -236,7 +263,7 @@ async def test_sso_callback_fails_closed_when_mapped_user_cannot_be_provisioned(
         patch.object(auth.llm, "sync_user_team_memberships", new=AsyncMock()) as sync,
     ):
         with pytest.raises(HTTPException) as exc:
-            await auth.callback("code", state, state_cookie=state)
+            await auth._callback("code", state, state_cookie=state)
 
     assert exc.value.status_code == 502
     sync.assert_not_awaited()
@@ -246,7 +273,7 @@ async def test_sso_callback_fails_closed_when_mapped_user_cannot_be_provisioned(
 async def test_sso_callback_rejects_state_from_another_browser():
     with patch.object(auth.oidc_svc, "validate_state", return_value=True):
         with pytest.raises(HTTPException) as exc:
-            await auth.callback("code", "signed-state", state_cookie="different-state")
+            await auth._callback("code", "signed-state", state_cookie="different-state")
     assert exc.value.status_code == 400
 
 
@@ -281,3 +308,34 @@ async def test_local_login_uses_httponly_session_cookie(monkeypatch):
     )
     assert "HttpOnly" in session_header
     assert "SameSite=lax" in session_header
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("detail", "code"),
+    [
+        (
+            'Organization mappings conflict; each user must belong to one organizational path. This account is matched by userIds "alice@example.com"',
+            "organization_mapping_conflict",
+        ),
+        ('Your managed organization mapping was removed: no team lists user ID "alice", email "alice@example.com"', "organization_mapping_removed"),
+        (auth._CANONICAL_PATH, "organization_identity_mismatch"),
+        ('Your key could not move to Secret / Team: its current LiteLLM team "Hidden" (hidden-team) is not managed', "organization_key_move_blocked"),
+        ("Multiple keys require aggregate budget accounting; existing controls were preserved", "organization_multiple_keys"),
+        ("Your SSO groups are not mapped to a LiteLLM team", "team_not_mapped"),
+        ("Invalid state", "sign_in_expired"),
+        ("SSO configuration changed; start a new login", "sign_in_expired"),
+        ("LiteLLM unavailable for alice@example.com", "sign_in_failed"),
+    ],
+)
+async def test_failed_sso_callback_redirects_with_only_an_error_code(monkeypatch, detail, code):
+    monkeypatch.setattr(auth, "_callback", AsyncMock(side_effect=HTTPException(status_code=409, detail=detail)))
+    response = await auth.callback("code", "state", state_cookie="state")
+    assert response.status_code == 303
+    location = response.headers["location"]
+    assert location == f"{auth.settings.root_url}/login?error={code}"
+    for private in ("alice", "example.com", "Secret", "Hidden", "hidden-team"):
+        assert private not in location
+    cookies = response.headers.getlist("set-cookie")
+    assert any(cookie.startswith("litegate_oidc_state=") and "Path=/api/auth" in cookie for cookie in cookies)
+    assert not any(cookie.startswith("litegate_session=") for cookie in cookies)

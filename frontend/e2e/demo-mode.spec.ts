@@ -327,8 +327,9 @@ test("team owners see only their own team", async ({ page }) => {
     page.getByRole("link", { name: "Keys", exact: true }),
   ).toHaveCount(0);
 
-  // A Teams owner splits their team's budget among its teams, but cannot
-  // spend more than their own team was given.
+  // A Teams owner splits their team's budget among its teams. Splitting out
+  // more than their team was given is saved with a warning: spend still
+  // stops at their team's budget.
   await groups.getByRole("button", { name: /^Platform,/ }).click();
   const panel = page.getByRole("complementary", { name: "Edit Platform" });
   const envelope = panel.getByLabel("Platform group budget");
@@ -336,9 +337,9 @@ test("team owners see only their own team", async ({ page }) => {
   await expect(panel.getByLabel("Platform per-person limit")).toHaveCount(0);
   await envelope.fill("400");
   await panel.getByRole("button", { name: "Save changes" }).click();
-  await expect(panel.getByRole("alert")).toContainText(
-    "Assigned envelope cannot cover",
-  );
+  await expect(envelope).toHaveValue("400");
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByText(/split out · .+ over/)).toBeVisible();
   await envelope.fill("270");
   await panel.getByRole("button", { name: "Save changes" }).click();
   await expect(panel.getByRole("alert")).toHaveCount(0);

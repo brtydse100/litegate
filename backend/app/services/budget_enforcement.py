@@ -1,10 +1,19 @@
-"""Enforced hierarchical allowances: equal groupTotal shares for signed-in members.
+"""Enforced hierarchical allowances: budget splits and key caps for leaf members.
 
 A group is *budgeted* when it has a configured ``groupTotal``, an envelope set on
-the Budget planning page, or a manual override for one of its members. Its
-amount, minus budgeted child envelopes and manual overrides, is shared equally
-by its participating direct members. ``perUser`` remains a ceiling. Members of
-unbudgeted groups keep ``perUser``.
+the Budget planning page, or a manual override for one of its members. A parent
+group's budget is split among its child groups; a leaf's budget among its
+participating people: a manual override is that person's share, everyone else
+gets ``envelope // participants``. Splits may add up to more than the budget
+(overcommit). ``perUser`` remains a ceiling. People in leaves without a budget
+keep ``perUser``.
+
+Spend stops at every budgeted group on a person's path: each pass caps a key at
+the person's share, and at their spend plus the smallest unspent budget of their
+leaf and its budgeted ancestors, never below their spend. Group spend is the sum
+of the current-period spend LiteGate already observes for the group's members,
+so requests between passes (and spend not yet observed for other members) can
+overshoot a group budget until the next pass lowers the caps.
 
 Participants are users who signed in or already hold a key, so nothing is
 reserved for people who never use LiteGate. A new participant changes every
@@ -51,7 +60,7 @@ def create_table(db) -> None:
 
 
 def enforced() -> bool:
-    return settings.hierarchical_budgets_enforced and bool(settings.organization_hierarchy.levels)
+    return bool(settings.organization_hierarchy.levels)
 
 
 def mark_participant(user_id: str) -> None:
@@ -139,11 +148,13 @@ def budgeted_nodes(state: dict, memberships: dict) -> set[str]:
     return result
 
 
-def allocations(state: dict, memberships: dict, *, strict: bool = True, floors: dict | None = None) -> dict:
+def allocations(state: dict, memberships: dict, *, floors: dict | None = None) -> dict:
     tree = settings.organization_hierarchy
-    envelopes = {node.id: allocation.units(node.member.budget.groupTotal or 0) for node in tree.nodes.values()}
+    envelopes = {
+        node.id: allocation.units(node.member.budget.groupTotal) for node in tree.nodes.values() if node.member.budget.groupTotal is not None
+    }
     envelopes.update({key: value for key, value in state["envelopes"].items() if key in tree.nodes})
-    return allocation.allocate(tree, envelopes, state["overrides"], memberships, spent=spent() if floors is None else floors, strict=strict)
+    return allocation.allocate(tree, envelopes, state["overrides"], memberships, spent=spent() if floors is None else floors)
 
 
 def refresh() -> dict:
@@ -161,7 +172,7 @@ def refresh() -> dict:
     memberships, _ = members()
     floors = spent()
     budgeted = budgeted_nodes(state, memberships)
-    rows = allocations(state, memberships, strict=False, floors=floors)
+    rows = allocations(state, memberships, floors=floors)
     active = participants()
     with _lock:
         current = _snapshot
@@ -199,13 +210,18 @@ async def refresh_async() -> None:
         await asyncio.to_thread(refresh)
 
 
-async def pin() -> contextvars.Token | None:
-    """Freeze one snapshot for the rest of the current reconciliation pass."""
+async def pin(skipped: set[str] | None = None) -> contextvars.Token | None:
+    """Freeze one snapshot for the rest of the current reconciliation pass.
+
+    ``skipped`` people could not be verified in this pass; their caps are left
+    unchanged instead of failing the whole pass.
+    """
     if not enforced():
         return None
     if _pinned.get() is not None:
         return None
-    return _pinned.set(await asyncio.to_thread(refresh))
+    snapshot = await asyncio.to_thread(refresh)
+    return _pinned.set({**snapshot, "skipped": frozenset(skipped)} if skipped else snapshot)
 
 
 def unpin(token: contextvars.Token | None) -> None:
@@ -213,17 +229,37 @@ def unpin(token: contextvars.Token | None) -> None:
         _pinned.reset(token)
 
 
+def _path(node: OrganizationNode) -> list[str]:
+    nodes, result = settings.organization_hierarchy.nodes, []
+    while node is not None:
+        result.append(node.id)
+        node = nodes.get(node.parent_id) if node.parent_id else None
+    return result
+
+
 def allowance(node: OrganizationNode, user_id: str) -> OrganizationNode:
-    """Return ``node`` with ``per_user`` replaced by the user's enforced share."""
+    """Return ``node`` with ``per_user`` replaced by the user's enforced key cap."""
     if not enforced():
         return node
     snapshot = _pinned.get()
     pinned = snapshot is not None
     if snapshot is None:
         snapshot = _snapshot or refresh()
-    if node.id not in snapshot["budgeted"]:
+    path = _path(node)
+    if not pinned and any(group not in snapshot["rows"] for group in path):
+        snapshot = refresh()  # Built for an earlier hierarchy.
+    if not snapshot["budgeted"].intersection(path):
         return node
-    if snapshot["memberships"].get(user_id) != node.id:
+    if any(group not in snapshot["rows"] for group in path):
+        raise HTTPException(409, "Organization hierarchy changed during synchronization; retrying next pass")
+    if user_id in snapshot.get("skipped", ()):
+        raise HTTPException(409, "Organization membership could not be verified; keeping the current key budget until the next pass")
+    rows, floor = snapshot["rows"], snapshot["floors"].get(user_id, 0)
+    value = None  # No share: perUser applies, limited by budgeted ancestors.
+    if snapshot["memberships"].get(user_id) == node.id:
+        value = rows[node.id]["users"].get(user_id)
+    elif node.id in snapshot["budgeted"]:
+        # The team splits its own budget, but the snapshot has no share for this person.
         if user_id not in snapshot["participants"] and user_id not in _marked:
             value = 0  # No sign-in or key yet: nothing is reserved.
         elif not pinned and refresh() is not snapshot:
@@ -232,10 +268,13 @@ def allowance(node: OrganizationNode, user_id: str) -> OrganizationNode:
             # Membership changed after the snapshot was built. Never cap a
             # participant at zero: keep the key's current cap and retry.
             raise HTTPException(409, "Organization membership changed during synchronization; retrying next pass")
-    else:
-        share = snapshot["rows"][node.id]["users"].get(user_id)
-        # A deficit leaves automatic shares unknown; allow no new spend.
-        value = share if share is not None else snapshot["floors"].get(user_id, 0)
+    unspent = [rows[group]["unspent"] for group in path if rows[group]["unspent"] is not None]
+    if unspent and value != 0:
+        # Stop at the tightest budgeted group on the path; never below spend.
+        stop = floor + min(unspent)
+        value = max(floor, stop if value is None else min(value, stop))
+    if value is None:
+        return node
     if node.per_user is not None:
         value = min(value, _units(node.per_user, ROUND_FLOOR))
     return replace(node, per_user=allocation.dollars(value))

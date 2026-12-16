@@ -232,7 +232,13 @@ export function KeyCard({
           messageKey={keyInfo.policy_error}
           className="rounded-xl bg-orange-tint px-4 py-3 text-sm text-orange-ink"
         >
-          {keyInfo.policy_error}
+          <p>{keyInfo.policy_error}</p>
+          {keyInfo.organization_managed && (
+            <p className="mt-1">
+              Administrators see this message on their Organization page. If it
+              is not fixed soon, send it to your administrator.
+            </p>
+          )}
         </DismissibleMessage>
       )}
       {keyInfo.policy_notice && (

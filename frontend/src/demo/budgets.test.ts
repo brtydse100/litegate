@@ -40,6 +40,12 @@ it("shares a team's budget equally, capped by the per-user limit", () => {
     (user) => user.user_id === "noa",
   )!;
   expect(noa).toMatchObject({ mode: "manual", override: 150, allocation: 100 });
+  // Everyone else keeps budget / people; the team is now overcommitted.
+  const lee = group(admin, "platform").users.find(
+    (user) => user.user_id === "lee",
+  )!;
+  expect(lee.allocation).toBe(83.33);
+  expect(group(admin, "platform").overcommitted).toBe(true);
 });
 
 it("lets owners split inside their scope but not change their own total", () => {
@@ -54,16 +60,18 @@ it("lets owners split inside their scope but not change their own total", () => 
     setEnvelope(teamsOwner, "infrastructure", { revision: 1, amount: 900 })
       .status,
   ).toBe(403);
-  // More than Infrastructure was given is refused, a fair split is saved.
+  // More than Infrastructure was given is saved and flagged, not refused.
   expect(
     setEnvelope(teamsOwner, "platform", { revision: 1, amount: 400 }).status,
-  ).toBe(409);
+  ).toBe(200);
+  expect(group(teamsOwner, "infrastructure").overcommitted).toBe(true);
   expect(
-    setEnvelope(teamsOwner, "platform", { revision: 1, amount: 270 }).status,
+    setEnvelope(teamsOwner, "platform", { revision: 2, amount: 270 }).status,
   ).toBe(200);
   expect(group(teamsOwner, "platform").assigned).toBe(270);
+  expect(group(teamsOwner, "infrastructure").overcommitted).toBe(false);
   expect(
-    setEnvelope(teamsOwner, "marketing", { revision: 2, amount: 1 }).status,
+    setEnvelope(teamsOwner, "marketing", { revision: 3, amount: 1 }).status,
   ).toBe(404);
 });
 
@@ -73,12 +81,16 @@ it("never lets an owner raise their own allowance or set per-user limits", () =>
   )!;
   expect(own.can_edit).toBe(false);
   expect(group(peopleOwner, "platform").can_edit_per_user).toBe(false);
-  // Lowering a teammate would grow the owner's own equal share.
+  // Even through the API, the owner cannot raise their own allowance.
   expect(
-    setOverride(peopleOwner, "platform", "noa", { revision: 1, amount: 10 }),
+    setOverride(peopleOwner, "platform", "demo-admin", {
+      revision: 1,
+      amount: 500,
+    }),
   ).toMatchObject({ status: 403 });
+  // Teammates' amounts do not change the owner's own equal share.
   expect(
-    setOverride(peopleOwner, "platform", "noa", { revision: 1, amount: 90 })
+    setOverride(peopleOwner, "platform", "noa", { revision: 1, amount: 10 })
       .status,
   ).toBe(200);
   expect(setPerUser(peopleOwner, "platform", { amount: 500 }).status).toBe(403);

@@ -10,21 +10,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = {
-    "organizationAccessDesignations": (
-        "organization_access_designations",
-        "ORGANIZATION_ACCESS_DESIGNATIONS",
-        {},
-    ),
-    "organizationGroupAdmins": (
-        "organization_group_admins",
-        "ORGANIZATION_GROUP_ADMINS",
-        {},
-    ),
-    "organizationCleanupEnabled": (
-        "organization_cleanup_enabled",
-        "ORGANIZATION_CLEANUP_ENABLED",
-        False,
-    ),
     "organizationSyncIntervalSeconds": (
         "organization_sync_interval_seconds",
         "ORGANIZATION_SYNC_INTERVAL_SECONDS",
@@ -41,21 +26,19 @@ FIELDS = {
         "ANALYTICS_BATCH_CONCURRENCY",
         5,
     ),
-    "hierarchicalBudgetsEnabled": (
-        "hierarchical_budgets_enabled",
-        "HIERARCHICAL_BUDGETS_ENABLED",
-        False,
-    ),
-    "hierarchicalBudgetsEnforced": (
-        "hierarchical_budgets_enforced",
-        "HIERARCHICAL_BUDGETS_ENFORCED",
-        False,
-    ),
     "keyRotationSettleSeconds": (
         "key_rotation_settle_seconds",
         "KEY_ROTATION_SETTLE_SECONDS",
         12,
     ),
+}
+# Settings removed in favour of owners: and always-on organization behaviour.
+REMOVED = {
+    "organizationAccessDesignations": "organization_access_designations",
+    "organizationGroupAdmins": "organization_group_admins",
+    "organizationCleanupEnabled": "organization_cleanup_enabled",
+    "hierarchicalBudgetsEnabled": "hierarchical_budgets_enabled",
+    "hierarchicalBudgetsEnforced": "hierarchical_budgets_enforced",
 }
 
 
@@ -84,15 +67,10 @@ class FeatureConfiguration(unittest.TestCase):
 
     def test_explicit_mappings_and_limits_survive_helm_rendering(self):
         config = {
-            "organizationAccessDesignations": {"alice": ["engineering", "platform"]},
-            "organizationGroupAdmins": {"engineering": ["alice", "bob"]},
-            "organizationCleanupEnabled": True,
             "organizationSyncIntervalSeconds": 60,
             "analyticsEnabled": False,
             "analyticsRetentionDays": 366,
             "analyticsBatchConcurrency": 20,
-            "hierarchicalBudgetsEnabled": True,
-            "hierarchicalBudgetsEnforced": True,
             "keyRotationSettleSeconds": 30,
         }
         with tempfile.TemporaryDirectory() as directory:
@@ -122,15 +100,10 @@ class FeatureConfiguration(unittest.TestCase):
             ("analyticsBatchConcurrency", 0),
             ("analyticsBatchConcurrency", 21),
             ("analyticsEnabled", "true"),
-            ("organizationCleanupEnabled", "false"),
             ("organizationSyncIntervalSeconds", 59),
             ("organizationSyncIntervalSeconds", 86401),
-            ("hierarchicalBudgetsEnabled", "true"),
-            ("hierarchicalBudgetsEnforced", "true"),
             ("keyRotationSettleSeconds", -1),
             ("keyRotationSettleSeconds", 121),
-            ("organizationAccessDesignations", {"alice": "engineering"}),
-            ("organizationGroupAdmins", {"engineering": [1]}),
         ]
         with tempfile.TemporaryDirectory() as directory:
             values = Path(directory) / "values.json"
@@ -152,6 +125,32 @@ class FeatureConfiguration(unittest.TestCase):
                     )
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("schema", result.stderr.lower())
+
+    def test_removed_settings_refuse_to_render(self):
+        docker = yaml.safe_load(
+            (ROOT / "deploy/docker-compose/config.yaml").read_text()
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            values = Path(directory) / "values.json"
+            for name, docker_name in REMOVED.items():
+                with self.subTest(field=name):
+                    self.assertNotIn(docker_name, docker)
+                    values.write_text(json.dumps({"config": {name: False}}))
+                    result = subprocess.run(
+                        [
+                            "helm",
+                            "template",
+                            "litegate",
+                            str(ROOT / "deploy/helm/litegate"),
+                            "-f",
+                            str(values),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"config.{name} was removed", result.stderr)
 
     def test_configuration_change_rolls_pod(self):
         def checksum(docs):

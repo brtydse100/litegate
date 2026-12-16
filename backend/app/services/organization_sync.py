@@ -12,7 +12,7 @@ from app.config import settings
 from app.organization import MembershipConflict, OrganizationNode
 from app.services import audit, budget_enforcement, key_cleanup, key_spend, litellm, organization_key_policy as key_policy
 from app.services import budget_key_guards, budget_pass, key_rotation_freeze
-from app.services import organization_client as upstream, organization_store as store
+from app.services import organization_client as upstream, organization_messages as messages, organization_store as store
 from app.services import organization_discovery as discovery  # noqa: F401 - used by organization_reconcile and tests
 
 _logger = logging.getLogger(__name__)
@@ -42,6 +42,10 @@ def resolve_identity(identity: dict) -> OrganizationNode | None:
     return budget_enforcement.allowance(node, identity["user_id"]) if node else node
 
 
+def unmapped(identity: dict) -> str:
+    return messages.mapping_removed(identity["user_id"], identity["email"], identity["groups"])
+
+
 def policy(node: OrganizationNode) -> dict:
     return {"node_id": node.id, "per_user": node.per_user, "duration": node.duration}
 
@@ -63,7 +67,7 @@ async def record_identity(user_id: str, email: str, source: str, groups: list[st
             # by the immediate synchronization below.
             await budget_enforcement.refresh_async()
             if node is None and previous:
-                raise HTTPException(status_code=403, detail="Your managed organization mapping was removed; contact an administrator")
+                raise HTTPException(status_code=403, detail=messages.mapping_removed(user_id, email, groups))
         except HTTPException as exc:
             await asyncio.to_thread(store.remember, user_id, email, source, groups)
             await asyncio.to_thread(store.failed, user_id, str(exc.detail))
@@ -122,7 +126,7 @@ async def synchronize(identity: dict) -> OrganizationNode:
     try:
         node = resolve_identity(identity)
         if node is None:
-            raise HTTPException(status_code=403, detail="Your organization mapping is no longer valid")
+            raise HTTPException(status_code=403, detail=unmapped(identity))
         return await sync_identity(identity, await sync_root(node))
     except HTTPException as exc:
         await asyncio.to_thread(store.failed, identity["user_id"], str(exc.detail))
@@ -135,13 +139,13 @@ async def sync_identity(identity: dict, info: dict, *, defer_finalization: bool 
     await budget_enforcement.observe(identity["user_id"], existing)
     node = resolve_identity(identity)
     if node is None:
-        raise HTTPException(status_code=409, detail="Organization mapping was removed; review the user's keys before changing membership")
+        raise HTTPException(status_code=409, detail=unmapped(identity))
     ancestor_teams = {
         ancestor.team_id for ancestor in settings.organization_hierarchy.nodes.values() if node.path[: len(ancestor.path)] == ancestor.path
     }
     if len(existing) > 500:
         raise HTTPException(status_code=409, detail="User has more than the safe migration limit of 500 keys")
-    await key_policy.guard_ancestor_restrictions(node, identity["user_id"], existing)
+    moves = await key_policy.guard_ancestor_restrictions(node, identity["user_id"], existing)
     await asyncio.to_thread(store.bind_team, identity["user_id"], node.team_id)
     for ancestor in settings.organization_hierarchy.nodes.values():
         if ancestor.team_id in ancestor_teams:
@@ -150,6 +154,7 @@ async def sync_identity(identity: dict, info: dict, *, defer_finalization: bool 
                 await litellm.add_team_member(ancestor.team_id, identity["user_id"])
     for key in existing:
         await key_policy.apply_key(node, key)
+    await key_policy.record_moves(identity["user_id"], node, moves)
     if not defer_finalization:
         await finalize_identity(identity, node, existing)
     return node
@@ -186,9 +191,8 @@ async def prepare_user(user_id: str, email: str) -> OrganizationNode | None:
         await asyncio.to_thread(store.remember, user_id, email, "explicit", [])
         identity = await asyncio.to_thread(store.get, user_id)
     await budget_enforcement.refresh_async()
-    node = resolve_identity(identity)
-    if node is None:
-        raise HTTPException(status_code=403, detail="Your organization mapping is no longer valid")
+    if resolve_identity(identity) is None:
+        raise HTTPException(status_code=403, detail=unmapped(identity))
     return await synchronize(identity)
 
 
@@ -309,10 +313,9 @@ async def reconcile() -> None:
 async def reconciliation_attempt() -> bool:
     try:
         await reconcile()
-        if settings.organization_cleanup_enabled:
-            from app.services import organization_retirement
+        from app.services import organization_retirement
 
-            await organization_retirement.retire_removed_teams()
+        await organization_retirement.retire_removed_teams()
         return True
     except Exception:
         _logger.exception("Organization synchronization failed")

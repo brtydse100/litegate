@@ -28,7 +28,6 @@ class FakeLiteLLM:
 
 @pytest.fixture
 def litellm_keys(monkeypatch):
-    monkeypatch.setattr(settings, "hierarchical_budgets_enforced", True)
     monkeypatch.setattr(
         settings,
         "organization_hierarchy",

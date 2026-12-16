@@ -29,9 +29,11 @@ class OrganizationMember(BaseModel):
     litellmTeamId: str | None = Field(default=None, min_length=1, max_length=128)
     ssoGroups: list[str] = Field(default_factory=list, max_length=200)
     userIds: list[str] = Field(default_factory=list, max_length=200)
+    # Organization owners: user IDs or emails that also sit on a leaf team.
+    owners: list[str] = Field(default_factory=list, max_length=200)
     budget: OrganizationBudget = Field(default_factory=OrganizationBudget)
 
-    @field_validator("ssoGroups", "userIds")
+    @field_validator("ssoGroups", "userIds", "owners")
     @classmethod
     def clean_matches(cls, values: list[str]) -> list[str]:
         if any(not value.strip() or len(value.strip()) > 256 for value in values):
@@ -65,7 +67,25 @@ class OrganizationNode:
 
 
 class MembershipConflict(ValueError):
-    pass
+    """Names the conflicting team paths and the entries that matched them."""
+
+    def __init__(self, paths: list[tuple[str, ...]] | None = None, entries: list[str] | None = None):
+        self.paths = [list(path) for path in dict.fromkeys(paths or [])]
+        self.entries = list(dict.fromkeys(entries or []))[:6]
+        message = "Organization mappings conflict; each user must belong to one organizational path"
+        if self.paths:
+            teams = " and ".join(" / ".join(path) for path in self.paths[:4])
+            matched = f" by {', '.join(self.entries)}" if self.entries else ""
+            message += (
+                f". This account is matched{matched}, which point to {teams}. "
+                "An administrator should remove one of these entries from organizationHierarchy so they lead to one team"
+            )
+        super().__init__(message)
+
+
+def _person_key(value: str) -> str:
+    """Emails match case-insensitively; other user IDs match exactly."""
+    return value.casefold() if "@" in value else value
 
 
 class OrganizationHierarchy(BaseModel):
@@ -127,37 +147,52 @@ class OrganizationHierarchy(BaseModel):
 
     @model_validator(mode="after")
     def validate_tree(self):
+        leaf_people: set[str] = set()
+        for node in self.nodes.values():
+            if node.id in self.parent_ids:
+                if node.member.userIds or node.member.ssoGroups:
+                    raise ValueError(
+                        f"Organization group {'/'.join(node.path)} has sub-teams, so it cannot have userIds or ssoGroups; "
+                        "put people in a team without sub-teams"
+                    )
+            else:
+                leaf_people.update(_person_key(value) for value in node.member.userIds)
+        for node in self.nodes.values():
+            for owner in node.member.owners:
+                if _person_key(owner) not in leaf_people:
+                    raise ValueError(f"Owner {owner} of {'/'.join(node.path)} must be listed in userIds of a team without sub-teams")
         # Also reject a single mapping that could never resolve to one path.
         matches: dict[tuple[str, str], list[OrganizationNode]] = {}
         for node in self.nodes.values():
-            for kind, values in (("group", node.member.ssoGroups), ("user", node.member.userIds)):
+            for kind, values in (("ssoGroups", node.member.ssoGroups), ("userIds", node.member.userIds)):
                 for value in values:
-                    matches.setdefault((kind, value.casefold() if kind == "group" or "@" in value else value), []).append(node)
-        for nodes in matches.values():
-            self._compatible(nodes)
+                    matches.setdefault((kind, value.casefold() if kind == "ssoGroups" else _person_key(value)), []).append(node)
+        for (kind, value), nodes in matches.items():
+            self._compatible([(node, [f'{kind} "{value}"']) for node in nodes])
         return self
 
     @staticmethod
-    def _compatible(matches: list[OrganizationNode]) -> OrganizationNode | None:
+    def _compatible(matches: list[tuple[OrganizationNode, list[str]]]) -> OrganizationNode | None:
+        """Matched groups, each with the userIds/ssoGroups entries that matched it."""
         if not matches:
             return None
-        deepest = max(matches, key=lambda node: node.level)
-        if any(deepest.path[: len(node.path)] != node.path for node in matches):
-            raise MembershipConflict("Organization mappings conflict; each user must belong to one organizational path")
+        deepest = max((node for node, _ in matches), key=lambda node: node.level)
+        if any(deepest.path[: len(node.path)] != node.path for node, _ in matches):
+            raise MembershipConflict([node.path for node, _ in matches], [entry for _, entries in matches for entry in entries])
         return deepest
 
     def resolve(self, user_id: str, groups: list[str], *, email: str = "", source: str = "") -> OrganizationNode | None:
         claimed = {group.strip().casefold() for group in groups}
         email = email.strip().casefold() if source in {"sso", "configured_email"} else ""
-        return self._compatible(
-            [
-                node
-                for node in self.nodes.values()
-                if user_id in node.member.userIds
-                or (email and any("@" in value and value.casefold() == email for value in node.member.userIds))
-                or claimed.intersection(group.casefold() for group in node.member.ssoGroups)
+        matches: list[tuple[OrganizationNode, list[str]]] = []
+        for node in self.nodes.values():
+            entries = [
+                f'userIds "{value}"' for value in node.member.userIds if value == user_id or (email and "@" in value and value.casefold() == email)
             ]
-        )
+            entries += [f'ssoGroups "{group}"' for group in node.member.ssoGroups if group.casefold() in claimed]
+            if entries:
+                matches.append((node, entries))
+        return self._compatible(matches)
 
     @cached_property
     def parent_ids(self) -> frozenset[str]:
