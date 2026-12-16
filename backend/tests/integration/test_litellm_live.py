@@ -152,7 +152,7 @@ async def test_managed_allowance_updates_preserve_windows_and_rotation_carries_s
         assert rotated["max_budget"] == 100
         assert rotated["spend"] == 12
         assert {field: rotated.get(field) for field in controls} == controls
-        assert 0 <= (datetime.fromisoformat(expiration) - datetime.fromisoformat(rotated["expires"])).total_seconds() < 2
+        assert 0 <= (datetime.fromisoformat(expiration) - datetime.fromisoformat(rotated["expires"])).total_seconds() <= 60
         keys.pop(0)
         replacement = await organization_sync.rotate_key(user_id, "", team_id, key_alias=f"rotated-{suffix}")
         keys[:] = [replacement["key"]]

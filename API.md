@@ -391,7 +391,8 @@ Preservation includes MCP/tag rate limits, policies and prompts. Administrator
 key updates and deletions share rotation's owner lock and recheck live ownership;
 updates targeting an already replaced key return a conflict for that item.
 Rotation rejects detected changes to the source policy before revoking it and
-returns the verified replacement expiration. Keys with additional budget windows
+returns the verified replacement expiration, which is up to a minute earlier
+than the source key's and never later. Keys with additional budget windows
 also require administrator-assisted rotation to retain their usage counters.
 
 To use the key's budget as its owner's individual allowance, explicitly include

@@ -104,6 +104,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   any of them is still set; delete them from `config.yaml`, the environment and
   Helm values.
 
+### Fixed
+
+- Replacing a key that has an expiry date works when LiteLLM's clock differs by
+  up to half a minute from LiteGate's. The new key expires up to a minute earlier
+  than the old one, never later.
+
 ## [2.23.2] - 2026-11-25
 
 ### Security
