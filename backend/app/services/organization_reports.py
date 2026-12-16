@@ -168,24 +168,7 @@ async def overview(scope: OrganizationScope = GLOBAL_SCOPE) -> dict:
             "spend": sum(item["spend"] for item in statuses) if all(item["spend"] is not None for item in statuses) else None,
             "error": next((item["error"] for item in statuses if item["error"]), None),
         }
-        groups.append(
-            {
-                "id": node.id,
-                "name": node.member.name,
-                "level": node.level,
-                "path": list(node.path),
-                "parent_id": node.parent_id,
-                "team_id": node.team_id,
-                "members": counts[node.path],
-                "per_user": node.per_user,
-                "duration": node.duration,
-                "budget_source": node.budget_source,
-                "group_total": node.member.budget.groupTotal,
-                "group_spend": status["spend"],
-                "sync_error": status["error"],
-                **scope.metadata(node),
-            }
-        )
+        groups.append({**node_metadata(node, counts, scope), "group_spend": status["spend"], "sync_error": status["error"]})
     return {
         "enabled": bool(tree.levels),
         "levels": scope.levels(),
