@@ -18,7 +18,7 @@ docker compose -p litegate-sso-test \
   -f deploy/docker-compose/docker-compose.sso.yml up -d
 ```
 
-The override pins LiteLLM 1.109.1 by digest on port 4001. It supplies a synthetic
+The override pins LiteLLM 1.113.5 by digest on port 4001. It supplies a synthetic
 mock model and the public integration master key; no inference provider is used.
 Keycloak 26.8.2 is pinned by digest on port 8082. Wait for its realm discovery URL
 to return 200:

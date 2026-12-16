@@ -1,6 +1,6 @@
 """Pinned native-budget evidence; this fixture is deliberately not strict mode.
 
-Run against the dedicated 1.109.1 mock-provider Compose fixture with
+Run against the dedicated 1.113.5 mock-provider Compose fixture with
 RUN_LITELLM_BUDGET_INTEGRATION=1. This records native management/read-time
 contracts and the default request-cost overshoot that blocks activation.
 """

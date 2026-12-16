@@ -234,6 +234,6 @@ can report per-user failures even when the application becomes ready.
 ## Real Keycloak integration
 
 The [local SSO harness](testing-sso.md) uses actual authorization-code callbacks
-with Keycloak and LiteLLM 1.109.1 without patched license checks. It exercises
+with Keycloak and LiteLLM 1.113.5 without patched license checks. It exercises
 positive and negative delegated access through LiteGate-managed group roles,
 no-key discovery, email copy, credential persistence/transfer and owner isolation.
