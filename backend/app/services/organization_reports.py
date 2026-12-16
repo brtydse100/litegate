@@ -8,13 +8,15 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.services import litellm, litellm_snapshot, organization_client as upstream, organization_discovery as discovery
-from app.services import organization_members as members, organization_messages as messages
+from app.services import organization_bindings, organization_members as members, organization_messages as messages
+from app.services import organization_retirement as retirement
 from app.services.organization_access import GLOBAL_SCOPE, OrganizationScope
 
 _usage_cache: dict[tuple, tuple[float, list[dict]]] = {}
 # Team status on the overview, reused for a minute; failures are not kept.
 _status_cache: dict[str, tuple[float, dict]] = {}
 USAGE_TEAM_BATCH = 50
+NOT_CREATED = {"spend": 0.0, "error": None}  # LiteGate creates a team when someone joins the group.
 
 
 async def identities(scope: OrganizationScope = GLOBAL_SCOPE) -> tuple[list[tuple[dict, object]], list[dict]]:
@@ -93,6 +95,7 @@ async def children(parent_id: str | None, scope: OrganizationScope = GLOBAL_SCOP
         ],
         "total_users": len(records),
         "issues": errors,
+        "team_issues": organization_bindings.issues() if scope.global_admin else [],
     }
 
 
@@ -107,6 +110,8 @@ async def group_detail(node_id: str, scope: OrganizationScope = GLOBAL_SCOPE) ->
         if team.get("max_budget") is not None or team.get("budget_duration") != node.duration:
             result["sync_error"] = "LiteLLM's team policy migration is pending"
     except HTTPException as exc:
+        if await retirement.missing(node.team_id):
+            return {**result, "group_spend": NOT_CREATED["spend"]}
         result["sync_error"] = str(exc.detail) if scope.global_admin else "Could not read group status"
     return result
 
@@ -115,10 +120,10 @@ async def overview(scope: OrganizationScope = GLOBAL_SCOPE) -> dict:
     tree = settings.organization_hierarchy
     records, errors = await identities(scope)
     visible = [node for node in tree.nodes.values() if scope.allows(node)]
+    counts = members.member_counts(records)
     semaphore = asyncio.Semaphore(5)
-    # One bulk team listing replaces a /team/info request per group. Teams it
-    # omits, or listings without every field the status compares, fall back to
-    # team info so a sparse listing never reports a false policy mismatch.
+    # One bulk team listing replaces a /team/info request per group. Populated teams
+    # it omits and entries without every compared field fall back to team info.
     try:
         listed = await litellm_snapshot.teams.get() if visible else {}
     except HTTPException:
@@ -136,6 +141,8 @@ async def overview(scope: OrganizationScope = GLOBAL_SCOPE) -> dict:
         team = listed.get(root.team_id)
         if team is not None and all(field in team for field in ("spend", "max_budget", "budget_duration")):
             return root.team_id, team_status(root, team)
+        if listed and team is None and not counts[root.path]:
+            return root.team_id, NOT_CREATED
         cached = _status_cache.get(root.team_id)
         if cached and monotonic() - cached[0] < 60:
             return root.team_id, cached[1]
@@ -148,10 +155,11 @@ async def overview(scope: OrganizationScope = GLOBAL_SCOPE) -> dict:
                 _status_cache[root.team_id] = (monotonic(), status)
                 return root.team_id, status
             except HTTPException as exc:
+                if await retirement.missing(root.team_id):
+                    return root.team_id, NOT_CREATED
                 return root.team_id, {"spend": None, "error": str(exc.detail) if scope.global_admin else "Could not read group status"}
 
     roots = dict(await asyncio.gather(*(root_status(node) for node in visible)))
-    counts = members.member_counts(records)
     groups = []
     for node in visible:
         statuses = [roots[descendant.team_id] for descendant in visible if within(descendant, node)]
@@ -183,6 +191,7 @@ async def overview(scope: OrganizationScope = GLOBAL_SCOPE) -> dict:
         "groups": groups,
         "total_users": len(records),
         "issues": errors,
+        "team_issues": organization_bindings.issues() if scope.global_admin else [],
     }
 
 
@@ -321,7 +330,7 @@ async def usage(node_id: str | list[str] | None, start: date, end: date, scope: 
     selected = [(identity, node) for identity, node in records if within_any(node, ancestors)]
     if len(selected) > 5000:
         raise HTTPException(status_code=422, detail="Select a smaller group; one report supports at most 5000 users")
-    teams = sorted({node.team_id for node in settings.organization_hierarchy.nodes.values()})
+    teams = settings.organization_hierarchy.usage_team_ids
     batches = [tuple(teams[index : index + USAGE_TEAM_BATCH]) for index in range(0, len(teams), USAGE_TEAM_BATCH)]
     semaphore = asyncio.Semaphore(4)
 

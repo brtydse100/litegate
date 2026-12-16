@@ -388,6 +388,7 @@ async function mockResponse(request: Request): Promise<Response> {
               levels: overview.levels.slice(owned.level),
               groups: overview.groups.filter(inOwnedScope).map(scoped),
               total_users: organizationUsers([owned.id], 1).total,
+              team_issues: [],
             }
           : overview,
       );
@@ -405,6 +406,7 @@ async function mockResponse(request: Request): Promise<Response> {
           .filter((group) => (parent ? true : group.id === owned.id))
           .map(scoped),
         total_users: organizationUsers([owned.id], 1).total,
+        team_issues: [],
       });
     }
     if (path.startsWith("/api/v1/organization/groups/")) {

@@ -107,15 +107,20 @@ cannot use these capabilities. See [configuration](docs/governance-and-analytics
 
 - `GET /api/v1/organization/children?parent=<id>`: lightweight direct-child
   metadata. Omit `parent` for roots. Returns `enabled`, `levels`, `groups`,
-  `total_users` and `issues`; groups include `has_children` and configured
+  `total_users`, `issues` and `team_issues`; groups include `has_children` and configured
   allowance/membership metadata, with no live spend or descendant LiteLLM reads.
+  `team_issues` lists LiteLLM teams an administrator must review as
+  `{team_id, name, error}` and is always empty for owners. A group's `team_id`
+  is `null` for owners of a group below the first level, because the ID spells
+  out the full path.
 - `GET /api/v1/organization/groups/{id}`: the selected group's metadata and
   current team spend/status. Reads only that team's live details; returns
   `has_children` and `spend_scope: "team"`. `group_spend` here is that team's own
   spend, not a descendant aggregate. Upstream failures appear as that group's
   `sync_error` and unavailable spend so other branches remain navigable.
 - `GET /api/v1/organization`: configured levels/groups, effective allowances,
-  aggregate team/descendant cycle spend, tracking targets, member counts, and synchronization issues. When disabled,
+  aggregate team/descendant cycle spend, tracking targets, member counts, synchronization issues and
+  `team_issues`. A group whose LiteLLM team does not exist yet has zero spend and no `sync_error`. When disabled,
   returns `enabled: false`.
 - `GET /api/v1/organization/users?node=<id>&page=1&page_size=25`: paginated users,
   current paths, per-key allowances, and key spend. Page size is at most 100.

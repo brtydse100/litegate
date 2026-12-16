@@ -63,7 +63,7 @@ def test_closest_budget_wins_and_multiple_matches_resolve_one_path():
     assert node.path == ("Engineering", "Digital", "squad1")
     assert node.per_user == 100
     assert node.duration == "30d"
-    assert node.team_id == f"litegate-org-{node.id}"
+    assert node.team_id == "litegate-engineering-digital-squad1"
     assert tree.roots[0].member.budget.groupTotal == 5000
     assert tree.resolve("local:alice", []).per_user == 50
 

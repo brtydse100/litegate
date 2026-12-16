@@ -13,6 +13,7 @@ from app.organization import MembershipConflict, OrganizationNode
 from app.services import audit, budget_enforcement, key_cleanup, key_spend, litellm, organization_key_policy as key_policy
 from app.services import budget_key_guards, budget_pass, key_rotation_freeze
 from app.services import organization_client as upstream, organization_messages as messages, organization_store as store
+from app.services import organization_teams
 from app.services import organization_discovery as discovery  # noqa: F401 - used by organization_reconcile and tests
 
 _logger = logging.getLogger(__name__)
@@ -146,6 +147,8 @@ async def sync_identity(identity: dict, info: dict, *, defer_finalization: bool 
     if len(existing) > 500:
         raise HTTPException(status_code=409, detail="User has more than the safe migration limit of 500 keys")
     moves = await key_policy.guard_ancestor_restrictions(node, identity["user_id"], existing)
+    earlier = {team for team in (identity.get("team_id"), *(key.get("team_id") for key in existing)) if team}
+    await organization_teams.carry_member_limits(node, identity["user_id"], earlier)
     await asyncio.to_thread(store.bind_team, identity["user_id"], node.team_id)
     for ancestor in settings.organization_hierarchy.nodes.values():
         if ancestor.team_id in ancestor_teams:

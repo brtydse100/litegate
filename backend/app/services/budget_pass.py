@@ -171,7 +171,7 @@ def _groups_for(user_id: str, identities: list[dict], current_keys: list[dict]) 
     previous = enforcement.membership(user_id)
     if previous:
         groups.add(previous)
-    groups.update(item.id for item in tree.nodes.values() if item.team_id in teams)
+    groups.update(tree.team_nodes[team].id for team in teams if team in tree.team_nodes)
     return groups
 
 

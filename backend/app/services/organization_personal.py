@@ -23,7 +23,7 @@ async def personal_policy(user: CurrentUser, keys: list[dict] | None = None) -> 
     team_id = team_id or (identity.get("team_id") if identity else None) or (node.team_id if node else None)
     if team_id is None:
         return None
-    root = next((root for root in settings.organization_hierarchy.nodes.values() if root.team_id == team_id), None)
+    root = settings.organization_hierarchy.team_nodes.get(team_id)
     valid = node is not None and node.team_id == team_id
     result = {
         "path": list(node.path) if valid else list(root.path) if root else [],
@@ -38,6 +38,8 @@ async def personal_policy(user: CurrentUser, keys: list[dict] | None = None) -> 
         # Missing context, e.g. a new database after a restart without persistence:
         # group claims only arrive at sign-in. Nothing was removed.
         result["notice"] = "Sign out and sign in again to restore your organization details. Your key keeps working meanwhile."
+    elif node is not None and root is not None and root.id == node.id and not valid:
+        result["notice"] = "LiteGate is updating your group's LiteLLM team. Your key keeps working and follows automatically."
     elif node is not None and not valid:
         # Moved: the key follows on the next synchronization pass.
         result["path"] = list(node.path)

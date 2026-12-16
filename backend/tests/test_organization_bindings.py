@@ -1,15 +1,15 @@
-"""Restructured groups reuse their existing LiteLLM team by name, never a duplicate."""
+"""Same-named LiteLLM teams are never adopted; teams earlier versions used stay recognized."""
 
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
 
 from app.config import settings
 from app.organization import OrganizationHierarchy
-from app.services import litellm, litellm_snapshot, local_users, organization_limits, organization_retirement
+from app.services import litellm, local_users, organization_limits, organization_reports, organization_retirement
 from app.services import organization_bindings as bindings
 from app.services import organization_client as upstream
+from app.services.organization_access import OrganizationScope
 
 
 def tree(children: dict[str, list[str]]) -> OrganizationHierarchy:
@@ -29,152 +29,67 @@ def audits(action: str) -> list[str]:
         return [row[0] for row in db.execute("SELECT details_json FROM audit_events WHERE action=? ORDER BY id", (action,))]
 
 
-@pytest.fixture
-def unresolved(monkeypatch):
-    monkeypatch.setattr(bindings, "_resolved", False)
-
-    def listing(teams: dict[str, str]):
-        monkeypatch.setattr(
-            litellm_snapshot, "load_teams", AsyncMock(return_value={team: {"team_id": team, "team_alias": alias} for team, alias in teams.items()})
-        )
-
-    return listing
+def adopt(group, team_id: str) -> None:
+    """What version 2.23 stored when it reused a team by name."""
+    with local_users.connect() as db:
+        db.execute("INSERT INTO organization_team_bindings VALUES (?, ?, ?, '[]', '2026-01-01')", (group.id, team_id, group.member.name))
 
 
 @pytest.mark.asyncio
-async def test_moved_group_reuses_its_team_instead_of_creating_a_duplicate(monkeypatch, unresolved):
-    before = tree({"Eng": ["B", "C"], "Ops": []})
-    old_team = node(before, "B").team_id
-    after = tree({"Eng": ["C"], "Ops": ["B"]})
-    monkeypatch.setattr(settings, "organization_hierarchy", after)
-    unresolved({"eng": "Eng", "ops": "Ops", old_team: "B", node(after, "C").team_id: "C"})
-
-    await bindings.ensure()
-
-    assert settings.organization_hierarchy.nodes[node(after, "B").id].team_id == old_team
-    assert bindings.rows() == {node(after, "B").id: old_team}
-    assert len(audits("organization.team_adopted")) == 1
-    # A sign-in that reaches team creation now syncs the adopted team instead.
-    monkeypatch.setattr(litellm, "get_team", AsyncMock(side_effect=lambda team_id: None if team_id != old_team else {"team_id": old_team}))
-    create = AsyncMock()
-    monkeypatch.setattr(litellm, "create_team", create)
-    monkeypatch.setattr(upstream, "team_info", AsyncMock(return_value={"team_info": {}}))
-    await upstream.sync_root(node(after, "B"))
-    create.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("children", "extra", "reason"),
-    [
-        ({"Eng": ["B"], "Ops": []}, {"x1": "B", "x2": "B"}, "ambiguous_alias"),
-        ({"B": ["B"], "Ops": []}, {"x1": "B"}, "duplicate_group_name"),
-    ],
-)
-async def test_ambiguous_names_create_a_new_team_and_audit_why(monkeypatch, unresolved, children, extra, reason):
-    hierarchy = tree(children)
-    monkeypatch.setattr(settings, "organization_hierarchy", hierarchy)
-    unresolved({"eng": "Eng", "ops": "Ops", "b": "B-root", **extra})
-
-    await bindings.ensure()
-    await bindings.ensure()  # Resolved once; repeated passes do not repeat audits.
-
-    assert bindings.rows() == {}
-    child = next(item for item in hierarchy.nodes.values() if item.member.name == "B" and item.parent_id)
-    assert settings.organization_hierarchy.nodes[child.id].team_id.startswith("litegate-org-")
-    assert len(audits("organization.team_adoption_skipped")) == 1
-    assert reason in audits("organization.team_adoption_skipped")[0]
-
-
-@pytest.mark.asyncio
-async def test_team_already_used_by_configuration_is_never_adopted(monkeypatch, unresolved):
+async def test_unmanaged_same_named_team_is_left_alone_and_shown_to_administrators_only(monkeypatch):
     hierarchy = tree({"Eng": ["B"], "Ops": []})
     monkeypatch.setattr(settings, "organization_hierarchy", hierarchy)
-    monkeypatch.setattr(settings, "sso_default_team_id", "shared")
-    unresolved({"eng": "Eng", "ops": "Ops", "shared": "B"})
+    derived = f"litegate-org-{node(hierarchy, 'B').id}"
+    listed = {"eng": "Eng", "manual": "B", "manual-ops": "Ops", derived: "B"}
+    monkeypatch.setattr(
+        bindings.litellm_snapshot,
+        "load_teams",
+        AsyncMock(return_value={team: {"team_id": team, "team_alias": alias} for team, alias in listed.items()}),
+    )
 
-    await bindings.ensure()
+    await bindings.inspect()
+    await bindings.inspect()  # Repeated passes do not repeat the audit.
 
+    assert settings.organization_hierarchy.nodes[node(hierarchy, "B").id].team_id == "litegate-eng-b"
     assert bindings.rows() == {}
-    assert "already_bound" in audits("organization.team_adoption_skipped")[0]
+    # A team derived from the group's path is claimed even without a creation record.
+    assert organization_retirement.owned_teams() == [derived]
+    issues = (await organization_reports.children(None))["team_issues"]
+    assert [issue["team_id"] for issue in issues] == ["manual"]
+    assert "litellmTeamId" in issues[0]["error"]
+    assert len(audits("organization.same_named_team")) == 1
+    owner = OrganizationScope(roots=(node(hierarchy, "Eng").id,))
+    assert (await organization_reports.children(None, owner))["team_issues"] == []
 
 
 @pytest.mark.asyncio
-async def test_explicit_team_id_wins_and_existing_computed_team_is_kept(monkeypatch, unresolved):
-    hierarchy = tree({"Eng": ["B", "C"], "Ops": []})
-    monkeypatch.setattr(settings, "organization_hierarchy", hierarchy)
-    unresolved({"eng": "Eng", "ops": "Ops", node(hierarchy, "B").team_id: "B", "other": "C", "dup": "Eng"})
-
-    await bindings.ensure()
-
-    # B's own team exists; Eng has an explicit ID; only C adopts.
-    assert bindings.rows() == {node(hierarchy, "C").id: "other"}
-
-
-@pytest.mark.asyncio
-async def test_adoption_survives_restart_and_per_user_limit_overrides(monkeypatch, unresolved):
+async def test_earlier_adoptions_stay_recognized_after_restart_and_limit_overrides(monkeypatch):
     hierarchy = tree({"Eng": ["B"], "Ops": []})
-    monkeypatch.setattr(settings, "organization_hierarchy", hierarchy)
-    unresolved({"eng": "Eng", "ops": "Ops", "old-b": "B"})
-    await bindings.ensure()
-
-    monkeypatch.setattr(settings, "organization_hierarchy", hierarchy)  # A restart reloads configuration.
-    bindings.load()
     b = node(hierarchy, "B")
-    assert settings.organization_hierarchy.nodes[b.id].team_id == "old-b"
-    organization_limits.save(b.id, 1_000_000)
-    assert settings.organization_hierarchy.nodes[b.id].team_id == "old-b"
-    assert settings.organization_hierarchy.nodes[b.id].per_user == 1
-
-
-@pytest.mark.asyncio
-async def test_no_team_is_created_while_existing_teams_cannot_be_checked(monkeypatch, unresolved):
-    hierarchy = tree({"Eng": ["B"], "Ops": []})
+    adopt(b, "old-b")
     monkeypatch.setattr(settings, "organization_hierarchy", hierarchy)
-    monkeypatch.setattr(litellm_snapshot, "load_teams", AsyncMock(side_effect=HTTPException(status_code=502, detail="down")))
-    monkeypatch.setattr(litellm, "get_team", AsyncMock(return_value=None))
-    create = AsyncMock()
-    monkeypatch.setattr(litellm, "create_team", create)
+    bindings.load()
+    organization_limits.save(b.id, 1_000_000)
 
-    with pytest.raises(HTTPException) as error:
-        await upstream.sync_root(node(hierarchy, "B"))
-
-    assert error.value.status_code == 503
-    create.assert_not_awaited()
-    assert not bindings.resolved()
+    current = settings.organization_hierarchy
+    assert current.nodes[b.id].team_id == "litegate-eng-b"
+    assert current.nodes[b.id].per_user == 1
+    assert current.is_managed_team("old-b") and current.is_managed_team(f"litegate-org-{b.id}")
+    assert current.team_nodes["old-b"].id == b.id
+    assert "old-b" in current.usage_team_ids
 
 
-@pytest.mark.asyncio
-async def test_merged_group_members_leave_the_removed_team_before_it_is_deleted(monkeypatch, unresolved):
-    """Teams A, B and C; C is deleted and its people move to B."""
-    from app.services import organization_store as store
+def test_adopted_teams_become_managed_when_the_database_is_upgraded(tmp_path, monkeypatch):
+    from app.services import database
 
-    before = tree({"Org": ["A", "B", "C"]})
-    c_team = node(before, "C").team_id
-    after = tree({"Org": ["A", "B"]})
-    monkeypatch.setattr(settings, "organization_hierarchy", after)
-    unresolved({"org": "Org", node(after, "A").team_id: "A", node(after, "B").team_id: "B", c_team: "C"})
-    await bindings.ensure()
-    organization_retirement.mark_created(c_team)
-    store.remember("carol", "carol@example.com", "explicit", [])
-    store.synced("carol", node(after, "B").team_id, {})
-
-    members = [{"user_id": "carol"}]
-
-    async def team_info(team_id):
-        return {"team_info": {"team_id": team_id, "members_with_roles": list(members)}, "team_memberships": [], "keys": [], "total_keys": 0}
-
-    async def remove(team_id, user_id):
-        members.remove({"user_id": user_id})
-
-    monkeypatch.setattr(upstream, "team_info", team_info)
-    monkeypatch.setattr(litellm, "remove_team_member", AsyncMock(side_effect=remove))
-    monkeypatch.setattr(litellm, "delete_team", AsyncMock())
-
-    assert await organization_retirement.retire_removed_teams() == [{"team_id": c_team, "status": "deleted"}]
-    litellm.remove_team_member.assert_awaited_once_with(c_team, "carol")
-    litellm.delete_team.assert_awaited_once_with(c_team)
-    assert len(audits("organization.membership_removed")) == 1
+    monkeypatch.setattr(settings, "local_users_db_path", str(tmp_path / "v2.db"))
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "MIGRATIONS", database.MIGRATIONS[:6])
+        database.initialize()
+        adopt(node(tree({"Eng": ["B"]}), "B"), "old-b")
+    database.initialize()
+    assert organization_retirement.owned_teams() == ["old-b"]
+    assert list(bindings.rows().values()) == ["old-b"]
 
 
 @pytest.mark.asyncio
@@ -189,3 +104,26 @@ async def test_moving_member_leaves_old_managed_team_but_not_other_teams(monkeyp
     await organization_retirement.remove_stale_memberships("dana", c)
 
     litellm.remove_team_member.assert_awaited_once_with(b.team_id, "dana")
+
+
+@pytest.mark.asyncio
+async def test_moved_member_stays_in_the_old_team_while_a_key_is_still_there(monkeypatch):
+    """LiteLLM deletes a removed member's keys in that team."""
+    from app.services import organization_store as store
+
+    hierarchy = tree({"Eng": ["B"], "Ops": []})
+    monkeypatch.setattr(settings, "organization_hierarchy", hierarchy)
+    organization_retirement.mark_managed(["removed"])
+    store.remember("carol", "", "explicit", [])
+    store.synced("carol", "litegate-eng-b", {})
+    info = {"team_info": {"team_id": "removed", "members_with_roles": [{"user_id": "carol"}]}, "team_memberships": [], "keys": []}
+    monkeypatch.setattr(upstream, "team_info", AsyncMock(return_value=info))
+    monkeypatch.setattr(litellm, "list_user_keys", AsyncMock(return_value=[{"token": "k", "team_id": "removed"}]))
+    monkeypatch.setattr(litellm, "remove_team_member", AsyncMock())
+    monkeypatch.setattr(litellm, "delete_team", AsyncMock())
+
+    result = await organization_retirement.retire_removed_teams()
+
+    assert result[0]["reason"] == "members_present"
+    litellm.remove_team_member.assert_not_awaited()
+    litellm.delete_team.assert_not_awaited()

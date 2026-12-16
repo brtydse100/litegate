@@ -227,7 +227,7 @@ async def test_slow_reconciliation_does_not_block_another_user_in_the_same_root(
     store.remember("alice", "alice@example.com", "sso", ["squad1"])
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def provision(node):
+    async def provision(node, *, create=True):
         if node.team_id == settings.organization_hierarchy.resolve("alice", ["squad1"]).team_id:
             entered.set()
             await release.wait()

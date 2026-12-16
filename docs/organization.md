@@ -118,28 +118,74 @@ unique within each level. All labels and names are deployment-defined. Invalid
 parents, conflicting mappings, duplicate names, and invalid budgets are rejected.
 
 Every group has its own distinct LiteLLM team. Roots require `litellmTeamId`;
-children may set one explicitly or use a deterministic `litegate-org-<path hash>`
-ID. LiteGate creates missing teams and preserves existing models and rate limits.
+children may set one explicitly or use the ID LiteGate derives from their path.
 Renaming a group also requires updating its children's `parent` names.
 
-### Restructuring: teams are reused by name
+### LiteLLM team IDs
 
-Moving a child group under another parent changes its generated ID. Before
-creating a team, LiteGate looks for an existing LiteLLM team whose alias equals
-the group's name and reuses it when the match is unambiguous:
+The derived ID is `litegate-<path>`: `Engineering` / `Platform` becomes
+`litegate-engineering-platform`, and `Platform Team` below `Engineering` becomes
+`litegate-engineering-platform-team`. It depends only on the group's own path:
+letters become lower case, accents are dropped, and spaces and punctuation
+become one hyphen. Only when letters or symbols have no A-Z form (such as Hebrew
+or emoji), or the path is very long, is a short hash of the path added so that
+different groups stay apart.
 
-- exactly one LiteLLM team has that alias;
-- exactly one configured group has that name, at any level; and
-- no other group, mapping or setting already uses that team.
+If two groups would get the same ID, for example `Platform Team` and
+`Platform-Team` or names that differ only in upper and lower case, LiteGate does
+not start and names both. Rename one or set its `litellmTeamId`.
 
-The adoption is stored, so later passes and restarts keep the same team, and it
-is audited as `organization.team_adopted`. When a rule fails, LiteGate creates a
-new team as before and audits `organization.team_adoption_skipped` with the
-reason (`ambiguous_alias`, `duplicate_group_name` or `already_bound`). An
-explicit `litellmTeamId` always wins. A renamed group no longer matches its old
-alias, so it gets a new team; set `litellmTeamId` to keep a team across renames.
-If LiteLLM's team list cannot be read, LiteGate does not create teams for
-children without an explicit ID until it can check.
+A renamed or new group can also get the ID of a group that is no longer there.
+If everyone in that LiteLLM team now belongs to the new group, as after a small
+rename, the team is kept with its settings (audited as
+`organization.team_reassigned`). Otherwise nobody joins it: administrators see
+who or what is still in it, and once it is empty LiteGate replaces it with a new
+team without the former group's settings. To keep the team as it is, set
+`litellmTeamId` to its ID.
+
+LiteGate never takes over a team by its name or ID. If LiteLLM has a team with
+the same name as a group, or one with the derived ID that LiteGate did not
+create, it stays untouched and administrators see it under **Needs attention**.
+To use that team for the group, set `litellmTeamId` to its ID.
+
+### Teams exist only while someone needs them
+
+LiteGate creates a group's team, and the teams of the groups above it, when the
+first person mapped to it exists in LiteLLM: at their first sign-in, or when the
+synchronization finds a configured `userIds` entry there. Until then the group
+appears with zero people and spend, and its budgets can be edited as usual.
+
+When a configured group has no people left and its team has no members and no
+keys, LiteGate deletes the team. Its LiteLLM settings (models, limits,
+guardrails and so on) are kept in LiteGate's database and put back, under the
+same ID, when someone joins again. Teams with `litellmTeamId`, and teams other
+settings refer to, are never deleted while they are configured.
+
+### Upgrading from hashed or adopted team IDs
+
+Earlier versions named teams `litegate-org-<hash>` or reused a LiteLLM team by
+name. After the upgrade LiteGate moves each group by itself:
+
+1. It creates the team with the readable ID and copies the earlier team's
+   settings: models, aliases, rate and parallel limits, blocking, guardrails,
+   permissions, other metadata and default member limits.
+2. It reads the new team back. Until every setting is confirmed nobody in the
+   group moves, and administrators see the reason under **Needs attention**.
+   People keep using their keys, but signing in to LiteGate is refused with an
+   explanation until this is resolved.
+3. Each person's own rate limits in the earlier team are copied, then their
+   keys move with their spend.
+4. The earlier team is deleted once it has no members and no keys.
+
+An interrupted move continues on the next pass. The same steps apply when you
+remove `litellmTeamId` from a group. Adding `litellmTeamId` moves people to the
+team you name with the settings it already has.
+
+LiteLLM keeps past team usage under the earlier team ID, so its own team usage
+pages show the history there and the new team starts at zero. LiteGate's
+organization usage report includes both. Key spend and budgets are unaffected.
+Keep a database backup, and do not run the earlier version again afterwards: it
+refuses to start on the upgraded database.
 
 ### Cleaning up after a restructure
 
@@ -154,10 +200,14 @@ A, B and C become A and B, and C's people move to B:
 3. C is deleted when a fresh read shows no members and no keys
    (`organization.team_deleted`).
 
-Teams still in Helm are kept even when empty. Teams that were never part of the
-hierarchy, and teams referenced by other settings
-(SSO default team, key team and group mappings) are never changed. Keys or people LiteGate does not manage keep
-the team for review. Nothing is deleted while no groups are configured. See
+Teams that were never part of the hierarchy, and teams referenced by other
+settings (SSO default team, key team and group mappings) are never changed.
+Nothing is deleted while no groups are configured or LiteLLM cannot be read.
+
+People or keys LiteGate does not know keep a team. Administrators (not owners)
+then see it on the Organization page under **Needs attention**, with who or what
+is left and what to do. LiteLLM deletes a person's keys in a team when you remove
+the person from it, so move keys that are still needed first. See
 [removed group retirement](governance-and-analytics.md#removed-group-retirement).
 
 ### Docker and Compose

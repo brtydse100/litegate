@@ -82,13 +82,15 @@ async def guard_ancestor_restrictions(node: OrganizationNode, user_id: str, keys
     LiteGate does not manage keeps its native controls until an administrator
     reviews them, so its restrictions block the move with the exact settings.
     """
-    from app.services import organization_retirement
+    from app.services import organization_retirement, organization_teams
 
     sources = sorted({key["team_id"] for key in keys if key.get("team_id") and key["team_id"] != node.team_id})
-    managed = {item.team_id for item in settings.organization_hierarchy.nodes.values()}
+    managed = set(settings.organization_hierarchy.team_nodes)
     managed |= await asyncio.to_thread(organization_retirement.managed_team_ids) if sources else set()
     dropped: dict[str, list[str]] = {}
     for team_id in sources:
+        if await asyncio.to_thread(organization_teams.copied_from, node, team_id):
+            continue  # The same group's earlier team: every setting was already copied.
         info = await upstream.team_info(team_id)
         dropped[team_id] = _restrictions(info, user_id)
         if dropped[team_id] and team_id not in managed:

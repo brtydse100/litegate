@@ -115,7 +115,7 @@ def test_failed_migration_rolls_back_tables_rows_and_schema_version(database_pat
 
     def interrupted(db):
         db.execute("CREATE TABLE partial_migration (value TEXT)")
-        db.execute("INSERT INTO organization_owned_teams VALUES ('unexpected', 'now')")
+        db.execute("INSERT INTO organization_owned_teams(team_id, created_at) VALUES ('unexpected', 'now')")
         raise sqlite3.OperationalError("synthetic interrupted migration")
 
     with monkeypatch.context() as patch:

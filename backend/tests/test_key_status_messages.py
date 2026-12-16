@@ -47,6 +47,16 @@ async def test_a_moved_user_is_told_where_and_keeps_their_current_budget(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_a_team_id_change_is_not_reported_as_a_move_to_another_team(monkeypatch):
+    store.remember("u", "u@example.com", "sso", ["squad1"])
+    node = settings.organization_hierarchy.resolve("u", ["squad1"])
+    key = await key_status(monkeypatch, f"litegate-org-{node.id}")
+    assert key["policy_error"] is None
+    assert "follows automatically" in key["policy_notice"]
+    assert key["user_budget"] == 50
+
+
+@pytest.mark.asyncio
 async def test_a_removed_mapping_is_still_a_warning(monkeypatch):
     store.remember("u", "u@example.com", "sso", [])
     key = await key_status(monkeypatch, "engineering")

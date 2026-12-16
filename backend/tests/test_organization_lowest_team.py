@@ -51,12 +51,15 @@ async def native(monkeypatch, tmp_path):
             state["members"].setdefault((team_id, data["member"]["user_id"]), {"max_budget": 30, "rpm_limit": 10})
             return httpx.Response(200, json={})
         if path == "/team/member_update":
-            state["members"].setdefault((team_id, data["user_id"]), {})["max_budget"] = data["max_budget_in_team"]
+            limits = {field: data[field] for field in ("rpm_limit", "tpm_limit", "allowed_models") if field in data}
+            state["members"].setdefault((team_id, data["user_id"]), {}).update(max_budget=data["max_budget_in_team"], **limits)
             return httpx.Response(200, json=data)
         if path == "/team/list":
             owner = request.url.params.get("user_id")
             return httpx.Response(200, json=[{"team_id": tid} for tid, member in state["members"] if member == owner])
         if path == "/team/info":
+            if team_id not in state["teams"]:
+                return httpx.Response(404, json={"detail": "Team not found"})
             members = [
                 {"user_id": owner, "spend": 42, "litellm_budget_table": budget} for (tid, owner), budget in state["members"].items() if tid == team_id
             ]
@@ -67,12 +70,13 @@ async def native(monkeypatch, tmp_path):
                 json={
                     "team_info": {
                         **state["teams"][team_id],
-                        "members_with_roles": [{"user_id": item["user_id"], "role": "user"} for item in members]
+                        "members_with_roles": [{"user_id": "default_user_id", "user_email": None, "role": "admin"}]
+                        + [{"user_id": item["user_id"], "role": "user"} for item in members]
                         + state.get("roster_only", {}).get(team_id, []),
                     },
                     "team_memberships": members,
-                    "keys": [key for key in state["keys"].values() if key["team_id"] == team_id],
-                    "total_keys": sum(key["team_id"] == team_id for key in state["keys"].values()),
+                    # As in LiteLLM: no count, and expired keys are left out.
+                    "keys": [key for key in state["keys"].values() if key["team_id"] == team_id and not key.get("expired")][:1],
                 },
             )
         if path == "/team/member_delete":
@@ -104,7 +108,8 @@ async def native(monkeypatch, tmp_path):
                 state["keys"]["key-new"]["user_id"] = "another-owner"
             return httpx.Response(200, json=state["keys"][data["key"]])
         if path == "/key/list":
-            keys = [key for key in state["keys"].values() if not team_id or key["team_id"] == team_id]
+            owner = request.url.params.get("user_id")
+            keys = [key for key in state["keys"].values() if (not team_id or key["team_id"] == team_id) and (not owner or key["user_id"] == owner)]
             return httpx.Response(200, json={"keys": keys, "total_count": len(keys), "current_page": 1, "total_pages": 1})
         if path == "/key/generate":
             state["keys"]["key-new"] = {"token": "key-new", "spend": data.get("spend", 0), **data}

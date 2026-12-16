@@ -9,7 +9,7 @@ from app.organization import OrganizationNode
 from app.services import budget_enforcement, budget_pass, key_rotation_freeze, litellm_client
 from app.services import organization_key_policy as key_policy, organization_sync as sync
 from app.services import organization_client as upstream, organization_discovery as discovery, organization_store as store
-from app.services import organization_bindings as bindings, organization_retirement
+from app.services import organization_bindings as bindings, organization_retirement, organization_teams
 
 
 async def reconcile() -> None:
@@ -20,25 +20,26 @@ async def reconcile() -> None:
     """
     if not settings.organization_hierarchy.levels:
         return
-    try:
-        # Reuse same-named teams before any group would get a new one.
-        await bindings.ensure()
-    except HTTPException as exc:
-        sync._logger.warning("Organization team reuse check failed; new teams wait for it: %s", exc.detail)
+    await bindings.inspect()
     verified = budget_pass.generation()
     identities = await asyncio.to_thread(store.list_identities)
     blocked = await discovery.refresh(identities, sync.lock_for, sync.resolve)
     identities = await asyncio.to_thread(store.list_identities)
     ready: set[str] = set()
+    # A team is created only for a group with a known person in it or below it.
+    needed = await asyncio.to_thread(organization_teams.groups_in_use, identities, blocked)
+    failures: dict[str, str] = {}
     semaphore = asyncio.Semaphore(5)
 
     async def prepare_root(root):
         async with semaphore:
             try:
                 async with sync.lock_for("team", root.team_id):
-                    await upstream.sync_root(root)
-                ready.add(root.team_id)
+                    info = await upstream.sync_root(root, create=root.id in needed)
+                if info is not None:
+                    ready.add(root.team_id)
             except HTTPException as exc:
+                failures[root.id] = str(exc.detail)
                 sync._logger.warning("Organization root %s synchronization failed: %s", root.team_id, exc.detail)
 
     await asyncio.gather(*(prepare_root(root) for root in settings.organization_hierarchy.nodes.values()))
@@ -56,8 +57,10 @@ async def reconcile() -> None:
             continue
         try:
             node = sync.resolve_identity(identity)
-            if node is None or node.team_id not in ready:
-                raise HTTPException(status_code=409, detail="Organization mapping or its LiteLLM team is unavailable")
+            lineage = settings.organization_hierarchy.lineage(node) if node else []
+            if node is None or any(item.team_id not in ready for item in lineage):
+                unavailable = "Organization mapping or its LiteLLM team is unavailable"
+                raise HTTPException(status_code=409, detail=next((failures[item.id] for item in lineage if item.id in failures), unavailable))
         except HTTPException as exc:
             await asyncio.to_thread(store.failed, user_id, str(exc.detail))
             continue

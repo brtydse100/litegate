@@ -110,6 +110,7 @@ export default function AdminOrganization({
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [expandAll, setExpandAll] = useState(false);
   const [showIssues, setShowIssues] = useState(false);
+  const [showTeamIssues, setShowTeamIssues] = useState(false);
   const [showAllAttention, setShowAllAttention] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const reportButton = useRef<HTMLButtonElement | null>(null);
@@ -429,6 +430,7 @@ export default function AdminOrganization({
     reached(group.group_spend, group.group_total, NEAR),
   );
   const issues = rootsQuery.data?.issues ?? [];
+  const teamIssues = rootsQuery.data?.team_issues ?? [];
   const syncErrors = checked.filter((group) => group.sync_error);
   const attention: Array<{
     key: string;
@@ -449,6 +451,19 @@ export default function AdminOrganization({
             action: showIssues ? "Hide" : "Details",
             button: "bg-blue-tint text-blue-ink",
             onClick: () => setShowIssues((value) => !value),
+          },
+        ]
+      : []),
+    ...(teamIssues.length
+      ? [
+          {
+            key: "team-issues",
+            tone: "bg-blue",
+            title: `${plural(teamIssues.length, "team")} to review in LiteLLM`,
+            sub: `${teamIssues[0].name}: ${teamIssues[0].error}`,
+            action: showTeamIssues ? "Hide" : "Details",
+            button: "bg-blue-tint text-blue-ink",
+            onClick: () => setShowTeamIssues((value) => !value),
           },
         ]
       : []),
@@ -492,6 +507,7 @@ export default function AdminOrganization({
     !totals.isPending &&
     !totals.isError &&
     !issues.length &&
+    !teamIssues.length &&
     !syncErrors.length;
   // A single department splits by its children; several by department.
   const directChildren = multi
@@ -611,7 +627,7 @@ export default function AdminOrganization({
                 ? "The gateway is not ready."
                 : healthy
                   ? "Everything is healthy."
-                  : issues.length || syncErrors.length
+                  : issues.length || teamIssues.length || syncErrors.length
                     ? "Some items need attention."
                     : isAdmin && status.isError
                       ? "Gateway status is unavailable."
@@ -841,7 +857,7 @@ export default function AdminOrganization({
 
           <section
             aria-label="Needs attention"
-            className="flex flex-[1_1_300px] flex-col rounded-xl border border-line-soft bg-card px-5 py-4"
+            className="flex min-w-0 flex-[1_1_300px] flex-col rounded-xl border border-line-soft bg-card px-5 py-4"
           >
             <h2 className="mb-1.5 text-sm font-semibold text-ink">
               Needs attention
@@ -909,6 +925,27 @@ export default function AdminOrganization({
               {issues.map((issue, index) => (
                 <li key={`${issue.user_id}-${index}`}>
                   {issue.user_id}: {issue.error}
+                </li>
+              ))}
+            </ul>
+          </DismissibleMessage>
+        )}
+
+        {showTeamIssues && teamIssues.length > 0 && (
+          <DismissibleMessage
+            role="alert"
+            messageKey={teamIssues
+              .map((issue) => `${issue.team_id}:${issue.error}`)
+              .join("|")}
+            className="rounded-xl border border-transparent bg-orange-tint p-4 text-sm text-orange-ink"
+          >
+            <p className="font-medium">Some LiteLLM teams need attention</p>
+            <ul className="mt-2 space-y-1">
+              {teamIssues.map((issue) => (
+                <li key={`${issue.team_id}-${issue.error}`}>
+                  <span className="break-words">
+                    {issue.name} ({issue.team_id}): {issue.error}
+                  </span>
                 </li>
               ))}
             </ul>

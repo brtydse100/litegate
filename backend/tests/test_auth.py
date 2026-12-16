@@ -10,6 +10,7 @@ from starlette.requests import Request
 from app.dependencies import decode_portal_token, get_current_user
 from app.config import settings
 from app.routers import auth
+from app.services import organization_messages
 
 
 @pytest.fixture(autouse=True)
@@ -321,6 +322,7 @@ async def test_local_login_uses_httponly_session_cookie(monkeypatch):
         ('Your managed organization mapping was removed: no team lists user ID "alice", email "alice@example.com"', "organization_mapping_removed"),
         (auth._CANONICAL_PATH, "organization_identity_mismatch"),
         ('Your key could not move to Secret / Team: its current LiteLLM team "Hidden" (hidden-team) is not managed', "organization_key_move_blocked"),
+        (organization_messages.TEAM_NOT_READY, "organization_team_not_ready"),
         ("Multiple keys require aggregate budget accounting; existing controls were preserved", "organization_multiple_keys"),
         ("Your SSO groups are not mapped to a LiteLLM team", "team_not_mapped"),
         ("Invalid state", "sign_in_expired"),

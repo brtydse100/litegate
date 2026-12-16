@@ -150,6 +150,28 @@ describe("organization dashboard contracts", () => {
     expect(issue).toHaveTextContent("configure an exact user ID");
   });
 
+  it("explains LiteLLM teams that need an administrator", async () => {
+    vi.mocked(api.organizationChildren).mockResolvedValue({
+      ...organizationChildren(),
+      team_issues: [
+        {
+          team_id: "litegate-org-0123",
+          name: "Engineering / Platform",
+          error: "Remove them from the team in LiteLLM",
+        },
+      ],
+    });
+    renderOrganization();
+    const toggle = await screen.findByRole("button", {
+      name: "Details: 1 team to review in LiteLLM",
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Engineering / Platform (litegate-org-0123): Remove them from the team in LiteLLM",
+    );
+  });
+
   it("shows descendant spend and the budget split from one overview request", async () => {
     renderOrganization();
     const rows = await groupList();

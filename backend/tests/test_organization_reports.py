@@ -121,8 +121,11 @@ async def test_leaf_selection_counts_only_members_in_that_group(monkeypatch, set
     node = setup.resolve("alice", ["squad1"])
     result = await reports.usage(node.id, day, day)
     assert result["users"] == 1
-    # One request covers every managed team, whatever the selection.
-    teams = sorted({item.team_id for item in setup.nodes.values()})
+    # One request covers every managed team and its ID in earlier versions, whatever the selection.
+    teams = sorted(
+        {item.team_id for item in setup.nodes.values()}
+        | {f"litegate-org-{item.id}" for item in setup.nodes.values() if not item.member.litellmTeamId}
+    )
     fetch.assert_awaited_once_with(teams, day.isoformat(), day.isoformat())
     assert result["totals"] == {"spend": 10, "tokens": 100, "requests": 2}
     day_usage = {"date": day.isoformat(), "spend": 10, "tokens": 100, "requests": 2}

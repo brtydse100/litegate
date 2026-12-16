@@ -211,6 +211,15 @@ export function organizationOverview(): OrganizationOverview {
     })),
     total_users: members.length,
     issues: [],
+    // Synthetic example of an old team LiteGate cannot delete by itself.
+    team_issues: [
+      {
+        team_id: "litegate-engineering-legacy-tools",
+        name: "Legacy Tools",
+        error:
+          'This LiteLLM team is no longer in organizationHierarchy, but it has people LiteGate does not know ("build-bot"). Add them to organizationHierarchy, or remove them from the team in LiteLLM. LiteGate deletes the team once it is empty',
+      },
+    ],
   };
 }
 
@@ -229,7 +238,7 @@ export function organizationKeyPolicy(userId: string) {
 
 export function organizationTeams(): TeamInfo[] {
   return organizationOverview().groups.map((group) => ({
-    team_id: group.team_id,
+    team_id: `demo-${group.id}`,
     team_alias: group.path.join(" / "),
     max_budget: null,
     budget_duration: group.duration,
