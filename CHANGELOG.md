@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [3.1.1] - 2026-12-17
+
 ### Fixed
 
 - Keys are read again right before someone leaves a team, so a key created there
@@ -23,6 +25,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Helm: `localUsersEnabled` and `localUsersDbPath` can be deleted, and the two
   admin-group names may list the same groups in a different order.
 - A refused child budget shows amounts precisely when they differ by less than a cent.
+- An old LiteLLM limit record of someone who already left no longer keeps an empty
+  parent team, and spaces around configured team IDs are ignored.
 
 ## [3.1.0] - 2026-12-16
 
@@ -898,7 +902,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - LiteGate can be built as one container containing the React frontend, Nginx, and FastAPI backend.
 - A public `linux/amd64` container package is available as `ghcr.io/brtydse100/litegate:2.0.0` and `:latest`; other architectures can build locally with the included Docker Compose configuration.
 
-[Unreleased]: https://github.com/brtydse100/litegate/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/brtydse100/litegate/compare/v3.1.1...HEAD
+[3.1.1]: https://github.com/brtydse100/litegate/compare/v3.1.0...v3.1.1
 [3.1.0]: https://github.com/brtydse100/litegate/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/brtydse100/litegate/compare/v2.23.2...v3.0.0
 [2.23.2]: https://github.com/brtydse100/litegate/compare/v2.23.1...v2.23.2
