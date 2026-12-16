@@ -157,11 +157,13 @@ async def finalize_identity(identity: dict, node: OrganizationNode, keys: list[d
         async with lock_for("team", node.team_id):
             await key_policy.normalize_individual_caps(node, identity["user_id"], keys)
     changed = identity.get("policy") != policy(node) or identity.get("team_id") != node.team_id
-    await asyncio.to_thread(store.synced, identity["user_id"], node.team_id, policy(node))
-    if changed:
-        from app.services import organization_retirement
+    from app.services import organization_retirement
 
-        await organization_retirement.remove_stale_memberships(identity["user_id"], node)
+    left = not changed or await organization_retirement.remove_stale_memberships(identity["user_id"], node)
+    # Marked as leaving, the member does not look settled, so the next pass leaves the remaining teams.
+    applied = policy(node) if left else {**policy(node), "leaving": True}
+    await asyncio.to_thread(store.synced, identity["user_id"], node.team_id, applied)
+    if changed and left:
         await asyncio.to_thread(
             audit.record,
             actor_id="system:organization",

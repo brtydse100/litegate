@@ -177,7 +177,8 @@ unmanaged team's settings), naming only their own identifiers and the teams
 involved. Organization people listings show owners each person's `sync_error`
 with team paths and names outside the owner's scope replaced. See [Organization hierarchy](docs/organization.md).
 Managed keys belong to their owner's deepest mapped group. Each hierarchy group
-has a unique real LiteLLM team. `group_total` is that group's informational target;
+has a unique LiteLLM team ID; the team exists while someone is in the group, or when
+`litellmTeamId` names an existing one. `group_total` is that group's informational target;
 `group_spend` sums its team and descendant teams once each. Ancestor targets do
 not enforce request limits. Explicit per-key migrations are rejected for managed
 owners, including those awaiting provisioning; their inherited policy is synchronized automatically.

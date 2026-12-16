@@ -117,7 +117,8 @@ bundles omit `parent`. Level order comes from the list. Group names must be
 unique within each level. All labels and names are deployment-defined. Invalid
 parents, conflicting mappings, duplicate names, and invalid budgets are rejected.
 
-Every group has its own distinct LiteLLM team. Roots require `litellmTeamId`;
+Every group has its own distinct LiteLLM team ID; the team exists only [while
+someone needs it](#teams-exist-only-while-someone-needs-them). Roots require `litellmTeamId`;
 children may set one explicitly or use the ID LiteGate derives from their path.
 Renaming a group also requires updating its children's `parent` names.
 
@@ -155,7 +156,13 @@ Budgets and spend of parent groups are calculated by LiteGate from the teams
 below them, so nothing is lost. Versions up to 3.0 added people to every team on
 their path; LiteGate removes those memberships by itself after the upgrade. Keys,
 spend and budgets do not change. Memberships in teams that LiteGate does not
-manage, or that `ssoDefaultTeamId` and `oidcGroupTeamMapping` name, stay.
+manage, or that `ssoDefaultTeamId` and `oidcGroupTeamMapping` name, stay; people
+below a parent team that these settings name also join it when they sign in.
+
+Someone whose key is still in a parent team stays there until the key has moved,
+because LiteLLM deletes a removed member's keys in that team. LiteGate does not
+move the keys of an administrator with several keys: move those keys in LiteLLM
+before removing the person yourself.
 
 ### Teams exist only while someone needs them
 
@@ -215,7 +222,7 @@ Teams that were never part of the hierarchy, and teams referenced by other
 settings (SSO default team, key team and group mappings) are never changed.
 Nothing is deleted while no groups are configured or LiteLLM cannot be read.
 
-People or keys LiteGate does not know keep a team. Administrators (not owners)
+People who could not leave yet and keys LiteGate does not know keep a team. Administrators (not owners)
 then see it on the Organization page under **Needs attention**, with who or what
 is left and what to do. LiteLLM deletes a person's keys in a team when you remove
 the person from it, so move keys that are still needed first. See

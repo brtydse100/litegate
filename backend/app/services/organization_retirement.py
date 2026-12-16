@@ -1,6 +1,7 @@
 """Durable creation evidence, stale-membership removal and removed-team retirement."""
 
 import asyncio
+import logging
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
@@ -9,6 +10,7 @@ from app.config import settings
 from app.services import audit, litellm, local_users, organization_messages as messages, organization_store
 from app.services import organization_client as upstream
 
+_logger = logging.getLogger("uvicorn.error")
 # Kept teams shown to administrators after the last pass.
 _issues: list[dict] = []
 # Last reason audited per team. The periodic reconciler would otherwise record
@@ -84,8 +86,8 @@ def external_team_ids() -> set[str]:
     references: set[str] = set()
     for teams in settings.oidc_group_team_mapping.values():
         references.update([teams] if isinstance(teams, str) else teams)
-    references.update(team for team in (settings.sso_default_team_id, settings.key_team_id) if team)
-    return references
+    references.update((settings.sso_default_team_id, settings.key_team_id))
+    return {team.strip() for team in references if team and team.strip()}  # Sign-in ignores surrounding spaces too.
 
 
 def configured_team_ids() -> set[str]:
@@ -109,8 +111,9 @@ def _is_person(row, info: dict) -> bool:
 
 
 def member_ids(info: dict) -> set[str]:
+    """The team's roster. A limit record without a roster entry is left over from someone who already left."""
     team = info.get("team_info") if isinstance(info.get("team_info"), dict) else {}
-    rows = [*(team.get("members_with_roles") or []), *(info.get("team_memberships") or [])]
+    rows = team.get("members_with_roles") or []
     return {row["user_id"] for row in rows if isinstance(row, dict) and isinstance(row.get("user_id"), str) and _is_person(row, info)}
 
 
@@ -159,7 +162,7 @@ def _remote_reason(team_id: str, info: dict) -> str:
     if not isinstance(team, dict) or team.get("team_id") != team_id:
         return "remote_check_incomplete"
     members, memberships, keys = team.get("members_with_roles"), info.get("team_memberships"), info.get("keys")
-    if any(isinstance(rows, list) and any(_is_person(row, info) for row in rows) for rows in (members, memberships)):
+    if isinstance(members, list) and any(_is_person(row, info) for row in members):
         return "members_present"
     if isinstance(keys, list) and keys:
         return "keys_present"
@@ -169,8 +172,21 @@ def _remote_reason(team_id: str, info: dict) -> str:
     return "empty"
 
 
-async def _remove_member(team_id: str, user_id: str, reason: str) -> None:
-    await litellm.remove_team_member(team_id, user_id)
+async def _leave(team_id: str, user_id: str, reason: str) -> bool:
+    """Remove one person from a team, or say it must be tried again; one failure never stops the others.
+
+    LiteLLM deletes a removed member's keys in that team, so their keys are read
+    right before and must have moved.
+    """
+    try:
+        if any(key.get("team_id") == team_id for key in await litellm.list_user_keys(user_id)):
+            return False
+        await litellm.remove_team_member(team_id, user_id)
+    except HTTPException as exc:
+        if "not found in team" in str(exc.detail):
+            return True  # Someone else removed them first.
+        _logger.warning("%s could not leave LiteLLM team %s yet: %s", user_id, team_id, exc.detail)
+        return False
     await asyncio.to_thread(
         audit.record,
         actor_id="system:organization",
@@ -179,30 +195,39 @@ async def _remove_member(team_id: str, user_id: str, reason: str) -> None:
         target=user_id,
         details={"team_id": team_id, "reason": reason},
     )
+    return True
 
 
-async def remove_stale_memberships(user_id: str, node) -> None:
-    """After a move, leave every managed team except the member's own."""
+async def remove_stale_memberships(user_id: str, node) -> bool:
+    """After a move, leave every managed team except the member's own; False when some must be tried again."""
     nodes = settings.organization_hierarchy.nodes.values()
     managed = {item.team_id for item in nodes} | await asyncio.to_thread(managed_team_ids)
     stale = managed - {node.team_id} - external_team_ids()
-    for team_id in await litellm.list_user_team_ids(user_id):
-        if team_id in stale:
-            await _remove_member(team_id, user_id, "moved")
+    try:
+        joined = await litellm.list_user_team_ids(user_id)
+    except HTTPException as exc:
+        _logger.warning("LiteLLM teams of %s could not be read: %s", user_id, exc.detail)
+        return False
+    return all([await _leave(team_id, user_id, "moved") for team_id in joined if team_id in stale])
 
 
 async def _release_moved_members(team_id: str, reason: str = "team_removed") -> None:
-    """Remove members whose synchronized group now lives in another team."""
+    """Remove members whose synchronized group now lives in another team.
+
+    Nobody belongs in a parent group's team, so a synchronization error, such as an
+    administrator's several keys, does not keep people there.
+    """
+    tree = settings.organization_hierarchy
+    group = tree.team_nodes.get(team_id)
+    parent = group is not None and group.id in tree.parent_ids
     try:
         info = await upstream.team_info(team_id)
     except HTTPException:
         return
     for user_id in sorted(member_ids(info)):
         identity = await asyncio.to_thread(organization_store.get, user_id)
-        if identity and identity.get("team_id") and identity["team_id"] != team_id and not identity.get("sync_error"):
-            if any(key.get("team_id") == team_id for key in await litellm.list_user_keys(user_id)):
-                continue  # LiteLLM deletes a removed member's keys in that team; the key must move first.
-            await _remove_member(team_id, user_id, reason)
+        if identity and identity.get("team_id") and identity["team_id"] != team_id and (parent or not identity.get("sync_error")):
+            await _leave(team_id, user_id, reason)
 
 
 def _forget(team_id: str) -> None:

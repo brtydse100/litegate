@@ -39,12 +39,17 @@ class YamlConfigSettingsSource(PydanticBaseSettingsSource):
     def __call__(self) -> dict:
         data = _load_yaml_config()
         _reject_removed_mapping(data)
+        # The environment wins over YAML whichever of the two names each one uses.
+        if any(name.lower() in _ADMIN_GROUP_NAMES for name in os.environ):
+            data = {key: value for key, value in data.items() if key not in _ADMIN_GROUP_NAMES}
         if isinstance(data.get("key_models"), list):
             data["key_models"] = json.dumps(data["key_models"])
         if "organizationHierarchy" in data:
             data["organization_hierarchy"] = data.pop("organizationHierarchy")
         return data
 
+
+_ADMIN_GROUP_NAMES = ("sso_admin_groups", "admin_groups")
 
 # Settings removed with leaf-only organization teams, and what replaces each.
 _REMOVED_SETTINGS = {

@@ -288,3 +288,18 @@ def test_different_groups_under_both_names_are_refused():
 
     with pytest.raises(ValueError, match="renamed to sso_admin_groups"):
         Settings(litellm_master_key="sk-test", jwt_secret="x" * 32, sso_admin_groups="Admins", admin_groups="Former")
+
+
+@pytest.mark.parametrize(
+    "variable, value, expected", [("SSO_ADMIN_GROUPS", "", set()), ("SSO_ADMIN_GROUPS", "New", {"new"}), ("ADMIN_GROUPS", "", set())]
+)
+@pytest.mark.parametrize("yaml_name", ["admin_groups", "sso_admin_groups"])
+def test_admin_groups_from_the_environment_win_over_yaml_under_either_name(monkeypatch, variable, value, expected, yaml_name):
+    from app import config
+
+    for name in ("SSO_ADMIN_GROUPS", "ADMIN_GROUPS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(config, "_load_yaml_config", lambda: {yaml_name: "Legacy"})
+    assert config.Settings(litellm_master_key="sk-test", jwt_secret="x" * 32).admin_groups_set == {"legacy"}
+    monkeypatch.setenv(variable, value)
+    assert config.Settings(litellm_master_key="sk-test", jwt_secret="x" * 32).admin_groups_set == expected

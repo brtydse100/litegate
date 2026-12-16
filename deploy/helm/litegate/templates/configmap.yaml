@@ -16,9 +16,6 @@
 {{- fail "Configure either generic SSO or OIDC, not both" -}}
 {{- end -}}
 {{- $requireTeamMapping := .Values.config.ssoRequireTeamMapping | default false -}}
-{{- if and .Values.config.ssoAdminGroups .Values.config.adminGroups (ne .Values.config.ssoAdminGroups .Values.config.adminGroups) -}}
-{{- fail "config.adminGroups was renamed to config.ssoAdminGroups; remove adminGroups" -}}
-{{- end -}}
 {{- if or .Values.config.organizationMapping .Values.config.organizationMappingFile -}}
 {{- fail "organizationMapping/organizationMappingFile were removed in 2.15.1; migrate emails to organizationHierarchy.levels[].groups[].members[].userIds" -}}
 {{- end -}}
@@ -52,8 +49,10 @@ data:
   MY_KEY_TEXT: {{ .Values.config.myKeyText | quote }}
   SETUP_GUIDE_URL: {{ .Values.config.setupGuideUrl | quote }}
   SUPPORT_TICKET_URL: {{ .Values.config.supportTicketUrl | quote }}
+  {{- if not (kindIs "invalid" .Values.config.localUsersEnabled) }}
   LOCAL_USERS_ENABLED: {{ .Values.config.localUsersEnabled | quote }}
-  LOCAL_USERS_DB_PATH: {{ .Values.config.localUsersDbPath | quote }}
+  {{- end }}
+  LOCAL_USERS_DB_PATH: {{ .Values.config.localUsersDbPath | default "/app/backend/data/litegate.db" | quote }}
   SAVE_API_KEYS_IN_DB: {{ .Values.config.saveApiKeysInDb | quote }}
   ORGANIZATION_SYNC_INTERVAL_SECONDS: {{ .Values.config.organizationSyncIntervalSeconds | quote }}
   ANALYTICS_ENABLED: {{ .Values.config.analyticsEnabled | quote }}
@@ -65,7 +64,10 @@ data:
   {{- if not (kindIs "invalid" .Values.config.adminEmails) }}
   ADMIN_EMAILS: {{ .Values.config.adminEmails | quote }}
   {{- end }}
-  SSO_ADMIN_GROUPS: {{ .Values.config.ssoAdminGroups | default .Values.config.adminGroups | default "" | quote }}
+  SSO_ADMIN_GROUPS: {{ .Values.config.ssoAdminGroups | default "" | quote }}
+  {{- if .Values.config.adminGroups }}
+  ADMIN_GROUPS: {{ .Values.config.adminGroups | quote }}
+  {{- end }}
   {{- if not (kindIs "invalid" .Values.config.inheritLitellmAdmin) }}
   INHERIT_LITELLM_ADMIN: {{ .Values.config.inheritLitellmAdmin | quote }}
   {{- end }}

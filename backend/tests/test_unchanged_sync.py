@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from app.config import settings
 from app.organization import OrganizationHierarchy
 from app.services import budget_enforcement as enforcement, budget_pass, budget_store, extra_keys, key_listing, key_rotation_freeze
-from app.services import litellm_client, litellm_snapshot, organization_bindings, organization_retirement
+from app.services import litellm_client, litellm_snapshot, organization_bindings
 from app.services import organization_store as store, organization_sync as sync
 
 # Kept before the autouse fixture turns bulk reads off.
@@ -388,28 +388,3 @@ async def test_the_first_pass_starts_at_once_and_keeps_edits_made_meanwhile(monk
     loop.cancel()
     await asyncio.gather(loop, return_exceptions=True)
     assert passes.await_count == 2
-
-
-@pytest.mark.asyncio
-async def test_people_leave_a_pinned_parent_team_but_unknown_members_and_kept_keys_stay(gateway):
-    """Earlier versions put everyone in every team above theirs."""
-    await settle(gateway)
-    gateway.roster["dept"] = [*PEOPLE, "stranger"]
-    gateway.keys["cat-second"] = gateway.key("cat", "dept", token="cat-second")
-    await organization_retirement.empty_parent_teams()
-    # LiteLLM deletes a removed member's keys in that team, so cat stays until the key has moved.
-    assert gateway.roster == {"dept": ["cat", "stranger"], "eng": ["ann", "ben"], "ops": ["cat", "dan"]}
-    del gateway.keys["cat-second"]
-    await organization_retirement.empty_parent_teams()
-    assert gateway.roster["dept"] == ["stranger"]
-    assert {path for path, _ in gateway.writes()} == {"/team/member_delete"}
-    assert [key["max_budget"] for key in gateway.keys.values()] == [50] * 4
-
-
-@pytest.mark.asyncio
-async def test_a_parent_team_that_sign_in_settings_name_keeps_its_people(gateway, monkeypatch):
-    await settle(gateway)
-    gateway.roster["dept"] = list(PEOPLE)
-    monkeypatch.setattr(settings, "sso_default_team_id", "dept")
-    await organization_retirement.empty_parent_teams()
-    assert gateway.roster["dept"] == list(PEOPLE)

@@ -1,5 +1,6 @@
 import asyncio
 import hmac
+import logging
 from collections.abc import Awaitable
 from datetime import datetime, timedelta, timezone
 
@@ -21,6 +22,7 @@ from app.services import organization_messages, organization_store, organization
 from app.services.sso_legacy import resolve_sso_user_id
 from app.services.sso_identity import lookup_binding, provider_authority
 
+_logger = logging.getLogger("uvicorn.error")
 router = APIRouter(prefix="/auth", tags=["auth"])
 _OIDC_STATE_COOKIE = "litegate_oidc_state"
 _SESSION_COOKIE = "litegate_session"
@@ -160,7 +162,8 @@ async def _callback(code: str, state: str, state_cookie: str | None):
     if not isinstance(user_id, str) or not user_id.strip() or not isinstance(email, str):
         raise HTTPException(status_code=400, detail="SSO provider returned an invalid identity")
     email = email.strip().casefold()
-    group_team_ids = [team for team in settings.mapped_team_ids(claims) if not settings.organization_hierarchy.is_managed_team(team)]
+    tree, default_team_id = settings.organization_hierarchy, settings.sso_default_team_id.strip()
+    configured_team_ids = list(dict.fromkeys([*settings.mapped_team_ids(claims), *([default_team_id] if default_team_id else [])]))
     # Established organization budget policy remains authoritative.
     provider = provider_authority()
     binding = lookup_binding(provider, user_id)
@@ -182,10 +185,7 @@ async def _callback(code: str, state: str, state_cookie: str | None):
     node = await organization_sync.record_identity(user_id, email, "sso", settings.oidc_groups(claims))
     if legacy_node and node != legacy_node:
         raise HTTPException(status_code=409, detail=_CANONICAL_PATH)
-    team_ids = list(group_team_ids)
-    default_team_id = settings.sso_default_team_id.strip()
-    if default_team_id and default_team_id not in team_ids and not settings.organization_hierarchy.is_managed_team(default_team_id):
-        team_ids.append(default_team_id)
+    team_ids = [team for team in configured_team_ids if not tree.is_managed_team(team)]
     if settings.oidc_require_team_mapping and not team_ids and node is None:
         raise HTTPException(status_code=403, detail="Your SSO groups are not mapped to a LiteLLM team")
 
@@ -201,7 +201,16 @@ async def _callback(code: str, state: str, state_cookie: str | None):
     )
     node = node if prevented else synchronized
     if node:
-        team_ids = [node.team_id, *[team for team in team_ids if team != node.team_id]]
+        # Settings may also name a team above the person's own; nobody else joins those.
+        parents = set()
+        for parent in tree.lineage(node)[:-1]:
+            if parent.team_id in configured_team_ids and not prevented:
+                try:
+                    await organization_sync.sync_root(parent)
+                    parents.add(parent.team_id)
+                except HTTPException as exc:  # The next sign-in tries again.
+                    _logger.warning("LiteLLM team %s is not ready for %s: %s", parent.team_id, user_id, exc.detail)
+        team_ids = [node.team_id, *[team for team in configured_team_ids if team in team_ids or team in parents]]
     if team_ids:
         # Without a synchronization the organization team may not exist yet.
         await llm.sync_user_team_memberships(user_id, email, team_ids[1:] if prevented else team_ids)
