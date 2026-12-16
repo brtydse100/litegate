@@ -295,3 +295,22 @@ async def test_without_a_hierarchy_the_background_pass_covers_roles_and_keys(pro
     await extra_keys._background
     roles.assert_awaited_once()
     assert proxy.working() == ["kept"]
+
+
+@pytest.mark.asyncio
+async def test_a_person_without_a_known_email_may_be_an_administrator(proxy, monkeypatch):
+    monkeypatch.setattr(settings, "admin_emails", "ann@example.invalid")
+    get_user = litellm.get_user
+
+    async def without_email(user_id):
+        user = await get_user(user_id)
+        user["user_info"]["user_email"] = None
+        return user
+
+    monkeypatch.setattr(litellm, "get_user", without_email)
+    store.remember("ann", "", "explicit", [])
+    proxy.add("one", spend=1)
+    proxy.add("two", spend=2)
+    await extra_keys.sweep()
+    assert sorted(proxy.working()) == ["one", "two"]
+    assert len(events("key.extra_unresolved")) == 1

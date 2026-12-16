@@ -37,11 +37,11 @@ class OrganizationScope:
 
     def metadata(self, node: OrganizationNode) -> dict:
         tree = settings.organization_hierarchy
-        source = tree.nodes.get(node.budget_source)
+        source, root = tree.nodes.get(node.budget_source), self.root_for(node)
         return {
             "path": self.path(node),
             # The ID spells out the full path; hide it when part of that path is outside the scope.
-            "team_id": node.team_id if self.global_admin or self.first_level == 0 else None,
+            "team_id": node.team_id if self.global_admin or (root is not None and root.level == 0) else None,
             "parent_id": node.parent_id if node.parent_id in tree.nodes and self.allows(tree.nodes[node.parent_id]) else None,
             "budget_source": node.budget_source if source is not None and self.allows(source) else None,
             "level": node.level - self.first_level,

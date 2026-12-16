@@ -79,18 +79,21 @@ def _is_litellm_proxy_admin(user: dict | None) -> bool:
 
 
 async def _synchronize(
-    user_id: str, synchronization: Awaitable[OrganizationNode | None], *, administrator: bool
+    user_id: str, synchronization: Awaitable[OrganizationNode | None], *, administrator: bool, keeps_keys: bool
 ) -> tuple[OrganizationNode | None, bool]:
-    """Synchronize at sign-in; also whether an administrator's several working keys prevented it.
+    """Synchronize at sign-in; also whether a tolerated problem prevented it.
 
-    LiteGate never blocks an administrator's keys, so this must not keep them out.
-    Their caps stay as they are and the error stays on the Organization page.
+    LiteGate never blocks the keys of administrators or LiteLLM roles that keep
+    theirs (``keeps_keys``), so several working keys must not keep them out. A team
+    that is not ready must not keep out the administrator who has to fix it. Their
+    keys and caps stay as they are and the error stays on the Organization page.
     Every other error, and everybody else, is still refused.
     """
     try:
         return await synchronization, False
     except HTTPException as exc:
-        if not administrator or organization_messages.login_error_code(exc.detail) != "organization_multiple_keys":
+        code = organization_messages.login_error_code(exc.detail)
+        if not (administrator and code == "organization_team_not_ready" or (administrator or keeps_keys) and code == "organization_multiple_keys"):
             raise
         await asyncio.to_thread(organization_store.failed, user_id, str(exc.detail))
         return None, True
@@ -193,7 +196,9 @@ async def _callback(code: str, state: str, state_cookie: str | None):
     if settings.inherit_litellm_admin and _is_litellm_proxy_admin(provisioned_user):
         role = "admin"
     await extra_keys.at_sign_in(user_id, provisioned_user, administrator=role == "admin")
-    synchronized, prevented = await _synchronize(user_id, organization_sync.synchronize_user(user_id), administrator=role == "admin")
+    synchronized, prevented = await _synchronize(
+        user_id, organization_sync.synchronize_user(user_id), administrator=role == "admin", keeps_keys=extra_keys.keeps_keys(provisioned_user)
+    )
     node = node if prevented else synchronized
     if node:
         team_ids = [node.team_id, *[team for team in team_ids if team != node.team_id]]
@@ -240,7 +245,9 @@ async def local_login(request: Request, username: str = Form(...), password: str
     if organization_sync.resolve(user_id, []) and provisioned is None:
         raise HTTPException(status_code=502, detail="Could not provision the LiteLLM user")
     await extra_keys.at_sign_in(user_id, provisioned, administrator=role == "admin")
-    node, prevented = await _synchronize(user_id, organization_sync.remember(user_id, email, "local", []), administrator=role == "admin")
+    node, prevented = await _synchronize(
+        user_id, organization_sync.remember(user_id, email, "local", []), administrator=role == "admin", keeps_keys=extra_keys.keeps_keys(provisioned)
+    )
     if prevented:
         node = organization_sync.resolve(user_id, [], email=email, source="local")
     response = JSONResponse({"authenticated": True}, headers={"Cache-Control": "no-store"})

@@ -698,7 +698,8 @@ configuration-managed teams.
 Amounts are nonnegative, finite and have at most six decimal places (422
 otherwise). Conflicting revisions return 409; allocations above a budget are
 accepted and reported with `overcommitted`. An owner cannot increase their own
-personal allocation, directly or indirectly (403). Inaccessible groups and
+personal allocation, directly or indirectly, or the budget of their own team or
+any team above it (403). Inaccessible groups and
 people return 404. Qualified delegated portal users can use these scoped routes;
 other ordinary users and LiteLLM-key identities are denied. Activation requires
 a system administrator.

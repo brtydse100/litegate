@@ -89,19 +89,19 @@ async def test_team_admin_cannot_change_assigned_total_even_with_direct_api_requ
 @pytest.mark.asyncio
 async def test_parent_admin_redistributes_existing_total_and_member_overrides(authority):
     async with client() as http:
-        reduced = await http.patch(group_url(authority, "apps"), json={"revision": 0, "amount": "20"})
+        reduced = await http.patch(group_url(authority, "infra"), json={"revision": 0, "amount": "20"})
         assert reduced.status_code == 200
-        redistributed = await http.patch(group_url(authority, "infra"), json={"revision": 1, "amount": "80"})
+        redistributed = await http.patch(group_url(authority, "apps"), json={"revision": 1, "amount": "80"})
         assert redistributed.status_code == 200
         view = {row["id"]: row for row in redistributed.json()["groups"]}
         root = view[authority.nodes["eng"].id]
         assert root["assigned"] == 100 and root["allocated"] == 100
         assert root["can_edit_envelope"] is False
         assert view[authority.nodes["apps"].id]["can_edit_envelope"] is True
-        member = await http.patch(group_url(authority, "infra") + "/users/bob", json={"revision": 2, "amount": "60"})
+        member = await http.patch(group_url(authority, "infra") + "/users/bob", json={"revision": 2, "amount": "15"})
         assert member.status_code == 200
         # Child budgets may add up to more than the parent's; it is only flagged.
-        overcommitted = await http.patch(group_url(authority, "apps"), json={"revision": 3, "amount": "21"})
+        overcommitted = await http.patch(group_url(authority, "apps"), json={"revision": 3, "amount": "81"})
         assert overcommitted.status_code == 200
         root = {row["id"]: row for row in overcommitted.json()["groups"]}[authority.nodes["eng"].id]
         assert root["allocated"] == 101 and root["overcommitted"] is True
@@ -140,3 +140,20 @@ async def test_system_admin_retains_authority_to_assign_total(authority):
     assert result.status_code == 200
     root = next(row for row in result.json()["groups"] if row["id"] == authority.nodes["eng"].id)
     assert root["assigned"] == 150 and root["can_edit_envelope"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_key", [False, True])
+async def test_an_owner_cannot_raise_the_budget_of_a_team_above_their_own_key(authority, has_key):
+    """Even when their split amount stays the same: their key also stops at the team's remaining money."""
+    organization_store.remember("manager", "manager@example.invalid", "explicit", [])
+    if has_key:
+        budget_enforcement.mark_participant("manager")
+        budget_store.edit(0, lambda state: state["overrides"].update({"manager": 30_000_000}))
+    revision = budget_store.read()["revision"]
+    async with client() as http:
+        raised = await http.patch(group_url(authority, "infra"), json={"revision": revision, "amount": "90"})
+        assert raised.status_code == 403 and "team you belong to" in raised.json()["detail"]
+        assert budget_store.read()["revision"] == revision
+        authority.actor = actor("system", role="admin")
+        assert (await http.patch(group_url(authority, "infra"), json={"revision": revision, "amount": "90"})).status_code == 200

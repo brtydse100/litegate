@@ -70,6 +70,7 @@ async def reconcile() -> None:
             await asyncio.to_thread(store.failed, user_id, str(exc.detail))
             continue
         groups.setdefault(node.id, {})[user_id] = identity
+    await budget_pass.observe_unplaced(identities)
     users, unchanged = await _unchanged({key: value for members in groups.values() for key, value in members.items()}, ready)
     for node_id, members in groups.items():
         if not members.keys() <= unchanged:

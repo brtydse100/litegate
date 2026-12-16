@@ -188,6 +188,11 @@ async def _collect(identities, own: str | None = None):
     listing, holders = await key_listing.owned_keys(len(identities)), enforcement.spent()
     semaphore = asyncio.Semaphore(5)
 
+    async def read(user_id):
+        if listing is not None and (user_id in listing or user_id not in holders):
+            return [dict(key) for key in listing.get(user_id, ())]
+        return await litellm.list_user_keys(user_id)  # Also confirms that a known key is really gone.
+
     async def one(identity):
         try:
             node = _node(identity)
@@ -198,15 +203,18 @@ async def _collect(identities, own: str | None = None):
                 raise
             _logger.warning("Skipping %s in this budget pass: %s", identity["user_id"], exc.detail)
             skipped[identity["user_id"]] = "Organization membership could not be verified; keeping the current key budget until the next pass"
+            if identity.get("team_id"):
+                async with semaphore:
+                    current = await read(identity["user_id"])
+                for key in current:
+                    key_spend.counter(key)  # Unknown spend must never become zero.
+                await enforcement.observe_unplaced(identity["user_id"], current)
             return
         if node is None:
             return
         async with semaphore:
             user_id = identity["user_id"]
-            if listing is not None and (user_id in listing or user_id not in holders):
-                current = [dict(key) for key in listing.get(user_id, ())]
-            else:
-                current = await litellm.list_user_keys(user_id)  # Also confirms that a known key is really gone.
+            current = await read(user_id)
             try:
                 budget_key_guards.guard_single_key(current)
             except HTTPException as exc:
@@ -236,6 +244,16 @@ async def _collect(identities, own: str | None = None):
     # A failed read aborts before any cap is raised. Do not swallow failures.
     await _all(one(identity) for identity in identities)
     return observations, skipped
+
+
+async def observe_unplaced(identities: list[dict]) -> None:
+    """Keep the spend of people without a valid group current; no group's own pass reads them."""
+    unplaced = [identity for identity in identities if identity.get("team_id") and _resolved(identity) is None]
+    if unplaced and enforcement.enforced():
+        try:
+            await _collect(unplaced)
+        except HTTPException as exc:
+            _logger.warning("Keeping the last known spend of people without a valid group: %s", exc.detail)
 
 
 async def _all(operations) -> None:

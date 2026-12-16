@@ -6,9 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictStr
 
 from app.config import settings
+from app.organization import MembershipConflict
 from app.routers.api_actor import ApiActor, get_api_actor, record_audit
 from app.services import budget_allocations as allocation, budget_native as native, budget_store as store
-from app.services import budget_enforcement as enforcement, budget_pass, organization_access as access, organization_limits, organization_sync
+from app.services import budget_enforcement as enforcement, budget_pass, organization_access as access, organization_limits
+from app.services import organization_store, organization_sync
 
 router = APIRouter(prefix="/v1/organization/budgets", tags=["organization budgets"])
 
@@ -106,6 +108,20 @@ async def budget_view(actor: ApiActor = Depends(get_api_actor)):
     return await _response(await asyncio.to_thread(store.read), scope, actor)
 
 
+def _own_path(actor) -> set[str]:
+    """The actor's own team and every team above it, also before they have a key."""
+    identity = organization_store.get(actor.user.user_id)
+    user = identity or {"groups": [], "email": actor.user.email, "auth_source": actor.user.auth_source}
+    tree = settings.organization_hierarchy
+    try:
+        node = tree.resolve(actor.user.user_id, user["groups"], email=user["email"], source=user["auth_source"])
+    except MembershipConflict:
+        node = None
+    if node is None and identity:
+        node = tree.team_nodes.get(identity["team_id"])
+    return {group.id for group in tree.lineage(node)} if node else set()
+
+
 def _edit(revision, actor, scope, change):
     def validate(state):
         members, _ = enforcement.members()
@@ -114,6 +130,9 @@ def _edit(revision, actor, scope, change):
         before = enforcement.allocations(state, members)
         change(state, members)
         after = enforcement.allocations(state, members)
+        # Their key also stops at these teams' remaining money, so a raise lifts their cap now or later.
+        if not scope.global_admin and any(after[group]["assigned"] > before[group]["assigned"] for group in _own_path(actor)):
+            raise HTTPException(403, "A parent or system administrator must increase the budget of a team you belong to")
         owner_group = members.get(actor.user.user_id)
         if not scope.global_admin and owner_group:
             # Without a share (perUser applies), treat the allowance as zero.

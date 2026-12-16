@@ -66,11 +66,17 @@ def _administrator(user_id: str, identity: dict | None, emails: set[str]) -> boo
         return account["role"] == "admin"
     if any(settings.is_admin_email(email) for email in emails):
         return True
-    if not settings.admin_groups_set:
-        return False
-    if identity is None or identity["auth_source"] != "sso":
-        return None  # Group claims are stored only for organization members.
-    return bool({group.casefold() for group in identity["groups"]} & settings.admin_groups_set)
+    if settings.admin_groups_set:
+        if identity is None or identity["auth_source"] != "sso":
+            return None  # Group claims are stored only for organization members.
+        if {group.casefold() for group in identity["groups"]} & settings.admin_groups_set:
+            return True
+    return None if settings.admin_emails_set and not any(emails) else False
+
+
+def keeps_keys(user: dict | None) -> bool:
+    """LiteLLM administrators and other special roles may have several keys."""
+    return litellm_roles.role_of(user) not in (litellm_roles.SELF_SERVICE, litellm_roles.VIEWER, None)
 
 
 def _unclear(key: dict) -> bool:
@@ -150,8 +156,7 @@ async def at_sign_in(user_id: str, user: dict | None, *, administrator: bool) ->
 
 async def _block_extras(user_id: str, administrator: bool | None) -> None:
     user = await litellm.get_user(user_id)
-    # Only ordinary people; LiteLLM administrators and other roles keep their keys.
-    if not user or litellm_roles.role_of(user) not in (litellm_roles.SELF_SERVICE, litellm_roles.VIEWER, None):
+    if not user or keeps_keys(user):
         _blocked.pop(user_id, None)
         return
     keys = litellm.without_ui_sessions(user.get("keys") or [])
@@ -169,7 +174,7 @@ async def _block_extras(user_id: str, administrator: bool | None) -> None:
         _blocked.pop(user_id, None)
         return
     if administrator is None:
-        await _unresolved(user_id, "This person may be an administrator through their sign-in groups; checked again at their next sign-in")
+        await _unresolved(user_id, "This person may be an administrator; checked again at their next sign-in")
         return
     # Decide from live records: ownership, use and spend may have changed.
     live = [{**(await litellm.get_key_info(_token(key)) or {}), "token": _token(key)} for key in working if _token(key)]

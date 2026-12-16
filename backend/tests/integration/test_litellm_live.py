@@ -189,6 +189,7 @@ class ReadableIds:
         "model_aliases": {"fast": "litegate-integration-mock"},
         "object_permission": {"vector_stores": ["synthetic"]},
         "team_member_rpm_limit": 9,
+        "soft_budget": 50,
     }
 
     def __init__(self, monkeypatch):

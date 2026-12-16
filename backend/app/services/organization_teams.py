@@ -10,6 +10,7 @@ from the source team, and later changes to the new team are never overwritten.
 
 import asyncio
 import json
+import logging
 import re
 from uuid import uuid4
 
@@ -20,6 +21,8 @@ from app.organization import MembershipConflict, OrganizationNode
 from app.services import audit, litellm, local_users, organization_key_policy as key_policy, organization_messages as messages
 from app.services import organization_client as upstream, organization_retirement as retirement, organization_store as store
 
+_logger = logging.getLogger(__name__)
+
 _FIELDS = {
     *key_policy._LIMITS,
     *key_policy._POLICIES,
@@ -28,6 +31,7 @@ _FIELDS = {
     "model_max_budget",
     "organization_id",
     "router_settings",
+    "soft_budget",
 }
 # A setting added by a newer LiteLLM is copied too; if it cannot be, verification stops the move.
 _RESTRICTIVE = re.compile(r"limit|guardrail|polic|permission|blocked|allowed|routes")
@@ -85,6 +89,8 @@ def issues() -> list[dict]:
 
 def _blocked(node: OrganizationNode, reason: str) -> HTTPException:
     """Administrators see the reason; members only learn that their move waits."""
+    if _issues.get(node.id) != reason:
+        _logger.warning("LiteLLM team %s is not ready: %s", node.team_id, reason)
     _issues[node.id] = reason
     return HTTPException(status_code=409, detail=messages.TEAM_NOT_READY)
 

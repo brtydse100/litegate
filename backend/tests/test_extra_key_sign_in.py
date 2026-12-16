@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from app.config import settings
 from app.dependencies import decode_portal_token
 from app.routers import auth
-from app.services import extra_keys, litellm, local_users, organization_store as store, organization_sync as sync
+from app.services import extra_keys, litellm, local_users, organization_messages as messages, organization_store as store, organization_sync as sync
 from tests.test_extra_key_budgets import managed, team  # noqa: F401 - shared fixture
 from tests.test_extra_keys import events, proxy  # noqa: F401 - shared fixture
 
@@ -94,3 +94,24 @@ async def test_a_local_account_follows_the_same_rule(team, proxy, monkeypatch, r
     assert user.is_admin and user.team_ids == ["eng"]
     assert store.get("local:ann")["sync_error"].startswith("Multiple keys require aggregate")
     assert extra_keys.blocked_people() == []
+
+
+@pytest.mark.asyncio
+async def test_a_litellm_administrator_who_keeps_several_keys_signs_in_as_a_user(sign_in, proxy):  # noqa: F811
+    proxy.roles["ann"] = "proxy_admin"
+    before = copy.deepcopy(proxy.keys)
+    response = await sign_in.sso()
+    assert response.headers["location"].endswith("/auth/callback")
+    assert not session(response).is_admin and proxy.keys == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["administrator", "proxy_admin", "user"])
+async def test_a_team_that_is_not_ready_keeps_out_everyone_but_administrators(sign_in, proxy, monkeypatch, role):  # noqa: F811
+    if role == "administrator":
+        monkeypatch.setattr(settings, "admin_emails", "ann@example.invalid")
+    elif role == "proxy_admin":
+        proxy.roles["ann"] = "proxy_admin"
+    monkeypatch.setattr(sync, "synchronize_user", AsyncMock(side_effect=HTTPException(409, messages.TEAM_NOT_READY)))
+    target = (await sign_in.sso()).headers["location"]
+    assert target.endswith("/auth/callback" if role == "administrator" else "/login?error=organization_team_not_ready")

@@ -145,7 +145,8 @@ Splits may **overcommit**: child budgets may add up to more than the parent's,
 and people's manual amounts to more than their team's. Such edits are saved, and
 the team shows a warning ("spend stops at this team's budget"), because key caps
 stop spend at every budgeted team anyway. Owners cannot edit the budget of the
-top team they own or raise their own personal allowance, including indirectly.
+top team they own or raise their own personal allowance, including indirectly:
+they cannot raise the budget of the team they belong to, or of any team above it.
 Only an owner of the parent team or a system administrator changes a team's
 budget. The backend enforces this restriction even for direct API requests.
 
@@ -189,7 +190,8 @@ on top.
   policy. Required decreases are verified before any increases; a failed read or
   decrease aborts the operation without raising caps. A person with conflicting
   or removed mappings is skipped (their key keeps its current cap) instead of
-  failing everyone else's pass.
+  failing everyone else's pass. They stay counted in their last team until their
+  key is blocked or expired and its spend has reset, or the key is deleted.
 - Enforced accounts support **one working key**.
   [Extra keys are blocked](litellm-key-lockdown.md#extra-keys-people-already-made)
   and their spend still counts. Someone who still has several working keys is

@@ -55,6 +55,8 @@ _lock = threading.Lock()
 # Users marked by this process, so a key holder recorded after a snapshot was
 # built is never mistaken for a non-participant and capped at zero.
 _marked: set[str] = set()
+# People no team lists any more who have no working key and no spend left to count.
+_left: set[str] = set()
 _pinned: contextvars.ContextVar[dict | None] = contextvars.ContextVar("budget_snapshot", default=None)
 
 
@@ -135,6 +137,15 @@ async def observe_all(user_ids: list[str], semaphore: asyncio.Semaphore) -> None
     _primed = True
 
 
+async def observe_unplaced(user_id: str, keys: list[dict]) -> None:
+    """Record a person without a valid group, who stays counted while their keys can or did spend."""
+    await observe(user_id, keys)
+    if person_keys.period_spend(keys) > 0 or any(person_keys.usable(key) for key in keys):
+        _left.discard(user_id)
+    else:
+        _left.add(user_id)
+
+
 def spent() -> dict[str, int]:
     return dict(_spent) if enforced() else {}
 
@@ -143,7 +154,9 @@ def members() -> tuple[dict, dict]:
     """Map participating users to their direct group.
 
     Transient synchronization errors do not remove anyone: dropping a member
-    would cap their key at zero and enlarge everyone else's share.
+    would cap their key at zero and enlarge everyone else's share. For the same
+    reason a person with conflicting or removed mappings stays in their last team
+    while their key works or its spend counts (``observe_unplaced``).
     """
     tree = settings.organization_hierarchy
     active = participants()
@@ -154,7 +167,9 @@ def members() -> tuple[dict, dict]:
         try:
             node = tree.resolve(identity["user_id"], identity["groups"], email=identity["email"], source=identity["auth_source"])
         except MembershipConflict:
-            continue
+            node = None
+        if node is None and identity["user_id"] not in _left:
+            node = tree.team_nodes.get(identity["team_id"])
         if node:
             memberships[identity["user_id"]], emails[identity["user_id"]] = node.id, identity["email"]
     return memberships, emails

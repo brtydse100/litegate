@@ -51,6 +51,7 @@ def isolated_report_and_pass_state(monkeypatch):
     monkeypatch.setattr(organization_reports, "_status_cache", {})
     monkeypatch.setattr(litellm_roles, "_viewers", set())
     monkeypatch.setattr(extra_keys, "_blocked", {})
+    monkeypatch.setattr(budget_enforcement, "_left", set())
     monkeypatch.setattr(extra_keys, "_reported", {})
     litellm_snapshot.clear()
     key_listing.clear()

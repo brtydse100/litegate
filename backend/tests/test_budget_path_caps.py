@@ -85,3 +85,47 @@ async def test_a_member_with_conflicting_mappings_does_not_fail_the_pass(org, mo
     # Everyone else's caps were lowered; eve's key was neither read nor changed.
     assert [keys[user]["max_budget"] for user in ("ann", "ben", "cat", "eve")] == [40, 40, 100, 100]
     assert "eve" not in [call.args[0] for call in listing.await_args_list]
+
+
+def unlist_ann(monkeypatch, org):
+    store.synced("ann", "a", {})
+    data = org.model_dump()
+    data["levels"][1]["groups"][0]["members"][0]["userIds"] = ["ben"]
+    monkeypatch.setattr(settings, "organization_hierarchy", OrganizationHierarchy.model_validate(data))
+
+
+def others() -> tuple:
+    enforcement.refresh()
+    return tuple(sync.resolve_identity(store.get(user)).per_user for user in ("ben", "cat"))
+
+
+def test_removing_a_person_raises_nobody_elses_cap(org, monkeypatch):
+    assert caps(ann=40, ben=10)[1:] == (40, 50)
+    unlist_ann(monkeypatch, org)
+    assert others() == (40, 50)
+
+
+def test_conflicting_groups_raise_nobody_elses_cap(org):
+    assert caps(ann=40, ben=10)[1:] == (40, 50)
+    store.synced("ann", "a", {})
+    data = settings.organization_hierarchy.model_dump()
+    data["levels"][1]["groups"][0]["members"][0]["userIds"] = ["ben"]
+    settings.organization_hierarchy = OrganizationHierarchy.model_validate(data)
+    store.remember("ann", "ann@example.invalid", "sso", ["a", "b"])
+    assert others() == (40, 50)
+
+
+@pytest.mark.asyncio
+async def test_a_removed_person_counts_until_their_key_stops_and_their_spend_resets(org, monkeypatch):
+    caps(ann=40, ben=10)
+    unlist_ann(monkeypatch, org)
+    key = {"token": "k", "user_id": "ann", "team_id": "a", "spend": 45, "max_budget": 40, "blocked": False}
+    monkeypatch.setattr(litellm, "list_user_keys", AsyncMock(side_effect=lambda user: [dict(key)]))
+    await budget_pass.observe_unplaced(store.list_identities())
+    assert others() == (35, 45)
+    key["blocked"] = True
+    await budget_pass.observe_unplaced(store.list_identities())
+    assert others() == (35, 45)
+    key["spend"] = 0
+    await budget_pass.observe_unplaced(store.list_identities())
+    assert others() == (80, 90)

@@ -53,7 +53,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   parent team. The budgets API drops `allocation_error` and `reserved`, adds
   `overcommitted`, and lists people only on teams without sub-teams.
 - One person with conflicting or removed mappings no longer fails the
-  organization sweep for everyone; their key keeps its current cap.
+  organization sweep for everyone; their key keeps its current cap. They
+  stay counted in their last team while their key works or its spend counts, so
+  nobody else's cap rises.
+- Owners cannot raise the budget of a team they belong to, or of a team above it,
+  even when their own amount stays the same.
+- Administrators can sign in while their LiteLLM team is still being prepared,
+  and the log names the reason.
 - Moving a person to another team in Helm no longer stops with a 409 when the
   old team is managed by LiteGate: keys move to the new team, take its settings,
   and each move is audited as `organization.key_moved` with the settings that no

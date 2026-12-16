@@ -172,7 +172,8 @@ ancestor matches select the deepest team and its inherited budget. Conflicting
 paths reject access rather than selecting one by order. Ancestor membership,
 key migration, and enforced allowances use the existing hierarchy lifecycle. A
 person with conflicting or removed mappings does not fail the organization sweep
-for everyone else; their key keeps its current cap until the mapping is fixed.
+for everyone else; their key keeps its current cap until the mapping is fixed. To
+free their share of the budget, block or delete their key in LiteLLM.
 
 The first hierarchy synchronization runs beside startup: LiteGate loads its
 database and hierarchy, serves requests at once, and readiness does not wait for

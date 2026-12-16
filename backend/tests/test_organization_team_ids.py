@@ -314,3 +314,24 @@ async def test_undeletable_team_is_explained_to_administrators_only(upgrade):
     del state["keys"]["foreign"]
     assert await sync.reconciliation_attempt() is True
     assert old not in state["teams"] and bindings.issues() == []
+
+
+def test_owners_of_several_groups_see_a_team_id_only_below_a_top_level_group(monkeypatch):
+    levels = [
+        {"name": "Division", "groups": [{"members": [{"name": "Open", "litellmTeamId": "open"}, {"name": "Secret", "litellmTeamId": "secret"}]}]},
+        {"name": "Team", "groups": [{"parent": "Open", "members": [{"name": "Apps"}]}, {"parent": "Secret", "members": [{"name": "Merger"}]}]},
+    ]
+    tree = OrganizationHierarchy.model_validate({"levels": levels})
+    monkeypatch.setattr(settings, "organization_hierarchy", tree)
+    nodes = {node.member.name: node for node in tree.nodes.values()}
+    scope = OrganizationScope(roots=(nodes["Open"].id, nodes["Merger"].id))
+    assert scope.metadata(nodes["Merger"])["team_id"] is None
+    assert scope.metadata(nodes["Apps"])["team_id"] == nodes["Apps"].team_id
+
+
+def test_why_a_team_is_not_ready_is_logged_once(upgrade, monkeypatch, caplog):
+    monkeypatch.setattr(teams, "_issues", {})
+    node = leaf("Platform")
+    for _ in range(2):
+        assert "two earlier teams" not in teams._blocked(node, "two earlier teams differ").detail
+    assert caplog.text.count("two earlier teams differ") == 1
