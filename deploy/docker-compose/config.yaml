@@ -76,7 +76,7 @@ audit_cleanup_batch_size: 1000
 # Comma-separated SSO email addresses that receive LiteGate admin access
 admin_emails: ""
 # Comma-separated SSO group names that receive admin access
-admin_groups: ""
+sso_admin_groups: ""
 
 # Optional admin credential for /api/v1 automation (send as X-API-Key)
 # management_api_key: "generate-a-long-random-secret"

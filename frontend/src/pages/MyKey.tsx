@@ -253,15 +253,38 @@ export function KeyCard({
   );
 }
 
+const closedNoticeKey = "extra-keys-notice-closed";
+
+/** Keys this browser's reader already closed the notice for. */
+function closedNotices(): string[] {
+  try {
+    const stored: unknown = JSON.parse(
+      localStorage.getItem(closedNoticeKey) ?? "[]",
+    );
+    return Array.isArray(stored) ? stored.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Names the person's blocked extra keys; never their secrets. */
 export function ExtraKeysNotice({ keys }: { keys: KeyInfo[] }) {
-  if (!keys.length) return null;
+  const closed = closedNotices();
+  const ids = keys.map((key) => key.token ?? key.key_alias ?? "");
+  // Closing it is final until another key is blocked.
+  if (ids.every((id) => closed.includes(id))) return null;
   const names = keys
     .map((key) => `“${key.key_alias || key.key_name || "unnamed key"}”`)
     .join(", ");
   return (
     <DismissibleMessage
-      messageKey={names}
+      messageKey={ids.join()}
+      onDismiss={() =>
+        localStorage.setItem(
+          closedNoticeKey,
+          JSON.stringify([...new Set([...closed, ...ids])]),
+        )
+      }
       className="rounded-xl bg-orange-tint px-4 py-3 text-sm text-orange-ink"
     >
       <p className="break-words font-semibold">Extra keys blocked: {names}</p>

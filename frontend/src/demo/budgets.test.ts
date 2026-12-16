@@ -60,18 +60,22 @@ it("lets owners split inside their scope but not change their own total", () => 
     setEnvelope(teamsOwner, "infrastructure", { revision: 1, amount: 900 })
       .status,
   ).toBe(403);
-  // More than Infrastructure was given is saved and flagged, not refused.
+  // Child teams cannot get more than Infrastructure was given.
   expect(
-    setEnvelope(teamsOwner, "platform", { revision: 1, amount: 400 }).status,
-  ).toBe(200);
-  expect(group(teamsOwner, "infrastructure").overcommitted).toBe(true);
+    setEnvelope(teamsOwner, "platform", { revision: 1, amount: 400 }),
+  ).toMatchObject({
+    status: 422,
+    body: {
+      detail: expect.stringContaining("Child teams of Infrastructure"),
+    },
+  });
   expect(
-    setEnvelope(teamsOwner, "platform", { revision: 2, amount: 270 }).status,
+    setEnvelope(teamsOwner, "platform", { revision: 1, amount: 270 }).status,
   ).toBe(200);
   expect(group(teamsOwner, "platform").assigned).toBe(270);
   expect(group(teamsOwner, "infrastructure").overcommitted).toBe(false);
   expect(
-    setEnvelope(teamsOwner, "marketing", { revision: 3, amount: 1 }).status,
+    setEnvelope(teamsOwner, "marketing", { revision: 2, amount: 1 }).status,
   ).toBe(404);
 });
 

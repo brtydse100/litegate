@@ -90,7 +90,7 @@ async def test_sso_mapped_team_reference_is_not_a_retirement_candidate(monkeypat
     assert "removed-group" not in service.configured_team_ids()
     assert await service.retirement_reason("removed") == "configured_reference"
     assert await service.retire_removed_teams() == []
-    upstream.team_info.assert_not_awaited()
+    assert "removed" not in [call.args[0] for call in upstream.team_info.await_args_list]
     litellm.delete_team.assert_not_awaited()
     with local_users.connect() as db:
         assert db.execute("SELECT count(*) FROM audit_events WHERE action='organization.retirement'").fetchone()[0] == 0
@@ -183,13 +183,13 @@ async def test_used_or_pinned_teams_in_helm_and_never_managed_teams_are_kept(mon
     store.remember("alice", "", "sso", ["squad1"])
     store.remember("bob", "", "sso", ["squad2"])
     tree = settings.organization_hierarchy
-    used = {item.team_id for group in ("squad1", "squad2") for item in tree.lineage(tree.resolve("u", [group]))}
+    used = {tree.resolve("u", [group]).team_id for group in ("squad1", "squad2")}
     organization_retirement.mark_managed([*used, "marketing"])
     # "marketing" is pinned with litellmTeamId and has nobody. "unmanaged" exists in LiteLLM but LiteGate never created, adopted or synchronized it.
     monkeypatch.setattr(upstream, "team_info", AsyncMock(return_value=populated([], [])))
     assert await organization_retirement.retire_removed_teams() == []
     litellm.delete_team.assert_not_awaited()
-    upstream.team_info.assert_not_awaited()
+    assert not used & {call.args[0] for call in upstream.team_info.await_args_list}
 
 
 def removed(**changes) -> dict:

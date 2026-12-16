@@ -111,3 +111,19 @@ def test_spend_observation_survives_transfer_and_rejects_stale_period():
     assert store.reservations("period-b", {"alice": "new"}) == {}
     store.observe("period-a", [{"user_id": "alice", "node_id": "old", "spent": 10}])
     assert store.reservations("period-a", {}) == {"old": 30, "new": 5}
+
+
+def test_a_child_without_a_budget_counts_with_the_budgets_below_it():
+    allocation = module("budget_allocations")
+    levels = [
+        {"name": "Company", "groups": [{"members": [{"name": "Top", "litellmTeamId": "top"}]}]},
+        {"name": "Area", "groups": [{"parent": "Top", "members": [{"name": "Mid"}]}]},
+        {"name": "Team", "groups": [{"parent": "Mid", "members": [{"name": "A"}, {"name": "B"}]}]},
+    ]
+    nested = OrganizationHierarchy.model_validate({"levels": levels})
+    top, mid, a, b = nested.nodes.values()
+    before = allocation.allocate(nested, {top.id: 100, a.id: 60, b.id: 40}, {}, {})
+    after = allocation.allocate(nested, {top.id: 100, a.id: 60, b.id: 41}, {}, {})
+    assert before[top.id]["allocated"] == 100 and after[top.id]["allocated"] == 101
+    assert allocation.raised_overcommit(nested, before, after) == [top]
+    assert allocation.raised_overcommit(nested, after, before) == []

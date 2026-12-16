@@ -1,5 +1,6 @@
 # Complete reference and chart defaults. Copy this file to your own values.yaml,
-# then remove optional settings you do not need to override.
+# then remove optional settings you do not need to override. Every SSO and admin
+# setting can be deleted when unused, here or in your copy.
 # Pass your copy with --values; Helm fills omitted settings from this file.
 # Keep this bundled file intact so the chart retains its defaults.
 # Empty strings and false are explicit overrides; omit a key to use its default.
@@ -52,11 +53,29 @@ ingress:
 # owners: grants Organization access. perUser is a per-key allowance; groupTotal
 # is shared by the group's signed-in members as enforced key caps.
 # Groups and budgets are managed through these values; labels are chosen by you.
+# Recommended: write the hierarchy here as YAML. A team may list SSO groups and
+# user IDs together, and owners: names its team admins:
+# organizationHierarchy:
+#   levels:
+#     - name: Department
+#       groups:
+#         - members:
+#             - name: Engineering
+#               litellmTeamId: team-engineering
+#     - name: Team
+#       groups:
+#         - parent: Engineering
+#           members:
+#             - name: Platform
+#               ssoGroups: ["platform-users"]
+#               userIds: ["alice@example.com", "bob@example.com"]
+#               owners: ["alice@example.com"]
 organizationHierarchy:
   levels: []
 
-# Optional JSON hierarchy from an existing ConfigMap in this namespace.
-# Mutually exclusive with nonempty organizationHierarchy.levels.
+# Only for a hierarchy that another tool generates: the same structure as JSON,
+# read from a ConfigMap you create yourself. It can do nothing the YAML above
+# cannot. Use one or the other; setting both is refused.
 organizationHierarchyFile: {}
 # organizationHierarchyFile:
 #   configMap: litegate-hierarchy
@@ -151,7 +170,9 @@ config:
 
   # LiteGate admin access is separate from LiteLLM team membership.
   adminEmails: ""
-  adminGroups: ""
+  # SSO groups whose members are LiteGate administrators, comma-separated.
+  # Earlier versions called this adminGroups; that name still works.
+  ssoAdminGroups: ""
   # Inherit only LiteLLM's full proxy_admin role, never scoped/read-only roles.
   inheritLitellmAdmin: false
 

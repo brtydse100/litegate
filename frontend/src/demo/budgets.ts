@@ -5,7 +5,8 @@ import { demoGroups, demoMembers } from "./organization";
  * Browser-only budget planning, following the backend's rules: a parent team's
  * budget is split among its child teams, and a team of people gives each
  * person their manual override or an equal share (budget / people), capped by
- * the per-user limit. Splits may add up to more than the budget. Delegated
+ * the per-user limit. People's amounts may add up to more than the budget,
+ * child teams' may not. Delegated
  * owners redistribute inside their scope but cannot change their own team's
  * assigned total, raise their own allowance or set per-user limits.
  */
@@ -63,9 +64,20 @@ const perUserOf = (current: State, id: string) =>
 
 function allocate(current: State) {
   const rows: Record<string, Row> = {};
+  // A child team without a budget counts with the budgets below it.
+  const inChildren = (id: string): number =>
+    demoGroups
+      .filter((child) => child.parent_id === id)
+      .reduce(
+        (sum, child) =>
+          sum + (current.envelopes[child.id] ?? inChildren(child.id)),
+        0,
+      );
   for (const group of demoGroups) {
     const assigned = current.envelopes[group.id];
-    const children = demoGroups.filter((child) => child.parent_id === group.id);
+    const hasChildren = demoGroups.some(
+      (child) => child.parent_id === group.id,
+    );
     const people = demoMembers
       .filter((member) => member.node === group.id)
       .map((member) => member.user_id)
@@ -77,13 +89,10 @@ function allocate(current: State) {
     const users = Object.fromEntries(
       people.map((user) => [user, current.overrides[user] ?? share]),
     );
-    // Parents split among child teams, teams of people among people; either
-    // may add up to more than the budget, which still stops spend.
-    const allocated = children.length
-      ? children.reduce(
-          (sum, child) => sum + (current.envelopes[child.id] ?? 0),
-          0,
-        )
+    // Parents split among child teams, teams of people among people; people's
+    // amounts may add up to more than the budget, which still stops spend.
+    const allocated = hasChildren
+      ? inChildren(group.id)
       : Object.values(users).reduce<number>(
           (sum, value) => sum + (value ?? 0),
           0,
@@ -210,6 +219,29 @@ function edit(
         403,
         "A parent or system administrator must increase your personal allowance",
       );
+  }
+  const excess = (rows: Record<string, Row>, id: string) =>
+    Math.max(0, -(rows[id].remainder ?? 0));
+  const over = demoGroups.find(
+    ({ id }) =>
+      demoGroups.some((child) => child.parent_id === id) &&
+      excess(after, id) > excess(before, id),
+  );
+  if (over) {
+    if (!actor.allows(over.id))
+      return fail(
+        422,
+        "A team above this one does not have enough budget for this amount; ask a system administrator",
+      );
+    const usd = (cents: number) =>
+      (cents / 100).toLocaleString("en-US", {
+        style: "currency",
+        currency: "USD",
+      });
+    return fail(
+      422,
+      `Child teams of ${over.name} would have ${usd(after[over.id].allocated)} in budgets, more than its ${usd(after[over.id].assigned)}. Lower a child budget or raise ${over.name}'s first`,
+    );
   }
   state = { ...next, revision: state.revision + 1 };
   return { status: 200, body: budgetView(actor) };

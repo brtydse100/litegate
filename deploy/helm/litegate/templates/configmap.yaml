@@ -15,7 +15,10 @@
 {{- if and (gt $genericCount 0) (or .Values.config.oidcIssuerUrl (gt $manualEndpointCount 0)) -}}
 {{- fail "Configure either generic SSO or OIDC, not both" -}}
 {{- end -}}
-{{- $requireTeamMapping := .Values.config.ssoRequireTeamMapping -}}
+{{- $requireTeamMapping := .Values.config.ssoRequireTeamMapping | default false -}}
+{{- if and .Values.config.ssoAdminGroups .Values.config.adminGroups (ne .Values.config.ssoAdminGroups .Values.config.adminGroups) -}}
+{{- fail "config.adminGroups was renamed to config.ssoAdminGroups; remove adminGroups" -}}
+{{- end -}}
 {{- if or .Values.config.organizationMapping .Values.config.organizationMappingFile -}}
 {{- fail "organizationMapping/organizationMappingFile were removed in 2.15.1; migrate emails to organizationHierarchy.levels[].groups[].members[].userIds" -}}
 {{- end -}}
@@ -59,23 +62,35 @@ data:
   KEY_ROTATION_SETTLE_SECONDS: {{ .Values.config.keyRotationSettleSeconds | quote }}
   AUDIT_RETENTION_DAYS: {{ .Values.config.auditRetentionDays | quote }}
   AUDIT_CLEANUP_BATCH_SIZE: {{ .Values.config.auditCleanupBatchSize | quote }}
+  {{- if not (kindIs "invalid" .Values.config.adminEmails) }}
   ADMIN_EMAILS: {{ .Values.config.adminEmails | quote }}
-  ADMIN_GROUPS: {{ .Values.config.adminGroups | quote }}
+  {{- end }}
+  SSO_ADMIN_GROUPS: {{ .Values.config.ssoAdminGroups | default .Values.config.adminGroups | default "" | quote }}
+  {{- if not (kindIs "invalid" .Values.config.inheritLitellmAdmin) }}
   INHERIT_LITELLM_ADMIN: {{ .Values.config.inheritLitellmAdmin | quote }}
+  {{- end }}
+  {{- if not (kindIs "invalid" .Values.config.ssoDefaultTeamId) }}
   SSO_DEFAULT_TEAM_ID: {{ .Values.config.ssoDefaultTeamId | quote }}
+  {{- end }}
   OIDC_REQUIRE_TEAM_MAPPING: {{ $requireTeamMapping | quote }}
   {{- if .Values.config.localAuthUsername }}
   LOCAL_AUTH_USERNAME: {{ .Values.config.localAuthUsername | quote }}
   {{- end }}
   {{- if or .Values.config.oidcIssuerUrl .Values.config.genericAuthorizationEndpoint }}
+  {{- if not (kindIs "invalid" .Values.config.oidcGroupsClaim) }}
   OIDC_GROUPS_CLAIM: {{ .Values.config.oidcGroupsClaim | quote }}
-  OIDC_GROUP_TEAM_MAPPING: {{ .Values.config.oidcGroupTeamMapping | toJson | quote }}
+  {{- end }}
+  OIDC_GROUP_TEAM_MAPPING: {{ .Values.config.oidcGroupTeamMapping | default dict | toJson | quote }}
   {{- end }}
   {{- if .Values.config.oidcIssuerUrl }}
   OIDC_ISSUER_URL: {{ .Values.config.oidcIssuerUrl | quote }}
   OIDC_CLIENT_ID: {{ .Values.config.oidcClientId | quote }}
+  {{- if not (kindIs "invalid" .Values.config.oidcRedirectUri) }}
   OIDC_REDIRECT_URI: {{ .Values.config.oidcRedirectUri | quote }}
+  {{- end }}
+  {{- if not (kindIs "invalid" .Values.config.oidcScopes) }}
   OIDC_SCOPES: {{ .Values.config.oidcScopes | quote }}
+  {{- end }}
   {{- end }}
   {{- if .Values.config.oidcAuthorizationEndpoint }}
   OIDC_AUTHORIZATION_ENDPOINT: {{ .Values.config.oidcAuthorizationEndpoint | quote }}
@@ -87,13 +102,27 @@ data:
   GENERIC_AUTHORIZATION_ENDPOINT: {{ .Values.config.genericAuthorizationEndpoint | quote }}
   GENERIC_TOKEN_ENDPOINT: {{ .Values.config.genericTokenEndpoint | quote }}
   GENERIC_USERINFO_ENDPOINT: {{ .Values.config.genericUserinfoEndpoint | quote }}
+  {{- if not (kindIs "invalid" .Values.config.genericRedirectUri) }}
   GENERIC_REDIRECT_URI: {{ .Values.config.genericRedirectUri | quote }}
+  {{- end }}
+  {{- if not (kindIs "invalid" .Values.config.genericScope) }}
   GENERIC_SCOPE: {{ .Values.config.genericScope | quote }}
+  {{- end }}
+  {{- if not (kindIs "invalid" .Values.config.genericUserIdAttribute) }}
   GENERIC_USER_ID_ATTRIBUTE: {{ .Values.config.genericUserIdAttribute | quote }}
+  {{- end }}
+  {{- if not (kindIs "invalid" .Values.config.genericUserEmailAttribute) }}
   GENERIC_USER_EMAIL_ATTRIBUTE: {{ .Values.config.genericUserEmailAttribute | quote }}
+  {{- end }}
+  {{- if not (kindIs "invalid" .Values.config.genericClientUsePkce) }}
   GENERIC_CLIENT_USE_PKCE: {{ .Values.config.genericClientUsePkce | quote }}
+  {{- end }}
+  {{- if not (kindIs "invalid" .Values.config.genericIncludeClientId) }}
   GENERIC_INCLUDE_CLIENT_ID: {{ .Values.config.genericIncludeClientId | quote }}
+  {{- end }}
+  {{- if not (kindIs "invalid" .Values.config.genericRequireVerifiedEmail) }}
   GENERIC_REQUIRE_VERIFIED_EMAIL: {{ .Values.config.genericRequireVerifiedEmail | quote }}
+  {{- end }}
   {{- end }}
   {{- if .Values.config.keyMaxBudget }}
   KEY_MAX_BUDGET: {{ .Values.config.keyMaxBudget | quote }}

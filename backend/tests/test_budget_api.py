@@ -171,16 +171,37 @@ async def test_overcommitted_leaf_manual_amounts_are_accepted_and_flagged_in_sco
 
 
 @pytest.mark.asyncio
-async def test_child_budgets_may_add_up_to_more_than_the_parent(monkeypatch, context):
+async def test_child_budgets_may_not_add_up_to_more_than_the_parent(monkeypatch, context):
     _, root, child, actor = context
     routes = router(monkeypatch)
     monkeypatch.setattr(organization_access, "resolve_scope", AsyncMock(return_value=organization_access.GLOBAL_SCOPE))
-    view = await routes.edit_envelope(child.id, routes.EnvelopeEdit(revision=0, amount=150), actor)
-    assert view["revision"] == 1
-    rows = {row["id"]: row for row in view["groups"]}
-    assert rows[root.id]["assigned"] == 100 and rows[root.id]["allocated"] == 150 and rows[root.id]["remainder"] == -50
-    assert rows[root.id]["overcommitted"] is True
-    assert rows[child.id]["overcommitted"] is False
+
+    async def edit(node, amount):
+        revision = routes.store.read()["revision"]
+        return await routes.edit_envelope(node.id, routes.EnvelopeEdit(revision=revision, amount=amount), actor)
+
+    with pytest.raises(HTTPException) as raised:
+        await edit(child, 150)
+    assert raised.value.status_code == 422 and "$150.00" in raised.value.detail and "$100.00" in raised.value.detail
+    await edit(child, 100)  # Exactly the parent's budget is fine.
+    with pytest.raises(HTTPException) as lowered:  # Nor may the parent shrink below its children.
+        await edit(root, 99)
+    assert lowered.value.status_code == 422
+    assert routes.store.read()["revision"] == 1
+
+
+@pytest.mark.asyncio
+async def test_child_budgets_already_above_the_parent_are_shown_and_can_only_shrink(monkeypatch, context):
+    _, root, child, actor = context
+    routes = router(monkeypatch)
+    monkeypatch.setattr(organization_access, "resolve_scope", AsyncMock(return_value=organization_access.GLOBAL_SCOPE))
+    routes.store.edit(0, lambda state: state["envelopes"].update({child.id: 150_000_000}))
+    rows = {row["id"]: row for row in (await routes.budget_view(actor))["groups"]}
+    assert rows[root.id]["overcommitted"] is True and rows[root.id]["remainder"] == -50
+    with pytest.raises(HTTPException):
+        await routes.edit_envelope(child.id, routes.EnvelopeEdit(revision=1, amount=151), actor)
+    await routes.edit_envelope(child.id, routes.EnvelopeEdit(revision=1, amount=120), actor)
+    await routes.edit_envelope(root.id, routes.EnvelopeEdit(revision=2, amount=110), actor)
 
 
 @pytest.mark.asyncio

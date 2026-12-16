@@ -141,10 +141,13 @@ is split among them in integer micro-dollars. Zero is a manual zero allocation; 
 blank override means the equal share. Manual overrides persist across
 recalculation. Conflicting revision edits are rejected transactionally.
 
-Splits may **overcommit**: child budgets may add up to more than the parent's,
-and people's manual amounts to more than their team's. Such edits are saved, and
-the team shows a warning ("spend stops at this team's budget"), because key caps
-stop spend at every budgeted team anyway. Owners cannot edit the budget of the
+People's manual amounts may add up to more than their team's budget. Such edits
+are saved and the team shows a warning, because key caps stop spend at every
+budgeted team anyway. Child teams' budgets may **not** add up to more than the
+parent's: an edit that would do so, by raising a child or lowering the parent, is
+refused with the amounts. A child without a budget counts with the budgets below
+it. If configured budgets already exceed the parent's, LiteGate still starts,
+shows a warning and accepts only edits that do not make it worse. Owners cannot edit the budget of the
 top team they own or raise their own personal allowance, including indirectly:
 they cannot raise the budget of the team they belong to, or of any team above it.
 Only an owner of the parent team or a system administrator changes a team's
@@ -251,13 +254,14 @@ LiteGate created (recorded when its own create request is confirmed), adopted
 by name in version 2.23, or synchronized as a hierarchy group (including
 explicit `litellmTeamId` teams); teams that were never part of the hierarchy
 are never candidates. Candidates are teams of removed groups, a group's earlier
-team after its ID changed, and the team of a configured group without people. A
+team after its ID changed, and the team of a configured group without people, such as a parent. A
 configured `litellmTeamId` team or one referenced by another setting is never a
 candidate. Each reconciliation pass handles them as follows:
 
 - Members whose synchronized group now lives in another team are removed from
   it (`organization.membership_removed`). People moving between groups also
-  leave their old managed teams as part of their own synchronization.
+  leave their old managed teams as part of their own synchronization, and people
+  that earlier versions also put in a parent team with `litellmTeamId` leave it.
 - When a fresh read shows no members, no memberships and no keys, the team is
   deleted (`organization.team_deleted`) and forgotten.
 - Anything else (unknown members, keys, a local identity still pointing at it,

@@ -63,12 +63,9 @@ def upgrade(native, monkeypatch):  # noqa: F811
 def settled(state, old, old_area) -> None:
     assert state["keys"]["key-old"]["team_id"] == "litegate-org-engineering-platform"
     assert state["keys"]["key-old"]["spend"] == 42
-    assert {team for team, user in state["members"] if user == "alice"} == {
-        "engineering",
-        "litegate-org-engineering",
-        "litegate-org-engineering-platform",
-    }
-    assert set(state["teams"]) == {"engineering", "litegate-org-engineering", "litegate-org-engineering-platform"}
+    # Alice is only in her own team; the parent without litellmTeamId had nobody left.
+    assert {team for team, user in state["members"] if user == "alice"} == {"litegate-org-engineering-platform"}
+    assert set(state["teams"]) == {"engineering", "litegate-org-engineering-platform"}
     identity = store.get("alice")
     assert identity["team_id"] == "litegate-org-engineering-platform" and identity["sync_error"] is None
 
@@ -287,7 +284,7 @@ async def test_rename_in_helm_ends_with_the_old_team_gone(upgrade, monkeypatch):
     monkeypatch.setattr(settings, "organization_hierarchy", tree(("Core", "Data")))
     store.remember("alice", "alice@example.com", "sso", ["Core"])
     assert await sync.reconciliation_attempt() is True
-    assert set(state["teams"]) == {"engineering", "litegate-org-engineering", "litegate-org-engineering-core"}
+    assert set(state["teams"]) == {"engineering", "litegate-org-engineering-core"}
     assert state["keys"]["key-old"]["team_id"] == "litegate-org-engineering-core"
     assert state["keys"]["key-old"]["spend"] == 42
 

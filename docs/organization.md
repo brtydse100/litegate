@@ -148,15 +148,26 @@ the same name as a group, or one with the derived ID that LiteGate did not
 create, it stays untouched and administrators see it under **Needs attention**.
 To use that team for the group, set `litellmTeamId` to its ID.
 
+### Each person is in one team
+
+In LiteLLM a person belongs only to their own team, not to the teams above it.
+Budgets and spend of parent groups are calculated by LiteGate from the teams
+below them, so nothing is lost. Versions up to 3.0 added people to every team on
+their path; LiteGate removes those memberships by itself after the upgrade. Keys,
+spend and budgets do not change. Memberships in teams that LiteGate does not
+manage, or that `ssoDefaultTeamId` and `oidcGroupTeamMapping` name, stay.
+
 ### Teams exist only while someone needs them
 
-LiteGate creates a group's team, and the teams of the groups above it, when the
+LiteGate creates a group's team when the
 first person mapped to it exists in LiteLLM: at their first sign-in, or when the
 synchronization finds a configured `userIds` entry there. Until then the group
 appears with zero people and spend, and its budgets can be edited as usual.
 
-When a configured group has no people left and its team has no members and no
-keys, LiteGate deletes the team. Its LiteLLM settings (models, limits,
+When a configured group has no people of its own and its team has no members and
+no keys, LiteGate deletes the team. That includes parent groups, unless they have
+`litellmTeamId`. Spend recorded on a deleted team itself, for example from before
+people moved to the teams below it, no longer counts in the group's total. Its LiteLLM settings (models, limits,
 guardrails and so on) are kept in LiteGate's database and put back, under the
 same ID, when someone joins again. Teams with `litellmTeamId`, and teams other
 settings refer to, are never deleted while they are configured.
@@ -307,6 +318,10 @@ with the command above after adding a mount or changing the file. For plain
 Docker, use `--mount type=bind,src=<absolute-host-path>,dst=/app/backend/organization.json,readonly`
 and `-e ORGANIZATION_HIERARCHY_FILE=/app/backend/organization.json`.
 
+Inline YAML is the recommended input. JSON input reads the **same structure** from
+a separate file and adds no features; use it only when another tool generates the
+hierarchy. Choose one of them.
+
 For Helm, create a ConfigMap in the release namespace:
 
 ```bash
@@ -351,7 +366,16 @@ case-insensitively. The existing `oidcGroupsClaim` setting supports dotted claim
 paths and applies to OIDC and generic OAuth. `userIds` matches exact internal IDs,
 including local accounts such as `local:alice`; the Local users page shows IDs.
 
-A match assigns the group and all its ancestors. Multiple matches must lie on
+One group may use `ssoGroups` and `userIds` together; matching either is enough:
+
+```yaml
+- name: Platform
+  ssoGroups: ["platform-users"]
+  userIds: ["alice@example.com", "local:bob"]
+  owners: ["alice@example.com"]   # Team admin of Platform
+```
+
+A match assigns the group; its parents follow from the hierarchy. Multiple matches must lie on
 one path; the deepest compatible match wins. A higher-level match does not guess
 a child. Conflicting paths reject login before a session is issued. A removed
 mapping for a previously managed user blocks new login and key creation/replacement until
@@ -621,8 +645,8 @@ existing remote account as an operator assignment; local accounts require exact 
 
 Email and `ssoGroups` matches use the same single-path resolver. People match
 only teams without sub-teams, which inherit budgets from their ancestors. Conflicting
-paths reject access rather than selecting one by order. Ancestor membership,
-key migration, and enforced allowances use the existing hierarchy lifecycle.
+paths reject access rather than selecting one by order. Team membership, key
+migration, and enforced allowances use the existing hierarchy lifecycle.
 
 The first hierarchy synchronization runs beside startup: LiteGate loads its
 database and hierarchy, serves requests at once, and readiness does not wait for

@@ -32,11 +32,11 @@ async def test_no_team_is_created_before_someone_needs_it_and_pages_show_zero(fr
 
 
 @pytest.mark.asyncio
-async def test_first_sign_in_creates_the_team_and_its_ancestors_in_one_go(fresh):
+async def test_first_sign_in_creates_and_joins_only_the_persons_own_team(fresh):
     node = await sync.remember("bob", "bob@example.com", "sso", ["Platform"])
     assert node.team_id == "litegate-org-engineering-platform"
-    assert set(fresh["teams"]) == {"engineering", "litegate-org-engineering", "litegate-org-engineering-platform"}
-    assert {team for team, user in fresh["members"] if user == "bob"} == set(fresh["teams"])
+    assert set(fresh["teams"]) == {"engineering", "litegate-org-engineering-platform"}
+    assert {team for team, user in fresh["members"] if user == "bob"} == {"litegate-org-engineering-platform"}
     assert await sync.reconciliation_attempt() is True
     assert "litegate-org-engineering-data" not in fresh["teams"]
 
@@ -65,7 +65,7 @@ async def emptied(state) -> None:
 async def test_empty_team_in_helm_is_deleted_and_returns_with_its_settings(fresh):
     await emptied(fresh)
     assert await sync.reconciliation_attempt() is True
-    assert set(fresh["teams"]) == {"engineering", "litegate-org-engineering", "litegate-org-engineering-data"}
+    assert set(fresh["teams"]) == {"engineering", "litegate-org-engineering-data"}
     fresh["calls"].clear()
     assert await sync.reconciliation_attempt() is True  # No create/delete flapping.
     assert not calls(fresh, "/team/new") and not calls(fresh, "/team/delete")

@@ -1,6 +1,8 @@
 """Helm/Docker parity for governance and personal analytics settings."""
 
 import json
+import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -42,9 +44,9 @@ REMOVED = {
 }
 
 
-def render(*args):
+def render(*args, chart=ROOT / "deploy/helm/litegate"):
     result = subprocess.run(
-        ["helm", "template", "litegate", str(ROOT / "deploy/helm/litegate"), *args],
+        ["helm", "template", "litegate", str(chart), *args],
         capture_output=True,
         text=True,
         check=False,
@@ -125,6 +127,47 @@ class FeatureConfiguration(unittest.TestCase):
                     )
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("schema", result.stderr.lower())
+
+    def test_sso_and_admin_settings_can_be_deleted_from_the_chart_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chart = Path(directory) / "chart"
+            shutil.copytree(ROOT / "deploy/helm/litegate", chart)
+            values = yaml.safe_load((chart / "values.yaml").read_text())
+            values["config"] = {
+                name: value
+                for name, value in values["config"].items()
+                if not re.match(r"(oidc|generic|sso|admin[EG]|inherit)", name)
+            }
+            for extra in (
+                {},
+                {"oidcIssuerUrl": "https://sso.example.com", "oidcClientId": "x"},
+            ):
+                values["config"].update(extra)
+                (chart / "values.yaml").write_text(yaml.safe_dump(values))
+                env = next(
+                    doc["data"]
+                    for doc in render(chart=chart)
+                    if doc["kind"] == "ConfigMap"
+                )
+                self.assertNotIn(None, env.values())
+                self.assertEqual(env["OIDC_REQUIRE_TEAM_MAPPING"], "false")
+                self.assertEqual(env["SSO_ADMIN_GROUPS"], "")
+                # Absent settings use the backend's defaults.
+                self.assertNotIn("OIDC_SCOPES", env)
+
+    def test_admin_groups_earlier_name_still_works(self):
+        for arguments in (
+            ["--set", "config.adminGroups=Admins"],
+            ["--set", "config.ssoAdminGroups=Admins"],
+        ):
+            env = next(
+                doc["data"]
+                for doc in render(*arguments)
+                if doc["kind"] == "ConfigMap"
+            )
+            self.assertEqual(env["SSO_ADMIN_GROUPS"], "Admins")
+        with self.assertRaisesRegex(AssertionError, "renamed to config.ssoAdminGroups"):
+            render("--set", "config.adminGroups=A,config.ssoAdminGroups=B")
 
     def test_removed_settings_refuse_to_render(self):
         docker = yaml.safe_load(
