@@ -111,3 +111,38 @@ async def test_a_group_that_gives_up_its_pinned_id_to_a_new_group_keeps_its_sett
     assert state["teams"][platform.team_id]["models"] == ["gpt-bob"]
     assert (platform.team_id, "bob") in state["members"] and (TEAM, "bob") not in state["members"]
     assert (TEAM, "dana") in state["members"] and not state["teams"][TEAM].get("models")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pinned", [False, True])
+async def test_a_returning_name_does_not_get_settings_that_left_with_the_rename(occupied, pinned):
+    """Platform Team -> Platform-Team keeps the team; a later Platform Team is another group."""
+    state, start, switch = occupied
+    await start()
+    # Its settings are in LiteGate's records too, as after a migration or a deleted empty team.
+    await sync.remember("bob", "bob@example.com", "sso", ["Data"])
+    assert await sync.reconciliation_attempt() is True
+    await sync.remember("bob", "bob@example.com", "sso", ["Platform Team"])
+    assert state["teams"][TEAM]["models"] == ["gpt-bob"]
+
+    switch(**({"Platform-Team": TEAM} if pinned else {}))
+    store.remember("bob", "bob@example.com", "sso", ["Platform-Team"])
+    assert await sync.reconciliation_attempt() is True
+    assert state["teams"][TEAM]["models"] == ["gpt-bob"] and (TEAM, "bob") in state["members"]
+
+    switch(("Platform Team", "Data"))
+    store.remember("bob", "bob@example.com", "sso", ["Data"])
+    store.remember("dana", "dana@example.com", "sso", ["Platform Team"])
+    joined = []
+    add = litellm.add_team_member
+
+    async def joining(team_id, user_id):
+        if (team_id, user_id) == (TEAM, "dana"):
+            joined.append(state["teams"][TEAM].get("models"))
+        return await add(team_id, user_id)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(litellm, "add_team_member", joining)
+        for _ in range(2):
+            assert await sync.reconciliation_attempt() is True
+    assert joined == [None] and (TEAM, "bob") not in state["members"]
