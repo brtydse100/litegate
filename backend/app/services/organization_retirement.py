@@ -32,8 +32,15 @@ def mark_created(team_id: str, node_id: str) -> None:
 
 
 def assign(team_id: str, node_id: str) -> None:
-    """Remember which group a managed team serves: another group can later get the same readable ID."""
+    """Remember which group a managed team serves: another group can later get the same readable ID.
+
+    After a rename the settings went along with the team, so the former name's
+    saved copy is dropped; a later group with that name must not receive it.
+    """
+    former = assigned(team_id)
     with local_users.connect() as db:
+        if former and former != node_id and former not in settings.organization_hierarchy.nodes:
+            db.execute("DELETE FROM organization_team_settings WHERE node_id=?", (former,))
         db.execute("UPDATE organization_owned_teams SET node_id=? WHERE team_id=? AND node_id IS NOT ?", (node_id, team_id, node_id))
 
 

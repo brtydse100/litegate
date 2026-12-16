@@ -319,6 +319,8 @@ async def test_a_team_with_an_unknown_member_or_key_is_kept_and_explained(readab
 
 @pytest.mark.asyncio
 async def test_a_group_that_gets_another_groups_id_does_not_inherit_its_people_or_settings(readable):
+    from app.services import organization_retirement
+
     before, team = await readable.start(), readable.leaf.team_id
     await organization_sync.remember(readable.user, "", "explicit", [])
     renamed = readable.first.replace(" ", "-")
@@ -332,5 +334,6 @@ async def test_a_group_that_gets_another_groups_id_does_not_inherit_its_people_o
     for _ in range(2):
         assert await organization_sync.reconciliation_attempt() is True
     info = await organization.team_info(team)
-    assert organization.membership(info, readable.other) and not organization.membership(info, readable.user)
+    people = organization_retirement.member_ids(info)  # Without limits, a person is only in the roster.
+    assert readable.other in people and readable.user not in people
     assert "models" not in await readable.settings_of(team)
