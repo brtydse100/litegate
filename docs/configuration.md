@@ -172,11 +172,13 @@ ancestor matches select the deepest team and its inherited budget. Conflicting
 paths reject access rather than selecting one by order. Ancestor membership,
 key migration, and enforced allowances use the existing hierarchy lifecycle. A
 person with conflicting or removed mappings does not fail the organization sweep
-for everyone else; their key keeps its current cap until the mapping is fixed.
+for everyone else; their key keeps its current cap until the mapping is fixed. To
+free their share of the budget, block or delete their key in LiteLLM.
 
-Startup awaits the first hierarchy reconciliation attempt before serving requests,
-then sweeps every `organization_sync_interval_seconds` (default `900`, allowed
-`60`–`86400`). Budget and per-user limit edits wake the sweep early. A failed or
+The first hierarchy synchronization runs beside startup: LiteGate loads its
+database and hierarchy, serves requests at once, and readiness does not wait for
+the pass. It then sweeps every `organization_sync_interval_seconds` (default `900`,
+allowed `60`–`86400`). Budget and per-user limit edits wake the sweep early. A failed or
 unverified pass retries after a minute, then backs off by doubling up to the
 interval while the problem persists; passes are always at least 60 seconds
 apart. Sign-in and key operations synchronize their own user immediately. Period
@@ -201,12 +203,13 @@ claims, remain authoritative. Subject-based login, email verification and existi
 bindings are unchanged; new SSO users are provisioned keylessly only at login.
 
 Existing keys keep their secrets, aliases, model access and spend during policy
-migration. Per-user errors remain visible; finishing the startup attempt does
+migration. Per-user errors remain visible; finishing the first attempt does
 not guarantee every remote write succeeded. Review synchronization errors and
 retry after correcting upstream availability or conflicting assignments.
-The Helm startup probe allows 30 minutes before liveness checks begin; installations
-with larger migrations must allow more startup time. No new backend setting is
-required.
+A large migration does not delay the health probes. Until the first pass has
+verified everyone's spend, people already synchronized sign in immediately, and a
+sign-in or key operation that changes a budget reads everyone's spend first; if
+that read fails, no cap changes. No new backend setting is required.
 
 In 2.15.1, `organization_mapping`, `organization_mapping_file`,
 `config.organizationMapping`, and `config.organizationMappingFile` are removed.

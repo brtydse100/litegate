@@ -64,6 +64,11 @@ async def test_uncapped_roster_member_does_not_require_a_separate_budget_row(mon
     monkeypatch.setattr(upstream, "request", patch)
     await upstream.sync_member(node, "u", info)
     assert upstream.member_budget(info, "u")["per_user"] is None
+    # LiteLLM lists uncapped members only in the roster: nothing to add or reset.
+    litellm.add_team_member.assert_not_awaited()
+    patch.assert_not_awaited()
+    await upstream.sync_member(node, "u", {"team_info": {"members_with_roles": []}, "team_memberships": []})
+    litellm.add_team_member.assert_awaited_once()
     assert patch.call_args.kwargs["payload"]["max_budget_in_team"] is None
 
 

@@ -459,6 +459,13 @@ concurrency, sooner after a budget or per-user limit edit, and again during
 managed login/key creation. Changes that are not edits wait for the next full
 sweep: caps raised after a budget-period reset, newly listed explicit users, and
 key budgets changed directly in LiteLLM are repaired within one interval.
+A sweep first reads all keys, users and group teams in bulk, records everyone's
+spend, and leaves people alone whose key, caps, memberships and stored state already
+match. Only groups with a difference are read again under their lock and
+synchronized, so an unchanged sweep sends about one request per group plus one per
+100 keys, users and teams (an extra key listing is read for extra keys). If a bulk
+listing fails, lacks a field budgets depend on, changes while it is read, or needs more pages than there are people,
+LiteGate reads person by person instead.
 An explicit-user discovery failure is logged independently and does not prevent
 that cycle from updating teams and known users.
 Synchronization and key issuance serialize per user. A slow user's key update
@@ -617,9 +624,10 @@ only teams without sub-teams, which inherit budgets from their ancestors. Confli
 paths reject access rather than selecting one by order. Ancestor membership,
 key migration, and enforced allowances use the existing hierarchy lifecycle.
 
-Startup awaits the first hierarchy reconciliation attempt before serving requests,
-then sweeps every `organization_sync_interval_seconds` (default `900`, allowed
-`60`–`86400`). Budget and per-user limit edits wake the sweep early. A failed or
+The first hierarchy synchronization runs beside startup: LiteGate loads its
+database and hierarchy, serves requests at once, and readiness does not wait for
+the pass. It then sweeps every `organization_sync_interval_seconds` (default `900`,
+allowed `60`–`86400`). Budget and per-user limit edits wake the sweep early. A failed or
 unverified pass retries after a minute, then backs off by doubling up to the
 interval while the problem persists; passes are always at least 60 seconds
 apart. Sign-in and key operations synchronize their own user immediately. Period
@@ -644,12 +652,13 @@ claims, remain authoritative. Subject-based login, email verification and existi
 bindings are unchanged; new SSO users are provisioned keylessly only at login.
 
 Existing keys keep their secrets, aliases, model access and spend during policy
-migration. Per-user errors remain visible; finishing the startup attempt does
+migration. Per-user errors remain visible; finishing the first attempt does
 not guarantee every remote write succeeded. Review synchronization errors and
 retry after correcting upstream availability or conflicting assignments.
-The Helm startup probe allows 30 minutes before liveness checks begin; installations
-with larger migrations must allow more startup time. No new backend setting is
-required.
+A large migration does not delay the health probes. Until the first pass has
+verified everyone's spend, people already synchronized sign in immediately, and a
+sign-in or key operation that changes a budget reads everyone's spend first; if
+that read fails, no cap changes. No new backend setting is required.
 
 In 2.15.1, `organization_mapping`, `organization_mapping_file`,
 `config.organizationMapping`, and `config.organizationMappingFile` are removed.

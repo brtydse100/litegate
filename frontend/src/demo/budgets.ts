@@ -173,7 +173,7 @@ const fail = (status: number, detail: string): Result => ({
   body: { detail },
 });
 
-/** Applies a change unless it raises the actor's own share. */
+/** Applies a change unless it raises the actor's own share or a budget above their key. */
 function edit(
   actor: BudgetActor,
   revision: unknown,
@@ -193,6 +193,16 @@ function edit(
   const after = allocate(next);
   const own = demoMembers.find((member) => member.user_id === actor.userId);
   if (!actor.admin && own) {
+    let group = demoGroups.find((item) => item.id === own.node);
+    while (group) {
+      const { id, parent_id } = group;
+      if ((next.envelopes[id] ?? 0) > (state.envelopes[id] ?? 0))
+        return fail(
+          403,
+          "A parent or system administrator must increase the budget of a team you belong to",
+        );
+      group = demoGroups.find((item) => item.id === parent_id);
+    }
     const was = before[own.node].users[actor.userId] ?? 0;
     const now = after[own.node].users[actor.userId] ?? 0;
     if (now > was)

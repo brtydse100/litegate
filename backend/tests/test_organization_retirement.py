@@ -1,5 +1,6 @@
 """Ownership is evidence of creation, and cleanup deletes only verified-empty managed teams."""
 
+import asyncio
 from importlib import import_module, util
 from unittest.mock import AsyncMock
 
@@ -139,11 +140,11 @@ async def test_retirement_pass_starts_even_when_last_hierarchy_group_was_removed
     monkeypatch.setattr(settings, "analytics_enabled", False)
     monkeypatch.setattr(litellm, "start_client", AsyncMock())
     monkeypatch.setattr(litellm, "close_client", AsyncMock())
-    first = AsyncMock()
-    monkeypatch.setattr(organization_sync, "reconciliation_attempt", first)
-    monkeypatch.setattr(organization_sync, "run_reconciliation", AsyncMock())
+    sweep = AsyncMock()
+    monkeypatch.setattr(organization_sync, "run_reconciliation", sweep)
     async with lifespan(app):
-        first.assert_awaited_once()
+        await asyncio.sleep(0)
+        sweep.assert_awaited_once_with(first=True)
 
 
 @pytest.mark.asyncio

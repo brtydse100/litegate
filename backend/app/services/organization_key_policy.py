@@ -166,18 +166,32 @@ async def apply_key(node: OrganizationNode, key: dict) -> None:
         key.update(changes)
 
 
-async def finish_team(node: OrganizationNode) -> dict:
-    """Clear old native shared caps only after every affected key is protected."""
-    info = await upstream.team_info(node.team_id)
+def team_changes(node: OrganizationNode, info: dict) -> dict:
+    """What still has to change in a managed team's own budget settings."""
     team = info.get("team_info")
     if not isinstance(team, dict) or "max_budget" not in team:
         raise HTTPException(status_code=502, detail="Could not verify the managed team's policy")
     changes = {field: value for field, value in {"max_budget": None, "budget_duration": node.duration}.items() if team.get(field) != value}
     if upstream.default_member_budget(info) is not None:
         changes["team_member_budget"] = None
+    return changes
+
+
+def finished(node: OrganizationNode, info: dict) -> bool:
+    """Whether this record proves that ``finish_team`` has nothing to do."""
+    try:
+        return not team_changes(node, info)
+    except HTTPException:
+        return False
+
+
+async def finish_team(node: OrganizationNode) -> dict:
+    """Clear old native shared caps only after every affected key is protected."""
+    info = await upstream.team_info(node.team_id)
+    changes = team_changes(node, info)
     if not changes:
         return info
-    if team["max_budget"] is not None or "team_member_budget" in changes:
+    if info["team_info"]["max_budget"] is not None or "team_member_budget" in changes:
         for page in range(1, 51):
             result = await litellm.list_keys(page=page, size=100, team_id=node.team_id)
             for key in result["keys"]:

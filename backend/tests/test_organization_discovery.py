@@ -223,22 +223,24 @@ async def test_missing_users_skip_and_retry(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_lifespan_awaits_first_attempt_then_retry_waits(monkeypatch):
+async def test_lifespan_serves_during_the_first_attempt_then_retry_waits(monkeypatch):
     from app.main import app, lifespan
 
-    order = []
+    order, release = [], asyncio.Event()
 
     async def first():
         order.append("first")
-        await asyncio.sleep(0)
+        await release.wait()
         order.append("done")
 
     monkeypatch.setattr(sync, "reconciliation_attempt", first)
     monkeypatch.setattr(litellm, "start_client", AsyncMock())
     monkeypatch.setattr(litellm, "close_client", AsyncMock())
     async with lifespan(app):
-        assert order == ["first", "done"]
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.01)
+        assert order == ["first"]  # Already serving.
+        release.set()
+        await asyncio.sleep(0.01)
         assert order == ["first", "done"]
     waits = []
     monkeypatch.setattr(settings, "organization_sync_interval_seconds", 60)

@@ -48,7 +48,7 @@ def unmapped(identity: dict) -> str:
 
 
 def policy(node: OrganizationNode) -> dict:
-    return {"node_id": node.id, "per_user": node.per_user, "duration": node.duration}
+    return {"node_id": node.id, "parent_id": node.parent_id, "per_user": node.per_user, "duration": node.duration}
 
 
 async def record_identity(user_id: str, email: str, source: str, groups: list[str]) -> OrganizationNode | None:
@@ -153,7 +153,7 @@ async def sync_identity(identity: dict, info: dict, *, defer_finalization: bool 
     for ancestor in settings.organization_hierarchy.nodes.values():
         if ancestor.team_id in ancestor_teams:
             current = info if ancestor.team_id == node.team_id else await upstream.team_info(ancestor.team_id)
-            if upstream.membership(current, identity["user_id"]) is None:
+            if not upstream.is_member(current, identity["user_id"]):
                 await litellm.add_team_member(ancestor.team_id, identity["user_id"])
     await key_policy.apply_keys(node, existing, moves)
     await key_policy.record_moves(identity["user_id"], node, moves)
@@ -336,23 +336,23 @@ def request_reconciliation() -> None:
         _wake.set()
 
 
-async def run_reconciliation(failed: bool = False) -> None:
+async def run_reconciliation(*, first: bool = False) -> None:
     """Sweep every ``organization_sync_interval_seconds``, or sooner when woken.
 
-    Passes are at least a minute apart. Sign-ins and key operations already
-    synchronize their own user, so the full sweep only repairs drift. A failed
-    pass (``failed`` covers the startup attempt) or unverified budget state
-    retries after a minute, doubling up to the interval until a pass is clean.
+    ``first`` starts with a pass right away, beside startup. Passes are at least a
+    minute apart: sign-ins already synchronize their own user, so a sweep only
+    repairs drift. A failed pass or unverified budget state retries after a minute,
+    doubling up to the interval until a pass is clean.
     """
     global _wake
-    _wake = asyncio.Event()
-    retry = MIN_PASS_SPACING
+    _wake, retry, failed = asyncio.Event(), MIN_PASS_SPACING, False
+    if first:
+        failed = await reconciliation_attempt() is False
+        extra_keys.start_people_pass()
     while True:
         await asyncio.sleep(MIN_PASS_SPACING)
         interval = settings.organization_sync_interval_seconds
-        # Until a pass verifies budget state, every sign-in reads the whole
-        # installation, so failed or unverified passes retry after a minute,
-        # doubling up to the interval while the problem persists.
+        # Until a pass verifies budget state, every sign-in reads the whole installation.
         unverified = bool(settings.organization_hierarchy.levels) and budget_pass.cross_group_pending()
         if failed or unverified:
             wait, retry = retry, min(retry * 2, interval)

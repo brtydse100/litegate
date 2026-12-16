@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { openGroup } from "./organizationPanel";
 import { access, writeFile } from "node:fs/promises";
 
-// Real Keycloak, real LiteLLM 1.109.1 and the real backend with enforced
+// Real Keycloak, real LiteLLM 1.113.5 and the real backend with enforced
 // organization budgets. Restarts here delete the database, like a deployment
 // without persistent storage.
 const origin = "http://127.0.0.1:4176";

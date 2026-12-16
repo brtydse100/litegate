@@ -35,12 +35,15 @@ def issues() -> list[dict]:
     return [*organization_teams.issues(), *organization_retirement.issues(), *same_named]
 
 
-async def inspect() -> None:
-    """Claim teams older versions derived from a group's path; report unmanaged same-named teams."""
+async def inspect() -> dict[str, dict]:
+    """Claim teams older versions derived from a group's path; report unmanaged same-named teams.
+
+    Returns the teams LiteLLM listed, empty when the listing failed.
+    """
     try:
         teams = await litellm_snapshot.load_teams()
     except (HTTPException, TypeError, ValueError):
-        return  # Each group still checks its own teams before anyone moves.
+        return {}  # Each group still checks its own teams before anyone moves.
     tree = settings.organization_hierarchy
     derived = {f"litegate-org-{node_id}" for node_id in tree.nodes}
     await asyncio.to_thread(organization_retirement.mark_managed, sorted(derived & teams.keys()))
@@ -69,3 +72,4 @@ async def inspect() -> None:
         )
     _same_named.clear()
     _same_named.update(found)
+    return teams

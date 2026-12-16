@@ -34,6 +34,9 @@ CONTROLS = (
     "budget_fallbacks",
 )
 
+# Seconds a replacement expires early, so a differing LiteLLM clock cannot extend it.
+CLOCK_MARGIN = 30
+
 
 def requires_assistance(keys: list[dict]) -> bool:
     return any(key.get("model_max_budget") or key.get("budget_limits") for key in keys)
@@ -52,8 +55,8 @@ async def snapshot(user_id: str, existing: list[dict]) -> dict:
 def same(field: str, actual, expected) -> bool:
     if field == "expires" and actual and expected:
         try:
-            # LiteLLM accepts a relative duration with whole-second precision.
-            return 0 <= (timestamp(expected) - timestamp(actual)).total_seconds() < 2
+            # LiteLLM applies a relative duration on its own clock: earlier is fine, later never.
+            return 0 <= (timestamp(expected) - timestamp(actual)).total_seconds() <= 2 * CLOCK_MARGIN
         except (TypeError, ValueError):
             return False
     return actual == expected
@@ -77,7 +80,7 @@ async def preserve(user_id: str, policy: dict, replacement: str) -> dict | None:
             changes["duration"] = None
         else:
             try:
-                seconds = int((timestamp(expires) - datetime.now(timezone.utc)).total_seconds()) - 1
+                seconds = int((timestamp(expires) - datetime.now(timezone.utc)).total_seconds()) - CLOCK_MARGIN
             except (TypeError, ValueError):
                 raise HTTPException(status_code=502, detail="Could not verify the source key's expiration") from None
             if seconds <= 0:

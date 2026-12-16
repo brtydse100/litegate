@@ -45,6 +45,9 @@ from app.services import budget_allocations as allocation, budget_store, databas
 # Latest verified current-period spend per user, in micro-dollars. A snapshot
 # copies it when built; shares never fall below that consumed spend.
 _spent: dict[str, int] = {}
+# When each person was last observed, so a slower bulk read never replaces a newer one.
+_observed_at: dict[str, int] = {}
+_observations = 0
 _snapshot: dict | None = None
 _primed = False
 _tickets = itertools.count(1)
@@ -52,6 +55,8 @@ _lock = threading.Lock()
 # Users marked by this process, so a key holder recorded after a snapshot was
 # built is never mistaken for a non-participant and capped at zero.
 _marked: set[str] = set()
+# People no team lists any more who have no working key and no spend left to count.
+_left: set[str] = set()
 _pinned: contextvars.ContextVar[dict | None] = contextvars.ContextVar("budget_snapshot", default=None)
 
 
@@ -63,10 +68,11 @@ def enforced() -> bool:
     return bool(settings.organization_hierarchy.levels)
 
 
-def mark_participant(user_id: str) -> None:
+def mark_participant(*user_ids: str) -> None:
+    now = datetime.now(timezone.utc).isoformat()
     with database.connect() as db:
-        db.execute("INSERT OR IGNORE INTO organization_participants VALUES (?, ?)", (user_id, datetime.now(timezone.utc).isoformat()))
-    _marked.add(user_id)
+        db.executemany("INSERT OR IGNORE INTO organization_participants VALUES (?, ?)", [(user_id, now) for user_id in user_ids])
+    _marked.update(user_ids)
 
 
 def participants() -> set[str]:
@@ -78,7 +84,15 @@ def _units(value, rounding) -> int:
     return int((Decimal(str(value)) * allocation.SCALE).to_integral_value(rounding=rounding))
 
 
+def observations() -> int:
+    """A mark to pass to ``observe_listing`` for a listing about to be read."""
+    return _observations
+
+
 def observe_spend(user_id: str, spend: float) -> None:
+    global _observations
+    _observations += 1
+    _observed_at[user_id] = _observations
     _spent[user_id] = _units(spend, ROUND_CEILING) if math.isfinite(spend) and spend > 0 else 0
 
 
@@ -90,6 +104,15 @@ async def observe(user_id: str, keys: list[dict]) -> None:
     if keys:
         observe_spend(user_id, person_keys.period_spend(keys))
         await asyncio.to_thread(mark_participant, user_id)
+
+
+async def observe_listing(listing: dict[str, list[dict]], since: int) -> None:
+    """Record many people read in bulk, never over a newer observation of a person."""
+    holders = {user_id: keys for user_id, keys in listing.items() if keys}
+    for user_id, keys in holders.items():
+        if _observed_at.get(user_id, 0) <= since:
+            observe_spend(user_id, person_keys.period_spend(keys))
+    await asyncio.to_thread(mark_participant, *holders)
 
 
 async def observe_all(user_ids: list[str], semaphore: asyncio.Semaphore) -> None:
@@ -114,6 +137,15 @@ async def observe_all(user_ids: list[str], semaphore: asyncio.Semaphore) -> None
     _primed = True
 
 
+async def observe_unplaced(user_id: str, keys: list[dict]) -> None:
+    """Record a person without a valid group, who stays counted while their keys can or did spend."""
+    await observe(user_id, keys)
+    if person_keys.period_spend(keys) > 0 or any(person_keys.usable(key) for key in keys):
+        _left.discard(user_id)
+    else:
+        _left.add(user_id)
+
+
 def spent() -> dict[str, int]:
     return dict(_spent) if enforced() else {}
 
@@ -122,7 +154,9 @@ def members() -> tuple[dict, dict]:
     """Map participating users to their direct group.
 
     Transient synchronization errors do not remove anyone: dropping a member
-    would cap their key at zero and enlarge everyone else's share.
+    would cap their key at zero and enlarge everyone else's share. For the same
+    reason a person with conflicting or removed mappings stays in their last team
+    while their key works or its spend counts (``observe_unplaced``).
     """
     tree = settings.organization_hierarchy
     active = participants()
@@ -133,7 +167,10 @@ def members() -> tuple[dict, dict]:
         try:
             node = tree.resolve(identity["user_id"], identity["groups"], email=identity["email"], source=identity["auth_source"])
         except MembershipConflict:
-            continue
+            node = None
+        if node is None and identity["user_id"] not in _left:
+            # Their team may be gone as well: its parent's budget still has to count them.
+            node = tree.team_nodes.get(identity["team_id"]) or tree.nodes.get((identity["policy"] or {}).get("parent_id"))
         if node:
             memberships[identity["user_id"]], emails[identity["user_id"]] = node.id, identity["email"]
     return memberships, emails

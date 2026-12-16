@@ -140,10 +140,12 @@ test("a team owner splits the team total among child teams but cannot change it"
       );
     }
     // The owner is one of Core's people: raising Core's budget would raise
-    // their own equal share (budget / people), so it is rejected.
+    // what their own key may spend, so it is rejected.
     const selfRaise = await patch(teamAdmin, `/groups/${core.id}`, "90");
     expect(selfRaise.status()).toBe(403);
-    expect((await selfRaise.json()).detail).toMatch(/personal allowance/);
+    expect((await selfRaise.json()).detail).toMatch(
+      /budget of a team you belong to/,
+    );
     // Setting a teammate's amount does not change the owner's own share;
     // amounts may add up to more than Core's budget.
     for (const amount of ["30", "1000", null]) {

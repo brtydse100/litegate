@@ -391,7 +391,8 @@ Preservation includes MCP/tag rate limits, policies and prompts. Administrator
 key updates and deletions share rotation's owner lock and recheck live ownership;
 updates targeting an already replaced key return a conflict for that item.
 Rotation rejects detected changes to the source policy before revoking it and
-returns the verified replacement expiration. Keys with additional budget windows
+returns the verified replacement expiration, which is up to a minute earlier
+than the source key's and never later. Keys with additional budget windows
 also require administrator-assisted rotation to retain their usage counters.
 
 To use the key's budget as its owner's individual allowance, explicitly include
@@ -608,8 +609,8 @@ dependency diagnostics.
 
 ### Startup hierarchy reconciliation and stored keys
 
-When hierarchy policy is configured, startup awaits its first reconciliation
-attempt, then sweeps every `ORGANIZATION_SYNC_INTERVAL_SECONDS` (default 900)
+When hierarchy policy is configured, the first reconciliation attempt runs beside
+startup without delaying requests or either health probe, then sweeps run every `ORGANIZATION_SYNC_INTERVAL_SECONDS` (default 900)
 and sooner after budget edits. Existing accounts may be discovered by an
 unresolved configured email after complete paginated exact-match validation.
 This is an operator assignment, not proof of an SSO login identity; unknown users
@@ -697,7 +698,8 @@ configuration-managed teams.
 Amounts are nonnegative, finite and have at most six decimal places (422
 otherwise). Conflicting revisions return 409; allocations above a budget are
 accepted and reported with `overcommitted`. An owner cannot increase their own
-personal allocation, directly or indirectly (403). Inaccessible groups and
+personal allocation, directly or indirectly, or the budget of their own team or
+any team above it (403). Inaccessible groups and
 people return 404. Qualified delegated portal users can use these scoped routes;
 other ordinary users and LiteLLM-key identities are denied. Activation requires
 a system administrator.
