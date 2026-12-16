@@ -94,7 +94,7 @@ async def test_failed_decrease_prevents_any_increase(org, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_multiple_key_owner_aborts_before_mutations(org, monkeypatch):
+async def test_multiple_key_owner_is_skipped_without_stopping_others(org, monkeypatch):
     from app.services import budget_pass
 
     org()
@@ -103,9 +103,8 @@ async def test_multiple_key_owner_aborts_before_mutations(org, monkeypatch):
     operation = AsyncMock()
     update = AsyncMock()
     monkeypatch.setattr(litellm, "update_key", update)
-    with pytest.raises(HTTPException, match="409"):
-        await budget_pass.serialized(operation)()
-    operation.assert_not_awaited()
+    await budget_pass.serialized(operation)()
+    operation.assert_awaited_once()
     update.assert_not_awaited()
 
 

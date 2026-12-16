@@ -1,5 +1,6 @@
 import asyncio
 import hmac
+from collections.abc import Awaitable
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Cookie, Depends, Form, HTTPException, Query, Request
@@ -9,13 +10,14 @@ import jwt
 from app.config import settings
 from app.dependencies import get_current_user
 from app.models import CurrentUser
+from app.organization import OrganizationNode
 from app.rate_limit import check_login_rate_limit, clear_login_failures, record_login_failure
 from app.services import litellm as llm
 from app.services import analytics_store, local_users
-from app.services import generic_sso
+from app.services import extra_keys, generic_sso
 from app.services import key_team_migration
 from app.services import oidc as oidc_svc
-from app.services import organization_messages, organization_sync
+from app.services import organization_messages, organization_store, organization_sync
 from app.services.sso_legacy import resolve_sso_user_id
 from app.services.sso_identity import lookup_binding, provider_authority
 
@@ -74,6 +76,24 @@ def _is_litellm_proxy_admin(user: dict | None) -> bool:
         return False
     details = user.get("user_info", user)
     return isinstance(details, dict) and details.get("user_role") == "proxy_admin"
+
+
+async def _synchronize(
+    user_id: str, synchronization: Awaitable[OrganizationNode | None], *, administrator: bool
+) -> tuple[OrganizationNode | None, bool]:
+    """Synchronize at sign-in; also whether an administrator's several working keys prevented it.
+
+    LiteGate never blocks an administrator's keys, so this must not keep them out.
+    Their caps stay as they are and the error stays on the Organization page.
+    Every other error, and everybody else, is still refused.
+    """
+    try:
+        return await synchronization, False
+    except HTTPException as exc:
+        if not administrator or organization_messages.login_error_code(exc.detail) != "organization_multiple_keys":
+            raise
+        await asyncio.to_thread(organization_store.failed, user_id, str(exc.detail))
+        return None, True
 
 
 @router.get("/login")
@@ -169,17 +189,19 @@ async def _callback(code: str, state: str, state_cookie: str | None):
     provisioned_user = await llm.ensure_user_exists(user_id, email)
     if provisioned_user is None and (node or team_ids or settings.oidc_require_team_mapping or settings.inherit_litellm_admin):
         raise HTTPException(status_code=502, detail="Could not provision the LiteLLM user")
-    node = await organization_sync.synchronize_user(user_id)
-    if node:
-        team_ids = [node.team_id, *[team for team in team_ids if team != node.team_id]]
-    if team_ids:
-        await llm.sync_user_team_memberships(user_id, email, team_ids)
-        if node is None:
-            await key_team_migration.migrate_user_keys(user_id, email, team_ids[0])
-
     role = "admin" if settings.is_admin_identity(email, claims) else "user"
     if settings.inherit_litellm_admin and _is_litellm_proxy_admin(provisioned_user):
         role = "admin"
+    await extra_keys.at_sign_in(user_id, provisioned_user, administrator=role == "admin")
+    synchronized, prevented = await _synchronize(user_id, organization_sync.synchronize_user(user_id), administrator=role == "admin")
+    node = node if prevented else synchronized
+    if node:
+        team_ids = [node.team_id, *[team for team in team_ids if team != node.team_id]]
+    if team_ids:
+        # Without a synchronization the organization team may not exist yet.
+        await llm.sync_user_team_memberships(user_id, email, team_ids[1:] if prevented else team_ids)
+        if node is None:
+            await key_team_migration.migrate_user_keys(user_id, email, team_ids[0])
 
     token = _make_jwt(user_id, email, role, "sso", team_ids)
     response = RedirectResponse(f"{settings.root_url}/auth/callback")
@@ -217,7 +239,10 @@ async def local_login(request: Request, username: str = Form(...), password: str
     provisioned = await llm.ensure_user_exists(user_id, email)
     if organization_sync.resolve(user_id, []) and provisioned is None:
         raise HTTPException(status_code=502, detail="Could not provision the LiteLLM user")
-    node = await organization_sync.remember(user_id, email, "local", [])
+    await extra_keys.at_sign_in(user_id, provisioned, administrator=role == "admin")
+    node, prevented = await _synchronize(user_id, organization_sync.remember(user_id, email, "local", []), administrator=role == "admin")
+    if prevented:
+        node = organization_sync.resolve(user_id, [], email=email, source="local")
     response = JSONResponse({"authenticated": True}, headers={"Cache-Control": "no-store"})
     _set_session_cookie(response, _make_jwt(user_id, email, role, "bootstrap" if bootstrap_match else "local", [node.team_id] if node else []))
     return response

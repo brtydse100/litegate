@@ -72,6 +72,14 @@ it("returns only direct demo children and labels selected own-team spend", () =>
   expect(organizationGroup("cloud").group_spend).toBe(29.93);
 });
 
+it("shows one synthetic member with a blocked extra key", () => {
+  expect(organizationChildren().blocked_extra_keys).toEqual([
+    { user_id: "maya", keys: ["maya-notebook"] },
+  ]);
+  const [maya] = organizationUsers("backend", 1).users;
+  expect(maya.blocked_extra_keys).toEqual(["maya-notebook"]);
+});
+
 it("shows one synthetic member whose key move needs an administrator", () => {
   const [sam] = organizationUsers("social", 1).users;
   expect(sam.sync_error).toMatch(/not managed by LiteGate and sets models/);

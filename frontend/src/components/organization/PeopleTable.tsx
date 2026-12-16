@@ -263,6 +263,20 @@ export default function PeopleTable({
                         )}
                       </td>
                     </tr>
+                    {!!user.blocked_extra_keys?.length && (
+                      <tr className="!border-t-0">
+                        <td
+                          colSpan={4}
+                          className="break-words px-4 pb-3 pt-0 leading-relaxed text-ink-4"
+                        >
+                          Blocked extra keys:{" "}
+                          {user.blocked_extra_keys.join(", ")}. Their spend
+                          still counts. To switch this person to one of them,
+                          block their current key on the Keys page, then unblock
+                          the other.
+                        </td>
+                      </tr>
+                    )}
                     {user.sync_error && (
                       // Its own row: these messages explain the cause and fix.
                       <tr className="!border-t-0">

@@ -253,6 +253,28 @@ export function KeyCard({
   );
 }
 
+/** Names the person's blocked extra keys; never their secrets. */
+export function ExtraKeysNotice({ keys }: { keys: KeyInfo[] }) {
+  if (!keys.length) return null;
+  const names = keys
+    .map((key) => `“${key.key_alias || key.key_name || "unnamed key"}”`)
+    .join(", ");
+  return (
+    <DismissibleMessage
+      messageKey={names}
+      className="rounded-xl bg-orange-tint px-4 py-3 text-sm text-orange-ink"
+    >
+      <p className="break-words font-semibold">Extra keys blocked: {names}</p>
+      <p className="mt-1">
+        LiteGate gives each person one key, so extra keys created outside it no
+        longer work. Use your LiteGate key on this page instead. What the
+        blocked keys spent still counts toward your budget. If you need one
+        back, ask an administrator.
+      </p>
+    </DismissibleMessage>
+  );
+}
+
 export function RegenerateButton({
   paused,
   onClick,

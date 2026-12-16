@@ -63,10 +63,13 @@ export function maskedToken(token: string): string {
 
 export default function BulkKeyEditor({
   expanded = false,
+  initialBlocked = false,
   saveApiKeysInDb = false,
   enterpriseEnabled = false,
 }: {
   expanded?: boolean;
+  /** Start on the Blocked filter, for links about blocked keys. */
+  initialBlocked?: boolean;
   saveApiKeysInDb?: boolean;
   enterpriseEnabled?: boolean;
 }) {
@@ -79,7 +82,9 @@ export default function BulkKeyEditor({
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [teamFilter, setTeamFilter] = useState("");
-  const [blockedFilter, setBlockedFilter] = useState("");
+  const [blockedFilter, setBlockedFilter] = useState(
+    initialBlocked ? "true" : "",
+  );
   const [selected, setSelected] = useState<string[]>([]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const selectionId = useMemo(() => JSON.stringify(selected), [selected]);

@@ -425,7 +425,9 @@ configuration name is retained for compatibility. The key belongs to the deepest
 matched group, including users assigned directly to a middle level. Duplicate
 personal-user and team-member caps are removed only after the key policy is
 applied and verified. Normal creation remains limited to one key per user,
-including concurrent creation requests.
+including concurrent creation requests. Extra keys a person made in LiteLLM are
+[blocked automatically](litellm-key-lockdown.md#extra-keys-people-already-made);
+what they spent lowers the cap of the person's working key.
 
 `groupTotal` is allowed at any level. A parent's budget is split among its child
 teams, a team without sub-teams shares it among its signed-in people, and spend
@@ -517,8 +519,12 @@ What still needs an administrator, shown in plain language to the person on
   entries and the team paths they point to; remove one so they lead to one team.
 - **A removed mapping.** The message names the user ID, email and sign-in groups
   that no team lists any more; add one of them to a team, or retire the key.
-- **More than one key under an enforced budget.** Reduce the account to one key
-  in LiteLLM without losing its recorded spend.
+- **More than one working key.** LiteGate blocks extra keys itself; this message
+  stays only when it could not, or when it is unclear which key is extra (for
+  example an administrator's keys). Block all but one on the **Keys** page. Until
+  then that person's caps stay as they are and their spend still counts, while
+  the rest of the team synchronizes normally. An administrator can still sign
+  in meanwhile.
 
 Managed budgets and membership are read-only in LiteGate. Managed teams cannot
 be deleted or used for manual member moves. Bulk-key budget/team changes report

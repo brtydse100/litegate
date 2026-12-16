@@ -178,6 +178,8 @@ const members = [
     email: "maya@example.com",
     node: "backend",
     budget_spend: 43.78,
+    // Synthetic example of keys made in LiteLLM before LiteGate.
+    blocked_extra_keys: ["maya-notebook"],
   },
   {
     user_id: "sam",
@@ -220,6 +222,10 @@ export function organizationOverview(): OrganizationOverview {
           'This LiteLLM team is no longer in organizationHierarchy, but it has people LiteGate does not know ("build-bot"). Add them to organizationHierarchy, or remove them from the team in LiteLLM. LiteGate deletes the team once it is empty',
       },
     ],
+    blocked_extra_keys: members.flatMap(
+      ({ user_id, blocked_extra_keys: keys }) =>
+        keys ? [{ user_id, keys }] : [],
+    ),
   };
 }
 

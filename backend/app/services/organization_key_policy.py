@@ -1,13 +1,14 @@
 """Verified lowest-team key allowances, key moves between teams; budgeted ancestors also cap keys."""
 
 import asyncio
+from dataclasses import replace
 
 from fastapi import HTTPException
 
 from app.config import settings
 from app.organization import OrganizationNode, MembershipConflict
 from app.services import audit, budget_enforcement, litellm, organization_client as upstream, organization_store as store
-from app.services import organization_messages as messages
+from app.services import organization_messages as messages, person_keys
 
 
 def key_policy(node: OrganizationNode) -> dict:
@@ -16,6 +17,29 @@ def key_policy(node: OrganizationNode) -> dict:
 
 def matches(key: dict, node: OrganizationNode) -> bool:
     return all(field in key and key[field] == value for field, value in key_policy(node).items())
+
+
+def beside(node: OrganizationNode, extras) -> OrganizationNode:
+    """The policy of the working key of a person who also has blocked extras."""
+    return replace(node, per_user=person_keys.remaining(node.per_user, extras)) if extras else node
+
+
+def protected(key: dict, node: OrganizationNode) -> bool:
+    """The key resets with its owner's budget and can never exceed that budget."""
+    cap = key.get("max_budget")
+    return key.get("budget_duration") == node.duration and (node.per_user is None or (cap is not None and cap <= node.per_user))
+
+
+async def apply_keys(node: OrganizationNode, keys: list[dict], moves: list[dict]) -> None:
+    """Give the working key the person's allowance, and cap blocked extras beside it."""
+    primary, extras = person_keys.split(keys)
+    for key in primary:
+        await apply_key(beside(node, extras), key)
+    for key in extras:
+        # An extra whose team is not managed stays there unless the move was planned.
+        target = node if any(move["key"] is key for move in moves) else replace(node, team_id=key.get("team_id"))
+        if key.get("team_id") != target.team_id or not protected(key, target):
+            await apply_key(target, key)
 
 
 _LIMITS = ("rpm_limit", "tpm_limit", "max_parallel_requests")
@@ -80,27 +104,32 @@ async def guard_ancestor_restrictions(node: OrganizationNode, user_id: str, keys
     A key leaving a team LiteGate manages simply takes the new team's settings;
     the returned plan lets ``record_moves`` audit what stopped applying. A team
     LiteGate does not manage keeps its native controls until an administrator
-    reviews them, so its restrictions block the move with the exact settings.
+    reviews them, so its restrictions block the move with the exact settings;
+    a blocked extra key there simply stays where it is.
     """
     from app.services import organization_retirement, organization_teams
 
     sources = sorted({key["team_id"] for key in keys if key.get("team_id") and key["team_id"] != node.team_id})
     managed = set(settings.organization_hierarchy.team_nodes)
     managed |= await asyncio.to_thread(organization_retirement.managed_team_ids) if sources else set()
+    working = {key.get("team_id") for key in person_keys.split(keys)[0]}
     dropped: dict[str, list[str]] = {}
+    staying: set[str] = set()
     for team_id in sources:
         if await asyncio.to_thread(organization_teams.copied_from, node, team_id):
             continue  # The same group's earlier team: every setting was already copied.
         info = await upstream.team_info(team_id)
         dropped[team_id] = _restrictions(info, user_id)
-        if dropped[team_id] and team_id not in managed:
+        if dropped[team_id] and team_id not in managed and team_id not in working:
+            staying.add(team_id)
+        elif dropped[team_id] and team_id not in managed:
             alias = (info.get("team_info") or {}).get("team_alias")
             label = f'"{alias}" ({team_id})' if isinstance(alias, str) and alias and alias != team_id else team_id
             raise HTTPException(status_code=409, detail=messages.move_blocked(label, dropped[team_id], node.path))
     return [
         {"key": key, "from_team": key.get("team_id"), "dropped": dropped.get(key.get("team_id") or "", [])}
         for key in keys
-        if key.get("team_id") != node.team_id
+        if key.get("team_id") != node.team_id and key.get("team_id") not in staying
     ]
 
 
@@ -167,7 +196,7 @@ async def finish_team(node: OrganizationNode) -> dict:
                     raise HTTPException(status_code=409, detail="Resolve conflicting team memberships before removing a shared cap") from exc
                 # Compare against the enforced share, not the raw perUser.
                 assigned = budget_enforcement.allowance(assigned, owner) if assigned else assigned
-                if not assigned or assigned.team_id != node.team_id or not matches(key, assigned):
+                if not assigned or assigned.team_id != node.team_id or not protected(key, assigned):
                     raise HTTPException(status_code=409, detail="Protect or migrate every key in this team before removing its old shared budget")
             if result.get("total_pages", 1) <= page:
                 break
@@ -186,10 +215,20 @@ async def finish_team(node: OrganizationNode) -> dict:
     return verified
 
 
-async def normalize_individual_caps(node: OrganizationNode, user_id: str, keys: list[dict] | None = None) -> None:
-    """Do not remove a user's ceiling while another credential is unprotected."""
+async def normalize_individual_caps(node: OrganizationNode, user_id: str, keys: list[dict] | None = None, *, extras=None) -> None:
+    """Do not remove a user's ceiling while another credential is unprotected.
+
+    A replacement names its ``extras``: the key it replaces may itself be blocked,
+    but its spend moves to the new key instead of lowering that key's cap.
+    """
     keys = await litellm.list_user_keys(user_id) if keys is None else keys
-    if not keys or any(not matches(key, node) for key in keys):
+    if extras is None:
+        primary, extras = person_keys.split(keys)
+    else:
+        known = {key.get("token") for key in extras}
+        primary = [key for key in keys if key.get("token") not in known]
+    allowed = beside(node, extras)
+    if not keys or any(not matches(key, allowed) for key in primary) or any(not protected(key, node) for key in extras):
         raise HTTPException(status_code=409, detail="Verify all of this user's key allowances before removing individual user budgets")
     info = await finish_team(node)
     await upstream.sync_member(node, user_id, info)

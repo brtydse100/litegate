@@ -230,3 +230,21 @@ it("shows fixed allowances without budget planning", async () => {
     screen.queryByLabelText("Budget override for alice@example.invalid"),
   ).not.toBeInTheDocument();
 });
+
+it("names a person's blocked extra keys and how to switch to one", async () => {
+  const page = await api.organizationUsers("root");
+  vi.mocked(api.organizationUsers).mockResolvedValue({
+    ...page,
+    users: page.users.map((user, index) => ({
+      ...user,
+      blocked_extra_keys: index ? [] : ["laptop", "ci"],
+    })),
+  });
+  setup();
+  const note = await screen.findByText(/Blocked extra keys:/);
+  expect(note).toHaveTextContent("laptop, ci");
+  expect(note).toHaveTextContent(
+    "block their current key on the Keys page, then unblock the other",
+  );
+  expect(screen.getAllByText(/Blocked extra keys:/)).toHaveLength(1);
+});

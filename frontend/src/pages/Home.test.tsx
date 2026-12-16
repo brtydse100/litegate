@@ -602,6 +602,34 @@ describe("personal key storage", () => {
     expect(screen.queryByText(/Policy unavailable/)).not.toBeInTheDocument();
   });
 
+  it("names blocked extra keys and keeps showing only the working key", async () => {
+    const { list, client } = renderHome(false, false);
+    expect(await screen.findByText("Your API key")).toBeVisible();
+    expect(screen.queryByText(/Extra keys blocked/)).not.toBeInTheDocument();
+    list.mockResolvedValue({
+      keys: [
+        {
+          token: "hashed-laptop",
+          key_alias: "laptop",
+          spend: 1,
+          models: [],
+          blocked: true,
+          blocked_extra: true,
+        },
+        { token: "hashed-key", key_alias: "my-key", spend: 3, models: [] },
+      ],
+    });
+    void client.invalidateQueries({ queryKey: ["keys"] });
+    const notice = (
+      await screen.findByText("Extra keys blocked: “laptop”")
+    ).closest("[role=status]") as HTMLElement;
+    expect(notice).toHaveTextContent("Use your LiteGate key on this page");
+    expect(notice).toHaveTextContent("ask an administrator");
+    expect(notice).not.toHaveTextContent("hashed-laptop");
+    expect(screen.getAllByRole("region", { name: "Key" })).toHaveLength(1);
+    expect(screen.getByText("my-key")).toBeVisible();
+  });
+
   it("offers replacement for an organization-managed key", async () => {
     renderHome(false, false, {
       organization_managed: true,

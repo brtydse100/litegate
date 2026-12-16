@@ -1,22 +1,24 @@
 """Fail closed where key mutations would discard aggregate budget accounting."""
 
 import asyncio
+from secrets import token_hex
 
 from fastapi import HTTPException
 
 from app.config import settings
 from app.organization import MembershipConflict
-from app.services import budget_enforcement, litellm, organization_store
+from app.services import budget_enforcement, litellm, organization_store, person_keys
 
 
 def guard_single_key(existing: list[dict]) -> None:
     """Call for a managed owner before applying an enforced per-user share."""
-    if budget_enforcement.enforced() and len(existing) > 1:
+    working = len([key for key in existing if person_keys.usable(key)])
+    if budget_enforcement.enforced() and working > 1:
         raise HTTPException(
             409,
-            f"Multiple keys require aggregate budget accounting; existing controls were preserved. This account has {len(existing)} keys, "
-            "but an enforced organization budget tracks one key per person. An administrator should reduce it to one key in LiteLLM "
-            "without losing its recorded spend",
+            f"Multiple keys require aggregate budget accounting; existing controls were preserved. This account has {working} working "
+            "keys, but an organization budget allows one key per person. LiteGate blocks extra keys on its next synchronization; if this "
+            "message stays, an administrator should block all but one of them on the Keys page",
         )
 
 
@@ -26,7 +28,25 @@ def guard_new_key(existing: list[dict]) -> None:
         raise HTTPException(409, "An enforced budget supports one key; additional keys and overlapping rotation require aggregate accounting")
 
 
-async def guard_rotation(user_id: str, existing: list[dict]) -> None:
+def free_alias(alias: str, extras: list[dict]) -> str:
+    """LiteLLM aliases are unique, and a blocked extra key keeps its name."""
+    return f"{alias} {token_hex(4)}" if any(key.get("key_alias") == alias for key in extras) else alias
+
+
+async def guard_rotation(user_id: str, keys: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Return the key to replace and the blocked extras that must stay untouched.
+
+    A person's only key is replaced even when blocked, and its replacement stays
+    blocked. Several keys that are all blocked leave nothing safe to replace.
+    """
+    existing, extras = person_keys.split(keys)
+    if len(existing) > 1 and not any(person_keys.usable(key) for key in existing):
+        raise HTTPException(409, "All of your keys are blocked or expired. Ask an administrator to unblock one of them")
+    await _guard_managed_rotation(user_id, existing)
+    return existing, extras
+
+
+async def _guard_managed_rotation(user_id: str, existing: list[dict]) -> None:
     """A managed member replaces their one key, into a team LiteGate can resolve."""
     tree = settings.organization_hierarchy
     if not any(tree.is_managed_team(key.get("team_id")) for key in existing):

@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.organization import OrganizationNode
-from app.services import budget_enforcement, budget_pass, key_rotation_freeze, litellm_client
+from app.services import budget_enforcement, budget_pass, extra_keys, key_rotation_freeze, litellm_client
 from app.services import organization_key_policy as key_policy, organization_sync as sync
 from app.services import organization_client as upstream, organization_discovery as discovery, organization_store as store
 from app.services import organization_bindings as bindings, organization_retirement, organization_teams
@@ -25,6 +25,8 @@ async def reconcile() -> None:
     identities = await asyncio.to_thread(store.list_identities)
     blocked = await discovery.refresh(identities, sync.lock_for, sync.resolve)
     identities = await asyncio.to_thread(store.list_identities)
+    # Before budgets: a person with several working keys cannot be budgeted.
+    await extra_keys.sweep()
     ready: set[str] = set()
     # A team is created only for a group with a known person in it or below it.
     needed = await asyncio.to_thread(organization_teams.groups_in_use, identities, blocked)
