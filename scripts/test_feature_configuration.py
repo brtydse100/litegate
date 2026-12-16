@@ -136,7 +136,7 @@ class FeatureConfiguration(unittest.TestCase):
             values["config"] = {
                 name: value
                 for name, value in values["config"].items()
-                if not re.match(r"(oidc|generic|sso|admin[EG]|inherit)", name)
+                if not re.match(r"(oidc|generic|sso|admin[EG]|inherit|localUsers)", name)
             }
             for extra in (
                 {},
@@ -154,20 +154,24 @@ class FeatureConfiguration(unittest.TestCase):
                 self.assertEqual(env["SSO_ADMIN_GROUPS"], "")
                 # Absent settings use the backend's defaults.
                 self.assertNotIn("OIDC_SCOPES", env)
+                self.assertNotIn("LOCAL_USERS_ENABLED", env)
+                self.assertEqual(
+                    env["LOCAL_USERS_DB_PATH"], "/app/backend/data/litegate.db"
+                )
 
-    def test_admin_groups_earlier_name_still_works(self):
-        for arguments in (
-            ["--set", "config.adminGroups=Admins"],
-            ["--set", "config.ssoAdminGroups=Admins"],
+    def test_both_admin_group_names_reach_the_backend_which_compares_them(self):
+        for arguments, current, earlier in (
+            ("config.adminGroups=Admins", "", "Admins"),
+            ("config.ssoAdminGroups=Admins", "Admins", None),
+            ("config.adminGroups=A,config.ssoAdminGroups=B", "B", "A"),
         ):
             env = next(
                 doc["data"]
-                for doc in render(*arguments)
+                for doc in render("--set", arguments)
                 if doc["kind"] == "ConfigMap"
             )
-            self.assertEqual(env["SSO_ADMIN_GROUPS"], "Admins")
-        with self.assertRaisesRegex(AssertionError, "renamed to config.ssoAdminGroups"):
-            render("--set", "config.adminGroups=A,config.ssoAdminGroups=B")
+            self.assertEqual(env["SSO_ADMIN_GROUPS"], current)
+            self.assertEqual(env.get("ADMIN_GROUPS"), earlier)
 
     def test_removed_settings_refuse_to_render(self):
         docker = yaml.safe_load(

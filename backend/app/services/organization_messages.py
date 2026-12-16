@@ -31,7 +31,7 @@ TEAM_OF_ANOTHER_GROUP = (
 )
 # Why a team LiteGate no longer needs is still there, by retirement reason.
 _KEPT = {
-    "members_present": "has people LiteGate does not know{people}. {people_fix}",
+    "members_present": "still has people{people}. {people_fix}. First move or delete their keys in this team: LiteLLM deletes a removed member's keys there",
     "keys_present": "has keys LiteGate does not know. Move or delete them in LiteLLM",
     "local_identity_reference": "has people who could not move yet. Fix their synchronization errors or their organizationHierarchy entries",
     "remote_check_incomplete": "could not be confirmed empty from LiteLLM's answer. Check its people and keys in LiteLLM",

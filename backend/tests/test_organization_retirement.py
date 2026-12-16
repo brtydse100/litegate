@@ -203,7 +203,7 @@ def removed(**changes) -> dict:
     [
         ([ADMIN], [{"user_id": "default_user_id", "litellm_budget_table": {"rpm_limit": 9}}], set()),
         ([{**ADMIN, "role": "user"}], [], {"default_user_id"}),
-        ([], [{"user_id": "default_user_id"}], {"default_user_id"}),
+        ([], [{"user_id": "ann"}], set()),  # Left over from someone who already left.
         ([ADMIN, {**ADMIN, "user_id": "real-admin"}], [], {"real-admin"}),
         ([ADMIN, {"user_id": None, "user_email": "x@example.com", "role": "user"}], [], None),
     ],

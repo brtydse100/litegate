@@ -219,7 +219,7 @@ export function organizationOverview(): OrganizationOverview {
         team_id: "litegate-engineering-legacy-tools",
         name: "Legacy Tools",
         error:
-          'This LiteLLM team is no longer in organizationHierarchy, but it has people LiteGate does not know ("build-bot"). Add them to organizationHierarchy, or remove them from the team in LiteLLM. LiteGate deletes the team once it is empty',
+          'This LiteLLM team is no longer in organizationHierarchy, but it still has people ("build-bot"). Add them to organizationHierarchy, or remove them from the team in LiteLLM. First move or delete their keys in this team: LiteLLM deletes a removed member\'s keys there. LiteGate deletes the team once it is empty',
       },
     ],
     blocked_extra_keys: members.flatMap(

@@ -99,6 +99,7 @@ async def test_moving_member_leaves_old_managed_team_but_not_other_teams(monkeyp
     monkeypatch.setattr(settings, "sso_default_team_id", "everyone")
     b, c = node(hierarchy, "B"), node(hierarchy, "C")
     monkeypatch.setattr(litellm, "list_user_team_ids", AsyncMock(return_value=["eng", b.team_id, c.team_id, "everyone", "unrelated"]))
+    monkeypatch.setattr(litellm, "list_user_keys", AsyncMock(return_value=[]))
     monkeypatch.setattr(litellm, "remove_team_member", AsyncMock())
 
     await organization_retirement.remove_stale_memberships("dana", c)

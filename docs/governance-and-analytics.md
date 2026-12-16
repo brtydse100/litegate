@@ -147,7 +147,9 @@ budgeted team anyway. Child teams' budgets may **not** add up to more than the
 parent's: an edit that would do so, by raising a child or lowering the parent, is
 refused with the amounts. A child without a budget counts with the budgets below
 it. If configured budgets already exceed the parent's, LiteGate still starts,
-shows a warning and accepts only edits that do not make it worse. Owners cannot edit the budget of the
+shows a warning and accepts only edits that do not make it worse. An owner whose
+own team has no budget can be refused because of a team above it; the message names
+no team or amount, but trying amounts shows how much is still free there. Owners cannot edit the budget of the
 top team they own or raise their own personal allowance, including indirectly:
 they cannot raise the budget of the team they belong to, or of any team above it.
 Only an owner of the parent team or a system administrator changes a team's

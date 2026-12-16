@@ -133,7 +133,9 @@ def _refuse_child_overcommit(before, after, scope) -> None:
     for node in allocation.raised_overcommit(settings.organization_hierarchy, before, after):
         if not scope.allows(node):
             raise HTTPException(422, "A team above this one does not have enough budget for this amount; ask a system administrator")
-        total, limit = (f"${allocation.dollars(after[node.id][key]):,.2f}" for key in ("allocated", "assigned"))
+        amounts = [after[node.id][key] for key in ("allocated", "assigned")]
+        places = 2 if all(amount % 10_000 == 0 for amount in amounts) else 6
+        total, limit = (f"${allocation.dollars(amount):,.{places}f}" for amount in amounts)
         raise HTTPException(
             422,
             f"Child teams of {node.member.name} would have {total} in budgets, more than its {limit}. Lower a child budget or raise {node.member.name}'s first",

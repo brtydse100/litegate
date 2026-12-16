@@ -7,6 +7,23 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- Keys are read again right before someone leaves a team, so a key created there
+  in the meantime is kept.
+- One person who cannot leave a team no longer stops the cleanup of other teams
+  or fails a sign-in.
+- People with a synchronization error, such as administrators with several keys,
+  leave parent teams that hold none of their keys. The notice about a team that
+  stays warns that LiteLLM deletes a removed member's keys there.
+- `sso_default_team_id` and `oidc_group_team_mapping` add people to a parent team
+  above their own again.
+- Admin groups from the environment or Helm win over a mounted `config.yaml`
+  whichever name each uses, also when empty.
+- Helm: `localUsersEnabled` and `localUsersDbPath` can be deleted, and the two
+  admin-group names may list the same groups in a different order.
+- A refused child budget shows amounts precisely when they differ by less than a cent.
+
 ## [3.1.0] - 2026-12-16
 
 ### Changed

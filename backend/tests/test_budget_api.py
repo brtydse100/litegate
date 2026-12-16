@@ -188,6 +188,9 @@ async def test_child_budgets_may_not_add_up_to_more_than_the_parent(monkeypatch,
         await edit(root, 99)
     assert lowered.value.status_code == 422
     assert routes.store.read()["revision"] == 1
+    with pytest.raises(HTTPException) as tiny:  # The two amounts never read as equal.
+        await edit(child, "100.000001")
+    assert "$100.000001" in tiny.value.detail and "$100.000000" in tiny.value.detail
 
 
 @pytest.mark.asyncio

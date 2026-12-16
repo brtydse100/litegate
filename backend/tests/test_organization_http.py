@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from app.config import settings
 from app.main import app
@@ -333,3 +334,35 @@ async def test_admin_reads_lazy_roots_children_and_only_selected_team(monkeypatc
         assert response.json()["spend_scope"] == "team"
         assert response.json()["group_spend"] == 12
         fetch.assert_awaited_once_with(root["team_id"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ready", [True, False])
+async def test_settings_naming_a_parent_team_add_people_below_it_at_sign_in(monkeypatch, ready):
+    tree = settings.organization_hierarchy
+    own = tree.resolve("u", ["squad1"])
+    parent = tree.lineage(own)[0].team_id
+    other = next(node.team_id for node in tree.nodes.values() if node.id not in {item.id for item in tree.lineage(own)})
+    monkeypatch.setattr(settings, "oidc_group_team_mapping", {"squad1": [parent, other]})
+    monkeypatch.setattr(settings, "sso_default_team_id", parent)
+    monkeypatch.setattr(oidc, "exchange_code", AsyncMock(return_value={"id_token": "verified-token"}))
+    monkeypatch.setattr(oidc, "verify_id_token", AsyncMock(return_value={"sub": "u", "email": "u@example.com", "groups": ["squad1"]}))
+    monkeypatch.setattr(litellm, "ensure_user_exists", AsyncMock(return_value={}))
+    joined = AsyncMock()
+    monkeypatch.setattr(litellm, "sync_user_team_memberships", joined)
+    monkeypatch.setattr(litellm, "list_user_keys", AsyncMock(return_value=[]))
+
+    async def prepare(node):
+        if node.team_id == parent and not ready:
+            raise HTTPException(502, "LiteLLM is unreachable")
+        return {}
+
+    monkeypatch.setattr(upstream, "sync_root", prepare)
+    monkeypatch.setattr(upstream, "sync_member", AsyncMock())
+    monkeypatch.setattr(litellm, "list_user_team_ids", AsyncMock(return_value=[]))
+    state = oidc.generate_state()
+    async with client() as browser:
+        browser.cookies.set("litegate_oidc_state", state, path="/api/auth")
+        response = await browser.get("/api/auth/callback", params={"state": state, "code": "code"})
+    assert response.status_code == 307 and "error" not in response.headers["location"]
+    assert joined.await_args.args[2] == ([own.team_id, parent] if ready else [own.team_id])
