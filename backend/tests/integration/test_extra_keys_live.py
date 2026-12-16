@@ -61,7 +61,7 @@ class Stack:
         return (await self.call("/chat/completions", key, expect=None, **message)).status_code
 
     async def ui_session(self, person):
-        password = uuid4().hex
+        password = f"Aa1!{uuid4().hex}"  # LiteLLM 1.109 requires mixed characters.
         await self.call("/user/update", user_id=person.id, password=password)
         response = await self.call("/v2/login", username=person.email, password=password)
         return jwt.decode(response.json()["token"], options={"verify_signature": False})["key"]
