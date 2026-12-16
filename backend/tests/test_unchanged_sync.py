@@ -11,7 +11,8 @@ from fastapi import HTTPException
 from app.config import settings
 from app.organization import OrganizationHierarchy
 from app.services import budget_enforcement as enforcement, budget_pass, budget_store, extra_keys, key_listing, key_rotation_freeze
-from app.services import litellm_client, litellm_snapshot, organization_bindings, organization_store as store, organization_sync as sync
+from app.services import litellm_client, litellm_snapshot, organization_bindings, organization_retirement
+from app.services import organization_store as store, organization_sync as sync
 
 # Kept before the autouse fixture turns bulk reads off.
 OWNED_KEYS, LOAD_TEAMS = key_listing.owned_keys, litellm_snapshot.load_teams
@@ -24,7 +25,7 @@ class FakeLiteLLM:
     def __init__(self):
         self.users = {user: {"user_id": user, "user_email": f"{user}@example.invalid", "max_budget": None} for user in PEOPLE}
         self.teams = {team: {"team_id": team, "max_budget": None, "budget_duration": "30d", "metadata": {}} for team in ("dept", "eng", "ops")}
-        self.roster = {"dept": list(PEOPLE), "eng": ["ann", "ben"], "ops": ["cat", "dan"]}
+        self.roster = {"dept": [], "eng": ["ann", "ben"], "ops": ["cat", "dan"]}
         self.caps = {}  # (team, user) -> a cap set in LiteLLM; uncapped members have no record.
         self.keys = {f"{user}-key": self.key(user, team) for user, team in PEOPLE.items()}
         self.log, self.fail, self.page_size = [], set(), 100
@@ -106,6 +107,10 @@ class FakeLiteLLM:
         self.roster[body["team_id"]].append(body["member"]["user_id"])
         return {}
 
+    def team_member_delete(self, body):
+        self.roster[body["team_id"]].remove(body["user_id"])
+        return {}
+
     def team_member_update(self, body):
         self.caps[body["team_id"], body["user_id"]] = body["max_budget_in_team"]
         return {}
@@ -177,7 +182,6 @@ DRIFT = {
     ),
     "changed team": (lambda fake: fake.keys["ann-key"].update(team_id="ops"), lambda fake: fake.keys["ann-key"]["team_id"] == "eng"),
     "removed membership": (lambda fake: fake.roster["eng"].remove("ann"), lambda fake: "ann" in fake.roster["eng"]),
-    "removed parent membership": (lambda fake: fake.roster["dept"].remove("ann"), lambda fake: "ann" in fake.roster["dept"]),
     "personal budget": (lambda fake: fake.users["ann"].update(max_budget=5), lambda fake: fake.users["ann"]["max_budget"] is None),
     "member budget": (lambda fake: fake.caps.update({("eng", "ann"): 5}), lambda fake: fake.caps["eng", "ann"] is None),
     "team budget": (lambda fake: fake.teams["eng"].update(max_budget=5), lambda fake: fake.teams["eng"]["max_budget"] is None),
@@ -384,3 +388,28 @@ async def test_the_first_pass_starts_at_once_and_keeps_edits_made_meanwhile(monk
     loop.cancel()
     await asyncio.gather(loop, return_exceptions=True)
     assert passes.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_people_leave_a_pinned_parent_team_but_unknown_members_and_kept_keys_stay(gateway):
+    """Earlier versions put everyone in every team above theirs."""
+    await settle(gateway)
+    gateway.roster["dept"] = [*PEOPLE, "stranger"]
+    gateway.keys["cat-second"] = gateway.key("cat", "dept", token="cat-second")
+    await organization_retirement.empty_parent_teams()
+    # LiteLLM deletes a removed member's keys in that team, so cat stays until the key has moved.
+    assert gateway.roster == {"dept": ["cat", "stranger"], "eng": ["ann", "ben"], "ops": ["cat", "dan"]}
+    del gateway.keys["cat-second"]
+    await organization_retirement.empty_parent_teams()
+    assert gateway.roster["dept"] == ["stranger"]
+    assert {path for path, _ in gateway.writes()} == {"/team/member_delete"}
+    assert [key["max_budget"] for key in gateway.keys.values()] == [50] * 4
+
+
+@pytest.mark.asyncio
+async def test_a_parent_team_that_sign_in_settings_name_keeps_its_people(gateway, monkeypatch):
+    await settle(gateway)
+    gateway.roster["dept"] = list(PEOPLE)
+    monkeypatch.setattr(settings, "sso_default_team_id", "dept")
+    await organization_retirement.empty_parent_teams()
+    assert gateway.roster["dept"] == list(PEOPLE)

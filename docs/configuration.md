@@ -49,7 +49,7 @@ for Docker Compose or [`.env.example`](../.env.example) for local development.
 | `sso_default_team_id` | empty | Existing LiteLLM team added to every SSO user in addition to group-mapped teams |
 | `inherit_litellm_admin` | `false` | Grant LiteGate admin access to a matching full LiteLLM `proxy_admin` |
 | `admin_emails` | empty | Comma-separated SSO administrator emails |
-| `admin_groups` | empty | Comma-separated SSO administrator groups |
+| `sso_admin_groups` | empty | Comma-separated SSO administrator groups; `admin_groups`, its earlier name, still works |
 | `local_auth_username` | empty | Bootstrap administrator username |
 | `local_auth_password` | empty | Bootstrap administrator password |
 | `local_users_enabled` | `true` | Allow administrator-created local accounts and show their administration page |
@@ -64,7 +64,7 @@ bulk key editing. It is not a user credential or a scoped token.
 LiteLLM administrator status is used only when `inherit_litellm_admin` is
 enabled. It recognizes the full `proxy_admin` role; read-only, organization, and
 team administrator roles are not promoted to installation-wide LiteGate admin.
-Otherwise, SSO administrators come from `admin_emails` or `admin_groups`, and a
+Otherwise, SSO administrators come from `admin_emails` or `sso_admin_groups`, and a
 local account must have LiteGate's `admin` role. Team mapping never grants
 administrator access.
 
@@ -169,8 +169,8 @@ existing remote account as an operator assignment; local accounts require exact 
 
 Email and `ssoGroups` matches use the same single-path resolver. Compatible
 ancestor matches select the deepest team and its inherited budget. Conflicting
-paths reject access rather than selecting one by order. Ancestor membership,
-key migration, and enforced allowances use the existing hierarchy lifecycle. A
+paths reject access rather than selecting one by order. Team membership, key
+migration, and enforced allowances use the existing hierarchy lifecycle. A
 person with conflicting or removed mappings does not fail the organization sweep
 for everyone else; their key keeps its current cap until the mapping is fixed. To
 free their share of the budget, block or delete their key in LiteLLM.
@@ -513,7 +513,7 @@ oidc_client_id: "litegate"
 oidc_client_secret: "replace-me"
 oidc_redirect_uri: "https://litegate.example.com/api/auth/callback"
 
-admin_groups: "litegate-admins"
+sso_admin_groups: "litegate-admins"
 oidc_group_team_mapping:
   Engineering: "team-engineering"
 oidc_require_team_mapping: true

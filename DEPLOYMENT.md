@@ -339,7 +339,7 @@ config:
   oidcClientSecret: "replace-me"
   oidcRedirectUri: "https://litegate.example.com/api/auth/callback"
   oidcGroupsClaim: "groups"
-  adminGroups: "Platform Admins,AI Operations"
+  ssoAdminGroups: "Platform Admins,AI Operations"
   ssoDefaultTeamId: "team-everyone"
   oidcGroupTeamMapping:
     Engineering: "team-engineering"
@@ -364,10 +364,16 @@ keys; otherwise the default team is primary. With `ssoRequireTeamMapping: false`
 users without a mapping may still sign in. Set it to `true` to require an
 SSO-group or organization-email mapping for login.
 
-LiteGate admin access normally comes from `adminEmails`, `adminGroups`, or a
+LiteGate admin access normally comes from `adminEmails`, `ssoAdminGroups`, or a
 LiteGate local admin account. Set `inheritLitellmAdmin: true` to additionally
 promote a matching full LiteLLM `proxy_admin`; read-only, organization, and team
 administrator roles are deliberately not promoted.
+
+Every SSO and administrator setting can be deleted from your values, or from the
+chart's own `values.yaml`, when you do not use it.
+
+`ssoAdminGroups` was called `adminGroups` up to 3.0. The earlier name still works;
+using both with different groups is refused.
 
 For upgrade compatibility, the chart still accepts the deprecated
 `config.oidcRequireTeamMapping` field, shown as a commented option in the
@@ -680,7 +686,7 @@ All `config.yaml` keys map directly to environment variables (uppercased). You c
 | `audit_cleanup_batch_size` | `AUDIT_CLEANUP_BATCH_SIZE` | `1000` | Maximum expired audit rows removed per new audit event |
 | `admin_emails` | `ADMIN_EMAILS` | `""` | Comma-separated SSO administrator emails |
 | `management_api_key` | `MANAGEMENT_API_KEY` | `null` | Optional admin credential for `/api/v1` via `X-API-Key` |
-| `admin_groups` | `ADMIN_GROUPS` | `""` | Comma-separated SSO groups that receive admin access |
+| `sso_admin_groups` | `SSO_ADMIN_GROUPS` | `""` | Comma-separated SSO groups that receive admin access (earlier name: `admin_groups`) |
 | `oidc_groups_claim` | `OIDC_GROUPS_CLAIM` | `groups` | ID-token group claim path; dot notation is supported |
 | `oidc_scopes` | `OIDC_SCOPES` | `openid email profile` | OIDC scopes requested during login |
 
@@ -688,7 +694,7 @@ All `config.yaml` keys map directly to environment variables (uppercased). You c
 
 Sign in with the bootstrap local administrator or an SSO account listed in `admin_emails`, then open the **Users** tab. Local accounts are stored with salted password hashes in SQLite.
 
-To grant admin access by SSO group, set `admin_groups` and point `oidc_groups_claim` at the claim in your provider's ID token. Examples: `groups` for a flat group claim or `realm_access.roles` for Keycloak realm roles. If the provider requires a groups scope, add it to `oidc_scopes`. Group matching is case-insensitive. Providers that return group-overage references instead of group names must be configured to emit the required group directly in the ID token.
+To grant admin access by SSO group, set `sso_admin_groups` and point `oidc_groups_claim` at the claim in your provider's ID token. Examples: `groups` for a flat group claim or `realm_access.roles` for Keycloak realm roles. If the provider requires a groups scope, add it to `oidc_scopes`. Group matching is case-insensitive. Providers that return group-overage references instead of group names must be configured to emit the required group directly in the ID token.
 
 Docker Compose persists the database in the `litegate-data` named volume. The Helm chart creates a 1 Gi persistent volume claim by default; set `persistence.existingClaim` to reuse an existing claim, or set `persistence.enabled=false` only if local-account persistence is not needed.
 

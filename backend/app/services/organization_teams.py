@@ -96,7 +96,7 @@ def _blocked(node: OrganizationNode, reason: str) -> HTTPException:
 
 
 def groups_in_use(identities: list[dict] | None = None, skip=frozenset()) -> set[str]:
-    """Groups a known person belongs to, with every enclosing group."""
+    """Groups a known person belongs to; the groups above them have no people."""
     tree, result = settings.organization_hierarchy, set()
     for identity in store.list_identities() if identities is None else identities:
         if identity["user_id"] in skip:
@@ -105,8 +105,8 @@ def groups_in_use(identities: list[dict] | None = None, skip=frozenset()) -> set
             node = tree.resolve(identity["user_id"], identity["groups"], email=identity["email"], source=identity["auth_source"])
         except MembershipConflict:
             continue
-        if node is not None and node.id not in result:
-            result.update(item.id for item in tree.lineage(node))
+        if node is not None:
+            result.add(node.id)
     return result
 
 

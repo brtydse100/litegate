@@ -7,6 +7,25 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- People belong only to their own LiteLLM team, no longer to every team above it.
+  Existing parent-team memberships are removed after the upgrade; keys, spend and
+  budgets stay the same. Parent teams without `litellmTeamId` are then empty and
+  deleted, with their settings kept.
+- Child teams' budgets can no longer be edited to add up to more than the parent's.
+  Configured budgets that already do are shown with a warning and can only shrink.
+- `adminGroups` / `admin_groups` is now `ssoAdminGroups` / `sso_admin_groups`. The
+  earlier name still works.
+- Closing the "Extra keys blocked" message hides it in that browser until another
+  key is blocked.
+
+### Fixed
+
+- The arrows of budget fields change the amount by $1 instead of a cent or less.
+- Unused SSO and administrator settings can be deleted from the chart's own
+  `values.yaml`; deleting `ssoRequireTeamMapping` no longer stops LiteGate.
+
 ## [3.0.0] - 2026-12-16
 
 ### Changed

@@ -273,3 +273,18 @@ def test_verification_defaults_and_environment_override_yaml(tmp_path, monkeypat
     assert getattr(cfg_module.Settings(), setting) is True
     monkeypatch.setenv(setting.upper(), "false")
     assert getattr(cfg_module.Settings(), setting) is False
+
+
+@pytest.mark.parametrize("current, earlier", [("Admins", ""), ("", "Admins"), ("Admins", " admins ")])
+def test_sso_admin_groups_accepts_its_earlier_name(current, earlier):
+    from app.config import Settings
+
+    value = Settings(litellm_master_key="sk-test", jwt_secret="x" * 32, sso_admin_groups=current, admin_groups=earlier)
+    assert value.admin_groups_set == {"admins"}
+
+
+def test_different_groups_under_both_names_are_refused():
+    from app.config import Settings
+
+    with pytest.raises(ValueError, match="renamed to sso_admin_groups"):
+        Settings(litellm_master_key="sk-test", jwt_secret="x" * 32, sso_admin_groups="Admins", admin_groups="Former")

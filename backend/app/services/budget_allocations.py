@@ -37,9 +37,11 @@ def dollars(value: int) -> float:
 def allocate(tree: OrganizationHierarchy, envelopes: dict, overrides: dict, memberships: dict, spent: dict | None = None) -> dict:
     """Split budgeted groups among child groups or, in a leaf, among its people.
 
-    ``envelopes`` holds only groups that have a budget. Amounts may add up to
-    more than the envelope (overcommit): key caps stop spend at every budgeted
-    group on a person's path instead (``budget_enforcement.allowance``). In a
+    ``envelopes`` holds only groups that have a budget; a child without one counts
+    with the budgets below it. Amounts may add up to more than the envelope
+    (overcommit): key caps stop spend at every budgeted group on a person's path
+    instead (``budget_enforcement.allowance``). Edits may not overcommit a parent
+    team (``raised_overcommit``), but configured budgets can. In a
     leaf with a budget, a manual override is that person's amount and everyone
     else gets ``envelope // participants``; no amount falls below consumed
     spend. In a leaf without one, people without an override keep ``perUser``
@@ -49,9 +51,9 @@ def allocate(tree: OrganizationHierarchy, envelopes: dict, overrides: dict, memb
     people: dict[str, list[str]] = {}
     used = dict.fromkeys(tree.nodes, 0)
     children = dict.fromkeys(tree.nodes, 0)
-    for node in tree.nodes.values():
+    for node in sorted(tree.nodes.values(), key=lambda item: item.level, reverse=True):
         if node.parent_id:
-            children[node.parent_id] += envelopes.get(node.id, 0)
+            children[node.parent_id] += envelopes.get(node.id, children[node.id])
     for user, group in sorted(memberships.items()):
         people.setdefault(group, []).append(user)
         node = tree.nodes.get(group)
@@ -82,3 +84,12 @@ def allocate(tree: OrganizationHierarchy, envelopes: dict, overrides: dict, memb
             "users": users,
         }
     return result
+
+
+def raised_overcommit(tree: OrganizationHierarchy, before: dict, after: dict) -> list:
+    """Parent teams whose child budgets an edit takes (further) above their own budget."""
+
+    def excess(row: dict) -> int:
+        return max(0, -row["remainder"]) if row["remainder"] is not None else 0
+
+    return [node for node in tree.nodes.values() if node.id in tree.parent_ids and excess(after[node.id]) > excess(before[node.id])]

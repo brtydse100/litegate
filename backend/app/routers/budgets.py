@@ -128,11 +128,23 @@ def _own_path(actor) -> set[str]:
     return {group.id for group in tree.lineage(node)} if node else set()
 
 
+def _refuse_child_overcommit(before, after, scope) -> None:
+    """Amounts already above a parent's budget, for example from configuration, may stay or shrink."""
+    for node in allocation.raised_overcommit(settings.organization_hierarchy, before, after):
+        if not scope.allows(node):
+            raise HTTPException(422, "A team above this one does not have enough budget for this amount; ask a system administrator")
+        total, limit = (f"${allocation.dollars(after[node.id][key]):,.2f}" for key in ("allocated", "assigned"))
+        raise HTTPException(
+            422,
+            f"Child teams of {node.member.name} would have {total} in budgets, more than its {limit}. Lower a child budget or raise {node.member.name}'s first",
+        )
+
+
 def _edit(revision, actor, scope, change):
     def validate(state):
         members, _ = enforcement.members()
-        # Splits may add up to more than a budget (overcommit); key caps stop
-        # spend at every budgeted group on a person's path instead.
+        # People's splits may add up to more than a budget (overcommit); key caps
+        # stop spend at every budgeted group on their path instead. Child teams' may not.
         before = enforcement.allocations(state, members)
         change(state, members)
         after = enforcement.allocations(state, members)
@@ -147,6 +159,7 @@ def _edit(revision, actor, scope, change):
             # nor removing a lower one may give them more.
             if (own_after or 0) > (own_before or 0) or _limit(node, own_after) > _limit(node, own_before):
                 raise HTTPException(403, "A parent or system administrator must increase your personal allowance")
+        _refuse_child_overcommit(before, after, scope)
 
     state = store.edit(revision, validate)
     if enforcement.enforced():

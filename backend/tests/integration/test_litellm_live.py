@@ -132,7 +132,8 @@ async def test_managed_allowance_updates_preserve_windows_and_rotation_carries_s
         assert first["max_budget"] == 50
         assert first["budget_duration"] == "30d"
         assert first["budget_reset_at"]
-        assert (await organization.team_info(team_id))["team_info"]["max_budget"] is None
+        assert (await organization.team_info(leaf.team_id))["team_info"]["max_budget"] is None
+        assert await litellm.get_team(team_id) is None  # Nobody is in the parent itself.
         await litellm.update_key(keys[0], {"spend": 12})
         root.member.budget.perUser = 100
         tree = OrganizationHierarchy.model_validate(tree.model_dump(exclude_unset=True))

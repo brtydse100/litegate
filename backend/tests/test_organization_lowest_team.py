@@ -9,7 +9,8 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.organization import OrganizationHierarchy
-from app.services import litellm, litellm_client, organization_reports as reports, organization_store as store, organization_sync as sync
+from app.services import litellm, litellm_client, organization_reports as reports, organization_retirement
+from app.services import organization_store as store, organization_sync as sync
 from tests.test_organization_config import example
 
 
@@ -195,7 +196,9 @@ async def test_parent_spend_sums_each_descendant_team_once(native):
     await sync.remember("alice", "alice@example.com", "sso", ["squad1"])
     leaf = tree.resolve("alice", ["squad1"])
     middle = tree.nodes[leaf.parent_id]
-    state["teams"][middle.team_id]["spend"] = 7
+    # A parent team left by an earlier version, until it is empty and deleted.
+    state["teams"][middle.team_id] = {"team_id": middle.team_id, "max_budget": None, "budget_duration": None, "spend": 7}
+    organization_retirement.mark_created(middle.team_id, middle.id)
     state["teams"][leaf.team_id]["spend"] = 11
     # Provision unrelated zero-spend groups without introducing duplicate spends.
     await sync.reconcile()

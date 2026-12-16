@@ -668,11 +668,12 @@ These routes require a configured `organizationHierarchy` and Organization scope
   by `perUser`. The key cap can be lower: spend also stops at every budgeted
   group above. Only members who signed in or hold a key are listed. Each group
   reports `assigned` (its budget, 0 without one), `allocated` (child teams'
-  budgets, or the sum of its people's shares), `remainder` (`assigned` minus
+  budgets, counting the budgets below a child without one, or the sum of its people's shares), `remainder` (`assigned` minus
   `allocated`, negative when overcommitted, null without a budget) and
   `overcommitted` (boolean).
 - `PATCH /api/v1/organization/budgets/groups/{id}`: `{revision, amount}` sets a
-  child team's budget. Child budgets may add up to more than the parent's. A team
+  child team's budget. An edit that takes the child budgets of a team further above
+  that team's own budget is refused with 422. A team
   owner cannot change their own team's assigned total; only a parent-scope owner
   or system administrator may set it. Direct requests to change it return 403.
 - `PATCH /api/v1/organization/budgets/groups/{id}/users/{user_id}`:
@@ -696,8 +697,9 @@ about a minute. Team listings add `organization_node_id`,
 configuration-managed teams.
 
 Amounts are nonnegative, finite and have at most six decimal places (422
-otherwise). Conflicting revisions return 409; allocations above a budget are
-accepted and reported with `overcommitted`. An owner cannot increase their own
+otherwise). Conflicting revisions return 409. People's amounts above their team's
+budget, and child budgets configured above the parent's, are reported with
+`overcommitted`. An owner cannot increase their own
 personal allocation, directly or indirectly, or the budget of their own team or
 any team above it (403). Inaccessible groups and
 people return 404. Qualified delegated portal users can use these scoped routes;

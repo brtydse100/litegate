@@ -246,7 +246,7 @@ export default function GroupPanel({
             <input
               type="number"
               min="0"
-              step="0.01"
+              step="any"
               aria-label={`${group.name} group budget`}
               value={envelope ?? String(budgetGroup!.assigned)}
               onChange={(event) => setEnvelope(event.target.value)}
@@ -286,7 +286,7 @@ export default function GroupPanel({
             <input
               type="number"
               min="0"
-              step="0.000001"
+              step="any"
               aria-label={`${group.name} per-person limit`}
               placeholder={
                 budgetGroup!.per_user_override != null

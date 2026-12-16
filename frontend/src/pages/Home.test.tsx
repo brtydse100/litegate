@@ -630,6 +630,39 @@ describe("personal key storage", () => {
     expect(screen.getByText("my-key")).toBeVisible();
   });
 
+  it("keeps the extra-keys notice closed until another key is blocked", async () => {
+    const extra = (name: string) => ({
+      token: `hashed-${name}`,
+      key_alias: name,
+      spend: 1,
+      models: [],
+      blocked: true,
+      blocked_extra: true,
+    });
+    const own = { token: "own", key_alias: "my-key", spend: 3, models: [] };
+    const open = async (...names: string[]) => {
+      const { list, client } = renderHome(false, false);
+      await screen.findByText("Your API key");
+      list.mockResolvedValue({ keys: [...names.map(extra), own] });
+      await act(() => client.invalidateQueries({ queryKey: ["keys"] }));
+    };
+    await open("laptop", "phone");
+    fireEvent.click(
+      within(
+        (await screen.findByText(/Extra keys blocked/)).closest(
+          "[role=status]",
+        ) as HTMLElement,
+      ).getByRole("button", { name: "Dismiss message" }),
+    );
+    expect(screen.queryByText(/Extra keys blocked/)).not.toBeInTheDocument();
+    cleanup(); // A reload, after an administrator deleted one of them.
+    await open("phone");
+    expect(screen.queryByText(/Extra keys blocked/)).not.toBeInTheDocument();
+    cleanup();
+    await open("phone", "server");
+    expect(await screen.findByText(/Extra keys blocked/)).toBeVisible();
+  });
+
   it("offers replacement for an organization-managed key", async () => {
     renderHome(false, false, {
       organization_managed: true,

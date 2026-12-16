@@ -142,7 +142,7 @@ async def overview(scope: OrganizationScope = GLOBAL_SCOPE) -> dict:
         team = listed.get(root.team_id)
         if team is not None and all(field in team for field in ("spend", "max_budget", "budget_duration")):
             return root.team_id, team_status(root, team)
-        if listed and team is None and not counts[root.path]:
+        if listed and team is None and (root.id in tree.parent_ids or not counts[root.path]):
             return root.team_id, NOT_CREATED
         cached = _status_cache.get(root.team_id)
         if cached and monotonic() - cached[0] < 60:

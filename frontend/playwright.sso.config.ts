@@ -16,7 +16,7 @@ const environment = {
   OIDC_CLIENT_ID: "litegate-sso-test",
   OIDC_CLIENT_SECRET: "litegate-sso-test-client-secret",
   OIDC_REDIRECT_URI: "http://127.0.0.1:4176/api/auth/callback",
-  ADMIN_GROUPS: "system-admins",
+  SSO_ADMIN_GROUPS: "system-admins",
   ADMIN_EMAILS: "",
   SAVE_API_KEYS_IN_DB: "true",
   ANALYTICS_ENABLED: "true",

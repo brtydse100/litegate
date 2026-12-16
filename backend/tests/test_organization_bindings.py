@@ -103,7 +103,7 @@ async def test_moving_member_leaves_old_managed_team_but_not_other_teams(monkeyp
 
     await organization_retirement.remove_stale_memberships("dana", c)
 
-    litellm.remove_team_member.assert_awaited_once_with(b.team_id, "dana")
+    assert sorted(call.args for call in litellm.remove_team_member.await_args_list) == sorted([("eng", "dana"), (b.team_id, "dana")])
 
 
 @pytest.mark.asyncio
@@ -117,7 +117,8 @@ async def test_moved_member_stays_in_the_old_team_while_a_key_is_still_there(mon
     store.remember("carol", "", "explicit", [])
     store.synced("carol", "litegate-eng-b", {})
     info = {"team_info": {"team_id": "removed", "members_with_roles": [{"user_id": "carol"}]}, "team_memberships": [], "keys": []}
-    monkeypatch.setattr(upstream, "team_info", AsyncMock(return_value=info))
+    empty = {"team_info": {}, "team_memberships": [], "keys": []}
+    monkeypatch.setattr(upstream, "team_info", AsyncMock(side_effect=lambda team_id: info if team_id == "removed" else empty))
     monkeypatch.setattr(litellm, "list_user_keys", AsyncMock(return_value=[{"token": "k", "team_id": "removed"}]))
     monkeypatch.setattr(litellm, "remove_team_member", AsyncMock())
     monkeypatch.setattr(litellm, "delete_team", AsyncMock())

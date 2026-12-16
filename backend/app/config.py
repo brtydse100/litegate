@@ -66,6 +66,10 @@ def _reject_removed_mapping(data: dict) -> None:
             raise ValueError(f"{key} ({key.upper()}) was removed; {replacement}")
 
 
+def _names(value: str) -> set[str]:
+    return {name.strip().casefold() for name in value.split(",") if name.strip()}
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore")
     litellm_url: str = "http://localhost:4000"
@@ -134,7 +138,8 @@ class Settings(BaseSettings):
     audit_retention_days: int = Field(default=90, ge=1)
     audit_cleanup_batch_size: int = Field(default=1000, ge=1, le=10_000)
     admin_emails: str = ""
-    admin_groups: str = ""
+    sso_admin_groups: str = ""
+    admin_groups: str = ""  # Earlier name of sso_admin_groups; still accepted.
     management_api_key: Optional[str] = None
 
     support_ticket_url: str = ""
@@ -260,7 +265,14 @@ class Settings(BaseSettings):
 
     @property
     def admin_groups_set(self) -> set[str]:
-        return {group.strip().casefold() for group in self.admin_groups.split(",") if group.strip()}
+        return _names(self.sso_admin_groups) or _names(self.admin_groups)
+
+    @model_validator(mode="after")
+    def validate_admin_groups(self):
+        current, earlier = _names(self.sso_admin_groups), _names(self.admin_groups)
+        if current and earlier and current != earlier:
+            raise ValueError("admin_groups was renamed to sso_admin_groups; they list different groups, so remove admin_groups")
+        return self
 
     def oidc_groups(self, claims: dict) -> list[str]:
         """Read the configured (optionally dotted) OIDC groups claim."""

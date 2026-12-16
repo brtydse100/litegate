@@ -115,12 +115,8 @@ async def _synchronize_user(user_id: str) -> OrganizationNode | None:
 
 
 async def sync_root(node: OrganizationNode) -> dict:
-    info = {}
-    for ancestor in settings.organization_hierarchy.nodes.values():
-        if node.path[: len(ancestor.path)] == ancestor.path:
-            async with lock_for("team", ancestor.team_id):
-                info = await upstream.sync_root(ancestor)
-    return info
+    async with lock_for("team", node.team_id):
+        return await upstream.sync_root(node)
 
 
 async def synchronize(identity: dict) -> OrganizationNode:
@@ -141,20 +137,14 @@ async def sync_identity(identity: dict, info: dict, *, defer_finalization: bool 
     node = resolve_identity(identity)
     if node is None:
         raise HTTPException(status_code=409, detail=unmapped(identity))
-    ancestor_teams = {
-        ancestor.team_id for ancestor in settings.organization_hierarchy.nodes.values() if node.path[: len(ancestor.path)] == ancestor.path
-    }
     if len(existing) > 500:
         raise HTTPException(status_code=409, detail="User has more than the safe migration limit of 500 keys")
     moves = await key_policy.guard_ancestor_restrictions(node, identity["user_id"], existing)
     earlier = {team for team in (identity.get("team_id"), *(key.get("team_id") for key in existing)) if team}
     await organization_teams.carry_member_limits(node, identity["user_id"], earlier)
     await asyncio.to_thread(store.bind_team, identity["user_id"], node.team_id)
-    for ancestor in settings.organization_hierarchy.nodes.values():
-        if ancestor.team_id in ancestor_teams:
-            current = info if ancestor.team_id == node.team_id else await upstream.team_info(ancestor.team_id)
-            if not upstream.is_member(current, identity["user_id"]):
-                await litellm.add_team_member(ancestor.team_id, identity["user_id"])
+    if not upstream.is_member(info, identity["user_id"]):
+        await litellm.add_team_member(node.team_id, identity["user_id"])
     await key_policy.apply_keys(node, existing, moves)
     await key_policy.record_moves(identity["user_id"], node, moves)
     if not defer_finalization:

@@ -45,7 +45,7 @@ not manage, LiteLLM Admin UI sessions, keys already blocked or expired, and keys
 of a replacement in progress. Service account keys and leftovers of an
 interrupted replacement are left working and audited as
 `key.extra_unresolved`, as are failed blocks, which are retried. With
-`ADMIN_GROUPS` set, people whose sign-in groups LiteGate has not stored are
+`SSO_ADMIN_GROUPS` set, people whose sign-in groups LiteGate has not stored are
 checked at their next sign-in, because they might be administrators.
 
 Each block is audited as `key.extra_blocked` with the key's name and a short

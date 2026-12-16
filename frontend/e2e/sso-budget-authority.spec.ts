@@ -4,7 +4,7 @@ import { openGroup } from "./organizationPanel";
 // Real Keycloak, real LiteLLM and the real backend with enforced budgets:
 // a team owner splits their team's budget among its child teams (Core holds
 // the people, Platform its own) but can never change the team's own total,
-// in the UI or through the API. Splits may add up to more than the budget.
+// in the UI or through the API. Child budgets stay within the parent's.
 const origin = "http://127.0.0.1:4176";
 const password = "litegate-sso-test-password";
 const headers = { Origin: origin };
@@ -14,7 +14,6 @@ interface Group {
   id: string;
   name: string;
   assigned: number;
-  overcommitted: boolean;
   can_edit_envelope: boolean;
 }
 
@@ -104,28 +103,20 @@ test("a team owner splits the team total among child teams but cannot change it"
       )
       .toBe(40);
 
-    // Splitting out more than the total is saved and only flagged: spend
-    // still stops at Engineering's budget.
+    // Child teams cannot get more than Engineering's total.
     await childInput.fill("150");
-    const overcommitted = teamAdmin.waitForResponse(
+    const refused = teamAdmin.waitForResponse(
       (r) => r.request().method() === "PATCH" && r.url().includes("/budgets/"),
     );
     await platformPanel.getByRole("button", { name: "Save changes" }).click();
-    expect((await overcommitted).status()).toBe(200);
-    await expect(childInput).toHaveValue("150");
-    await expect(platformPanel.getByRole("alert")).toHaveCount(0);
+    expect((await refused).status()).toBe(422);
+    await expect(platformPanel.getByRole("alert")).toContainText(
+      "Child teams of Engineering would have $210.00 in budgets, more than its $100.00",
+    );
     expect(
-      (await view(teamAdmin)).groups.find((g) => g.name === "Engineering")
-        ?.overcommitted,
-    ).toBe(true);
-    await teamAdmin.goto("/organization");
-    const warned = await openGroup(teamAdmin, "Engineering");
-    await expect(
-      warned.getByText(/Child budgets add up to more than this team's budget/),
-    ).toBeVisible();
-    expect(
-      (await patch(teamAdmin, `/groups/${platform.id}`, "40")).status(),
-    ).toBe(200);
+      (await view(teamAdmin)).groups.find((g) => g.name === "Platform")
+        ?.assigned,
+    ).toBe(40);
 
     // API: the total cannot be changed, raised or lowered, by the team admin.
     for (const amount of ["500", "50"]) {

@@ -31,7 +31,7 @@ async def reconcile() -> None:
     # Before budgets: a person with several working keys cannot be budgeted.
     await extra_keys.sweep()
     ready: dict[str, dict] = {}  # Team ID -> its LiteLLM record, read in this pass.
-    # A team is created only for a group with a known person in it or below it.
+    # A team is created only for a group with a known person in it.
     needed = await asyncio.to_thread(organization_teams.groups_in_use, identities, blocked)
     failures: dict[str, str] = {}
     semaphore = asyncio.Semaphore(5)
@@ -62,10 +62,9 @@ async def reconcile() -> None:
             continue
         try:
             node = sync.resolve_identity(identity)
-            lineage = settings.organization_hierarchy.lineage(node) if node else []
-            if node is None or any(item.team_id not in ready for item in lineage):
+            if node is None or node.team_id not in ready:
                 unavailable = "Organization mapping or its LiteLLM team is unavailable"
-                raise HTTPException(status_code=409, detail=next((failures[item.id] for item in lineage if item.id in failures), unavailable))
+                raise HTTPException(status_code=409, detail=failures.get(node.id, unavailable) if node else unavailable)
         except HTTPException as exc:
             await asyncio.to_thread(store.failed, user_id, str(exc.detail))
             continue
@@ -130,9 +129,8 @@ def _matches(identity: dict, keys: list[dict], teams: dict[str, dict], user: dic
     node, user_id = sync.settled(identity), identity["user_id"]
     if node is None:
         return False
-    tree = settings.organization_hierarchy
     try:
-        if not all(upstream.is_member(teams[group.team_id], user_id) for group in tree.lineage(tree.nodes[node.id])):
+        if not upstream.is_member(teams[node.team_id], user_id):
             return False
         if not keys:
             return True
@@ -156,7 +154,7 @@ async def _in_sync(identity: dict, node: OrganizationNode, user: dict | None) ->
     """The same check with the keys and teams read under the group's lock."""
     if sync.settled(identity) is None:
         return False
-    teams = {group.team_id: await upstream.team_info(group.team_id) for group in settings.organization_hierarchy.lineage(node)}
+    teams = {node.team_id: await upstream.team_info(node.team_id)}
     return _matches(identity, await budget_pass.keys(identity["user_id"]), teams, user)
 
 

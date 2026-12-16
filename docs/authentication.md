@@ -182,14 +182,14 @@ configured comma-separated values. Matching is case-insensitive.
 
 ```yaml
 admin_emails: "owner@example.com,platform@example.com"
-admin_groups: "Platform Admins,AI Operations"
+sso_admin_groups: "Platform Admins,AI Operations"
 oidc_groups_claim: "groups"
 ```
 
 Nested token claims are supported with dot notation:
 
 ```yaml
-admin_groups: "litegate-admins"
+sso_admin_groups: "litegate-admins"
 oidc_groups_claim: "realm_access.roles"
 ```
 

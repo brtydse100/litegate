@@ -327,9 +327,21 @@ test("team owners see only their own team", async ({ page }) => {
     page.getByRole("link", { name: "Keys", exact: true }),
   ).toHaveCount(0);
 
-  // A Teams owner splits their team's budget among its teams. Splitting out
-  // more than their team was given is saved with a warning: spend still
-  // stops at their team's budget.
+  // A Teams owner splits their team's budget among its teams, but cannot give
+  // them more than their own team was given, nor raise the team they are in.
+  await groups.getByRole("button", { name: /^Cloud,/ }).click();
+  const cloud = page.getByRole("complementary", { name: "Edit Cloud" });
+  await cloud.getByLabel("Cloud group budget").fill("9000");
+  await cloud.getByRole("button", { name: "Save changes" }).click();
+  await expect(cloud.getByRole("alert")).toContainText(
+    "Child teams of Infrastructure would have",
+  );
+  await cloud.getByLabel("Cloud group budget").fill("40");
+  await cloud.getByRole("button", { name: "Save changes" }).click();
+  await expect(
+    cloud.getByRole("button", { name: "Save changes" }),
+  ).toBeDisabled();
+  await expect(cloud.getByRole("alert")).toHaveCount(0);
   await groups.getByRole("button", { name: /^Platform,/ }).click();
   const panel = page.getByRole("complementary", { name: "Edit Platform" });
   const envelope = panel.getByLabel("Platform group budget");
@@ -337,13 +349,17 @@ test("team owners see only their own team", async ({ page }) => {
   await expect(panel.getByLabel("Platform per-person limit")).toHaveCount(0);
   await envelope.fill("400");
   await panel.getByRole("button", { name: "Save changes" }).click();
+  await expect(panel.getByRole("alert")).toContainText(
+    "budget of a team you belong to",
+  );
   await expect(envelope).toHaveValue("400");
-  await expect(panel.getByRole("alert")).toHaveCount(0);
-  await expect(page.getByText(/split out · .+ over/)).toBeVisible();
-  await envelope.fill("270");
+  await envelope.fill("240");
   await panel.getByRole("button", { name: "Save changes" }).click();
+  await expect(
+    panel.getByRole("button", { name: "Save changes" }),
+  ).toBeDisabled();
   await expect(panel.getByRole("alert")).toHaveCount(0);
-  await expect(envelope).toHaveValue("270");
+  await expect(envelope).toHaveValue("240");
 
   // Opening a team shows everyone in it, with allowances to split, so a
   // Teams owner never needs another view for people.

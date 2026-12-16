@@ -182,17 +182,16 @@ async def _remove_member(team_id: str, user_id: str, reason: str) -> None:
 
 
 async def remove_stale_memberships(user_id: str, node) -> None:
-    """After a move, leave managed teams outside the member's current path."""
+    """After a move, leave every managed team except the member's own."""
     nodes = settings.organization_hierarchy.nodes.values()
-    keep = {ancestor.team_id for ancestor in nodes if node.path[: len(ancestor.path)] == ancestor.path}
     managed = {item.team_id for item in nodes} | await asyncio.to_thread(managed_team_ids)
-    stale = managed - keep - external_team_ids()
+    stale = managed - {node.team_id} - external_team_ids()
     for team_id in await litellm.list_user_team_ids(user_id):
         if team_id in stale:
             await _remove_member(team_id, user_id, "moved")
 
 
-async def _release_moved_members(team_id: str) -> None:
+async def _release_moved_members(team_id: str, reason: str = "team_removed") -> None:
     """Remove members whose synchronized group now lives in another team."""
     try:
         info = await upstream.team_info(team_id)
@@ -203,7 +202,7 @@ async def _release_moved_members(team_id: str) -> None:
         if identity and identity.get("team_id") and identity["team_id"] != team_id and not identity.get("sync_error"):
             if any(key.get("team_id") == team_id for key in await litellm.list_user_keys(user_id)):
                 continue  # LiteLLM deletes a removed member's keys in that team; the key must move first.
-            await _remove_member(team_id, user_id, "team_removed")
+            await _remove_member(team_id, user_id, reason)
 
 
 def _forget(team_id: str) -> None:
@@ -224,11 +223,22 @@ async def _delete(team_id: str, reason: str) -> None:
     )
 
 
+async def empty_parent_teams() -> None:
+    """Earlier versions also put people in every team above theirs; those that stay (litellmTeamId) lose them here."""
+    from app.services import organization_sync
+
+    tree, external = settings.organization_hierarchy, external_team_ids()
+    for node in tree.nodes.values():
+        if node.id in tree.parent_ids and node.member.litellmTeamId and node.team_id not in external:
+            async with organization_sync.lock_for("team", node.team_id):
+                await _release_moved_members(node.team_id, "own_team_only")
+
+
 async def retire_removed_teams() -> list[dict]:
     """Delete managed teams that are empty and that no group needs.
 
     That covers teams of removed groups, a group's earlier team after its people
-    moved, and the team of a configured group nobody is in. Members who already
+    moved, and the team of a configured group nobody is in, such as a parent. Members who already
     moved are removed first, and a team is deleted only when a fresh read shows
     no members and no keys. Anything else stays and is reported. Without any
     configured groups nothing is deleted, so an empty or unreadable hierarchy
@@ -237,6 +247,7 @@ async def retire_removed_teams() -> list[dict]:
     global _issues
     from app.services import organization_teams
 
+    await empty_parent_teams()
     configured = configured_team_ids()
     groups = {node.team_id: node for node in settings.organization_hierarchy.nodes.values()}
     used = await asyncio.to_thread(organization_teams.groups_in_use)
