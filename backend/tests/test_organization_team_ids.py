@@ -1,5 +1,6 @@
 """Readable team IDs, the automatic move onto them, and teams that exist only while needed."""
 
+import asyncio
 import json
 import re
 
@@ -201,6 +202,11 @@ async def test_migration_resumes_after_a_crash_at_any_write(upgrade, monkeypatch
     with pytest.raises(BaseException) as stopped:
         await sync.reconciliation_attempt()
     assert "Crash" in repr(stopped.value)
+    # A stopped process takes its other operations with it.
+    leftover = asyncio.all_tasks() - {asyncio.current_task()}
+    for task in leftover:
+        task.cancel()
+    await asyncio.gather(*leftover, return_exceptions=True)
     monkeypatch.setattr(owner, name, original)
     sync._locks.clear()
     assert await sync.reconciliation_attempt() is True
