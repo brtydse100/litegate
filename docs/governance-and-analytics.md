@@ -211,7 +211,7 @@ on top.
   A temporary synchronization error does not remove a member from the split.
 - Budget writes lock only the groups they can change: the member's current
   group, the group they came from and any group holding their key. Each reads
-  only those members' keys, so sign-ins and key replacements in different groups
+  those members' keys, from one bulk listing when that takes fewer requests, so sign-ins and key replacements in different groups
   run in parallel, and the minute-by-minute synchronization releases each group
   before the next. A returning member whose group and share are unchanged signs
   in without a budget pass. After an assigned total changes (money moves between

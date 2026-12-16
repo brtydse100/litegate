@@ -26,7 +26,8 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.organization import MembershipConflict
-from app.services import budget_enforcement as enforcement, budget_key_guards, key_spend, litellm, organization_store as store, person_keys
+from app.services import budget_enforcement as enforcement, budget_key_guards, key_listing, key_spend, litellm, litellm_client
+from app.services import organization_store as store, person_keys
 
 _logger = logging.getLogger(__name__)
 _gates = WeakKeyDictionary()
@@ -183,6 +184,8 @@ async def _collect(identities, own: str | None = None):
     everyone's pass. The operation's ``own`` user still fails.
     """
     observations, skipped = {}, {}
+    # Read under this operation's locks, so it is as current as reading each person.
+    listing, holders = await key_listing.owned_keys(len(identities)), enforcement.spent()
     semaphore = asyncio.Semaphore(5)
 
     async def one(identity):
@@ -200,7 +203,10 @@ async def _collect(identities, own: str | None = None):
             return
         async with semaphore:
             user_id = identity["user_id"]
-            current = await litellm.list_user_keys(user_id)
+            if listing is not None and (user_id in listing or user_id not in holders):
+                current = [dict(key) for key in listing.get(user_id, ())]
+            else:
+                current = await litellm.list_user_keys(user_id)  # Also confirms that a known key is really gone.
             try:
                 budget_key_guards.guard_single_key(current)
             except HTTPException as exc:
@@ -228,43 +234,57 @@ async def _collect(identities, own: str | None = None):
             observations[user_id] = verified_keys
 
     # A failed read aborts before any cap is raised. Do not swallow failures.
-    results = await asyncio.gather(*(one(identity) for identity in identities), return_exceptions=True)
-    for result in results:
-        if isinstance(result, BaseException):
-            raise result
+    await _all(one(identity) for identity in identities)
     return observations, skipped
 
 
+async def _all(operations) -> None:
+    """Finish every operation, then raise the first failure."""
+    for result in await asyncio.gather(*operations, return_exceptions=True):
+        if isinstance(result, BaseException):
+            raise result
+
+
 async def _decrease(identities, observations):
-    for identity in identities:
-        if identity["user_id"] not in observations:
-            continue  # Skipped or unmapped: their caps stay as they are.
-        node = _node(identity)
-        if node is None:
+    semaphore = asyncio.Semaphore(5)
+
+    async def one(identity):
+        async with semaphore:
+            await _decrease_one(identity, observations)
+
+    # Every decrease must be verified before the operation may raise anything.
+    await _all(one(identity) for identity in identities)
+
+
+async def _decrease_one(identity, observations):
+    if identity["user_id"] not in observations:
+        return  # Skipped or unmapped: their caps stay as they are.
+    node = _node(identity)
+    if node is None:
+        return
+    try:
+        share = enforcement.allowance(node, identity["user_id"]).per_user
+    except HTTPException as exc:
+        # Membership changed mid-pass: keep this person's caps; others continue.
+        _logger.warning("Keeping %s's key budget in this pass: %s", identity["user_id"], exc.detail)
+        return
+    primary, extras = person_keys.split(observations[identity["user_id"]])
+    for key in [*primary, *extras]:
+        target = share if key in extras else person_keys.remaining(share, extras)
+        if target is None:
             continue
-        try:
-            share = enforcement.allowance(node, identity["user_id"]).per_user
-        except HTTPException as exc:
-            # Membership changed mid-pass: keep this person's caps; others continue.
-            _logger.warning("Keeping %s's key budget in this pass: %s", identity["user_id"], exc.detail)
+        if "max_budget" not in key:
+            raise HTTPException(502, "Current key budget is unavailable; no budget increases applied")
+        if key["max_budget"] is not None and key["max_budget"] <= target:
             continue
-        primary, extras = person_keys.split(observations[identity["user_id"]])
-        for key in [*primary, *extras]:
-            target = share if key in extras else person_keys.remaining(share, extras)
-            if target is None:
-                continue
-            if "max_budget" not in key:
-                raise HTTPException(502, "Current key budget is unavailable; no budget increases applied")
-            if key["max_budget"] is not None and key["max_budget"] <= target:
-                continue
-            identifier = key.get("token") or key.get("api_key") or key.get("key")
-            if not identifier:
-                raise HTTPException(502, "Cannot verify a key without its identifier")
-            await litellm.update_key(identifier, {"max_budget": target})
-            verified = await litellm.get_key_info(identifier)
-            if not verified or verified.get("user_id") != identity["user_id"] or verified.get("max_budget") != target:
-                raise HTTPException(502, "Could not verify budget decrease; no budget increases applied")
-            key["max_budget"] = target
+        identifier = key.get("token") or key.get("api_key") or key.get("key")
+        if not identifier:
+            raise HTTPException(502, "Cannot verify a key without its identifier")
+        await litellm.update_key(identifier, {"max_budget": target})
+        verified = await litellm.get_key_info(identifier)
+        if not verified or verified.get("user_id") != identity["user_id"] or verified.get("max_budget") != target:
+            raise HTTPException(502, "Could not verify budget decrease; no budget increases applied")
+        key["max_budget"] = target
 
 
 async def _run(groups: set[str] | None, operation, *, user_id: str | None = None, members: set[str] | None = None):
@@ -336,7 +356,8 @@ def serialized(function=None, *, provision=False):
                 await asyncio.to_thread(enforcement.mark_participant, user_id)
 
         async def operation():
-            return await function(*args, **kwargs)
+            with litellm_client.team_cache():
+                return await function(*args, **kwargs)
 
         if user_id is not None and cross_group_pending():
             await _await_settled()

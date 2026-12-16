@@ -26,12 +26,11 @@ async def lifespan(_: FastAPI):
     organization_task = None
     analytics_task = None
     try:
-        # Always runs: without a hierarchy it only reports teams left over from
-        # a removed one, and never deletes them.
-        started = await organization_sync.reconciliation_attempt()
-        # Beside startup: view-only LiteLLM roles for the people just discovered.
-        extra_keys.start_people_pass()
-        organization_task = asyncio.create_task(organization_sync.run_reconciliation(failed=started is False))
+        # Beside startup: a large organization must not delay the health checks.
+        # Until the first pass verified everyone's spend, each sign-in that changes
+        # a budget reads it first (budget_pass.cross_group_pending). Always runs:
+        # without a hierarchy it only reports teams left over from a removed one.
+        organization_task = asyncio.create_task(organization_sync.run_reconciliation(first=True))
         if settings.analytics_enabled:
             analytics_task = asyncio.create_task(analytics.run())
         yield

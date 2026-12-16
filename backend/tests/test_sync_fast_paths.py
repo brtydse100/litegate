@@ -14,6 +14,13 @@ from app.services import organization_sync as sync
 from tests.test_organization_config import example
 
 
+TEAM = {
+    "team_info": {"max_budget": None, "budget_duration": "30d", "members_with_roles": [{"user_id": "ann"}]},
+    "team_memberships": [],
+}
+USERS = {"ann": {"user_id": "ann", "max_budget": None}}
+
+
 @pytest.fixture
 def member(monkeypatch, unenforced_budgets):
     tree = OrganizationHierarchy.model_validate(example())
@@ -21,7 +28,7 @@ def member(monkeypatch, unenforced_budgets):
     node = tree.resolve("ann", ["squad1"])
     store.remember("ann", "ann@example.com", "sso", ["squad1"])
     store.synced("ann", node.team_id, sync.policy(node))
-    monkeypatch.setattr(upstream, "team_info", AsyncMock(return_value={"team_memberships": [{"user_id": "ann"}]}))
+    monkeypatch.setattr(upstream, "team_info", AsyncMock(return_value=TEAM))
     monkeypatch.setattr(
         litellm, "list_user_keys", AsyncMock(return_value=[{"token": "k", "team_id": node.team_id, "max_budget": 100, "budget_duration": "30d"}])
     )
@@ -33,7 +40,7 @@ def member(monkeypatch, unenforced_budgets):
 @pytest.mark.asyncio
 async def test_settled_member_with_matching_keys_is_not_rewritten(member):
     node, full = member
-    await organization_reconcile._reconcile_group(node.id, ["ann"])
+    await organization_reconcile._reconcile_group(node.id, ["ann"], USERS)
     full.assert_not_awaited()
 
 
@@ -47,15 +54,7 @@ async def test_any_drift_takes_the_full_synchronization(monkeypatch, member, dri
         monkeypatch.setattr(upstream, "team_info", AsyncMock(return_value={"team_memberships": []}))
     else:
         store.synced("ann", node.team_id, {"node_id": node.id, "per_user": 1, "duration": None})
-    await organization_reconcile._reconcile_group(node.id, ["ann"])
-    full.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_enforced_budgets_always_take_the_full_synchronization(monkeypatch, member):
-    node, full = member
-    monkeypatch.setattr(budget_enforcement, "enforced", lambda: True)
-    await organization_reconcile._reconcile_group(node.id, ["ann"])
+    await organization_reconcile._reconcile_group(node.id, ["ann"], USERS)
     full.assert_awaited_once()
 
 

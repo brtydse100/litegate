@@ -531,6 +531,8 @@ async def list_keys(page: int = 1, size: int = 50, user_id: Optional[str] = None
                 "size": size,
                 "total": total,
                 "total_pages": total_pages,
+                # Whether LiteLLM said how many keys exist, instead of the count of this page.
+                "counted": isinstance(data, dict) and ("total_count" in data or "total" in data),
             }
     except httpx.TransportError as e:
         _transport_error(e)

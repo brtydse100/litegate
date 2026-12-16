@@ -45,7 +45,7 @@ def isolated_team_issues(monkeypatch):
 @pytest.fixture(autouse=True)
 def isolated_report_and_pass_state(monkeypatch):
     """Overview status caching and verified budget passes are process-wide."""
-    from app.services import budget_pass, extra_keys, key_listing, litellm_roles, litellm_snapshot
+    from app.services import budget_enforcement, budget_pass, extra_keys, key_listing, litellm_roles, litellm_snapshot
     from app.services import organization_bindings, organization_members, organization_reports
 
     monkeypatch.setattr(organization_reports, "_status_cache", {})
@@ -62,9 +62,15 @@ def isolated_report_and_pass_state(monkeypatch):
         raise HTTPException(status_code=503, detail="Bulk listing disabled in tests")
 
     monkeypatch.setattr(extra_keys, "key_listing", SimpleNamespace(list_all_keys=unavailable))
+
+    async def person_by_person(people):
+        return None
+
+    monkeypatch.setattr(key_listing, "owned_keys", person_by_person)
     for snapshot in (litellm_snapshot.teams, litellm_snapshot.keys_by_user):
         monkeypatch.setattr(snapshot, "_load", unavailable)
     monkeypatch.setattr(organization_bindings, "litellm_snapshot", SimpleNamespace(load_teams=unavailable))
+    monkeypatch.setattr(budget_enforcement, "_observed_at", {})
     monkeypatch.setattr(budget_pass, "_generation", 1)
     monkeypatch.setattr(budget_pass, "_clean", 0)
     monkeypatch.setattr(budget_pass, "_settling", None)

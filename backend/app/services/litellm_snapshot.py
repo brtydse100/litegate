@@ -16,7 +16,7 @@ from weakref import WeakKeyDictionary
 
 from fastapi import HTTPException
 
-from app.services import litellm
+from app.services import litellm, organization_client
 
 _logger = logging.getLogger(__name__)
 
@@ -88,6 +88,16 @@ async def _pages(fetch: Callable[[int], Awaitable[dict]], items: str, max_pages:
 async def load_teams() -> dict:
     teams = await _pages(lambda page: litellm.list_teams(page=page, page_size=PAGE_SIZE), "teams", TEAM_PAGES)
     return {team["team_id"]: team for team in teams if isinstance(team.get("team_id"), str)}
+
+
+async def load_users(max_pages: int) -> dict[str, dict]:
+    """LiteLLM user records by ID; a person missing here must be read individually."""
+
+    async def fetch(page: int) -> dict:
+        params = {"page": page, "page_size": PAGE_SIZE, "sort_by": "user_id", "sort_order": "asc"}
+        return await organization_client.request("GET", "/user/list", params=params)
+
+    return {user["user_id"]: user for user in await _pages(fetch, "users", max_pages) if isinstance(user.get("user_id"), str)}
 
 
 async def _load_keys() -> dict:

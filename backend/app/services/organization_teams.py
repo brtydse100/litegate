@@ -245,11 +245,11 @@ async def _usable(node: OrganizationNode, create: bool) -> bool:
     raise _blocked(node, messages.team_of_another_group(others))
 
 
-async def prepare(node: OrganizationNode, *, create: bool = True) -> dict | None:
+async def prepare(node: OrganizationNode, *, create: bool = True, listed: bool = False) -> dict | None:
     """The group's team with its settings verified; None when it is missing and not needed yet."""
     # A pinned team is the administrator's: only an unpinned one receives settings.
     pinned = bool(node.member.litellmTeamId)
-    existing = await litellm.get_team(node.team_id) is not None and (pinned or await _usable(node, create))
+    existing = (listed or await litellm.get_team(node.team_id) is not None) and (pinned or await _usable(node, create))
     if not existing and not create:
         _issues.pop(node.id, None)
         return None

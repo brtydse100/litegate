@@ -39,16 +39,25 @@ async def team_info(team_id: str) -> dict:
     return info
 
 
-async def sync_root(root: OrganizationNode, *, create: bool = True) -> dict | None:
-    """The group's LiteLLM team with its settings in place; None when it does not exist and ``create`` is off."""
+async def sync_root(root: OrganizationNode, *, create: bool = True, listed: bool = False) -> dict | None:
+    """The group's LiteLLM team with its settings in place; None when it does not exist and ``create`` is off.
+
+    ``listed`` says a listing read just now contained the team, so it is not looked up again.
+    """
     from app.services import organization_teams
 
     # Existing caps are finalized only after individual key policies are verified.
-    return await organization_teams.prepare(root, create=create)
+    return await organization_teams.prepare(root, create=create, listed=listed)
 
 
 def membership(info: dict, user_id: str) -> dict | None:
     return next((item for item in info.get("team_memberships", []) if item.get("user_id") == user_id), None)
+
+
+def is_member(info: dict, user_id: str) -> bool:
+    """LiteLLM lists members without their own limits only in the team's roster."""
+    roster = (info.get("team_info") or {}).get("members_with_roles") or []
+    return membership(info, user_id) is not None or any(item.get("user_id") == user_id for item in roster)
 
 
 def default_member_budget(info: dict) -> float | None:
@@ -92,9 +101,10 @@ def member_budget(info: dict, user_id: str) -> dict:
 async def sync_member(node: OrganizationNode, user_id: str, info: dict) -> None:
     member = membership(info, user_id)
     budget = member.get("litellm_budget_table") or {} if member else {}
-    if member is None:
+    joined = is_member(info, user_id)
+    if not joined:
         await litellm.add_team_member(node.team_id, user_id)
-    if member is None or budget.get("max_budget") is not None:
+    if not joined or budget.get("max_budget") is not None:
         await request(
             "POST",
             "/team/member_update",

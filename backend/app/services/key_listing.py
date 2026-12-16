@@ -5,18 +5,39 @@ search all key fields itself. Pages after the first are read concurrently, and
 the result is reused for ``TTL`` seconds so paging through results or selecting
 "all matching" does not reread the installation. Any key write made through
 LiteGate invalidates it; changes made directly in LiteLLM appear within ``TTL``.
+
+Budget passes use ``owned_keys`` instead: a listing that starts after they ask,
+is checked for completeness, and is only shared by callers waiting together.
 """
 
 import asyncio
+import logging
 from time import monotonic
+from weakref import WeakKeyDictionary
 
 from fastapi import HTTPException
 
 from app.services import litellm
 
+_logger = logging.getLogger(__name__)
+
 TTL = 15
 PAGE_SIZE = 100
 CONCURRENCY = 4
+
+# Without one of these a key's owner, spend, cap or working state is unknown, not zero or unset.
+_FACTS = {
+    "token",
+    "user_id",
+    "team_id",
+    "spend",
+    "max_budget",
+    "budget_duration",
+    "budget_reset_at",
+    "blocked",
+    "expires",
+    "metadata",
+}
 
 _cache: dict = {}
 _lock = asyncio.Lock()
@@ -30,8 +51,12 @@ def _limit(max_keys: int) -> HTTPException:
     return HTTPException(status_code=409, detail=f"This installation has more than the administrative safety limit of {max_keys} keys")
 
 
-async def list_all_keys(max_keys: int = 5000) -> list[dict]:
-    """Read an explicitly requested, safety-bounded installation key set."""
+async def list_all_keys(max_keys: int = 5000, *, complete: bool = False) -> list[dict]:
+    """Read an explicitly requested, safety-bounded installation key set.
+
+    ``complete`` refuses a listing that changed while its pages were read, where
+    offset paging can skip a key.
+    """
     first = await litellm.list_keys(page=1, size=PAGE_SIZE)
     total_pages = max(1, int(first.get("total_pages", 1)))
     if int(first.get("total", 0)) > max_keys or total_pages > (max_keys + PAGE_SIZE - 1) // PAGE_SIZE:
@@ -58,7 +83,67 @@ async def list_all_keys(max_keys: int = 5000) -> list[dict]:
             records.append(key)
     if len(records) > max_keys:
         raise _limit(max_keys)
+    if complete and any(not result.get("counted") or int(result["total"]) != len(records) for result in results):
+        raise HTTPException(status_code=502, detail="LiteLLM's key listing is incomplete or changed while it was read")
+    if complete and any(not _FACTS <= key.keys() for key in records):
+        raise HTTPException(status_code=502, detail="LiteLLM's key listing lacks fields that budgets depend on")
     return records
+
+
+class _Shared:
+    """One listing at a time; everyone who waited for it to start shares it."""
+
+    def __init__(self):
+        self.lock = asyncio.Lock()
+        self.started = self.waiting = self.limit = 0
+        self.value: dict[str, list[dict]] | None = None
+
+    async def read(self, max_keys: int) -> dict[str, list[dict]] | None:
+        wanted = self.started + 1  # One already running may predate the caller's locks.
+        self.waiting += 1
+        try:
+            async with self.lock:
+                if self.started < wanted or (self.value is None and self.limit < max_keys):
+                    self.started += 1
+                    self.limit, self.value = max_keys, None
+                    self.value = await _by_owner(max_keys)
+                return self.value
+        finally:
+            self.waiting -= 1
+            if not self.waiting:
+                self.value = None
+
+
+async def _by_owner(max_keys: int) -> dict[str, list[dict]] | None:
+    try:
+        listed = await list_all_keys(max_keys, complete=True)
+    except HTTPException as exc:
+        if exc.status_code != 409:
+            _logger.warning("LiteLLM bulk key listing unavailable (%s); reading person by person", exc.detail)
+        return None
+    except (TypeError, ValueError):
+        _logger.warning("LiteLLM bulk key listing was unreadable; reading person by person", exc_info=True)
+        return None
+    owners: dict[str, list[dict]] = {}
+    for key in litellm.without_ui_sessions(listed):
+        if isinstance(key.get("user_id"), str):
+            owners.setdefault(key["user_id"], []).append(key)
+    return owners
+
+
+_shared: WeakKeyDictionary = WeakKeyDictionary()
+
+
+async def owned_keys(people: int) -> dict[str, list[dict]] | None:
+    """Every key by owner, as current as reading each of ``people`` people now.
+
+    None when that needs fewer requests or no complete listing is available;
+    callers then read person by person. It never means that nobody has keys.
+    """
+    if people < 2:
+        return None
+    shared = _shared.setdefault(asyncio.get_running_loop(), _Shared())
+    return await shared.read(PAGE_SIZE * (people - 1))
 
 
 async def _cached_keys(max_keys: int) -> list[dict]:

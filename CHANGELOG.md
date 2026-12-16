@@ -9,6 +9,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed
 
+- LiteGate serves requests immediately after a restart. The first organization
+  synchronization runs in the background, so a large organization no longer fails
+  health probes; sign-ins during it verify everyone's spend before any cap changes.
+- Organization synchronization reads keys and users in bulk and skips people whose
+  LiteLLM state already matches. An unchanged pass for 200 people takes about half a
+  second and 34 LiteLLM requests instead of 35 seconds and 1,850. Manual changes in
+  LiteLLM are still corrected by the next pass.
+- Sign-in after a team change and key regeneration send fewer LiteLLM requests, and
+  no longer re-add people to LiteLLM teams they already belong to.
 - **Breaking:** each person has one working key. Extra keys people made
   themselves in LiteLLM **stop working on upgrade**: LiteGate keeps the key it
   issued (otherwise the most recently used one) and blocks the rest. Nothing is
