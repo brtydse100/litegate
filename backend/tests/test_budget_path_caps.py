@@ -129,3 +129,14 @@ async def test_a_removed_person_counts_until_their_key_stops_and_their_spend_res
     key["spend"] = 0
     await budget_pass.observe_unplaced(store.list_identities())
     assert others() == (80, 90)
+
+
+def test_a_person_removed_together_with_their_team_still_counts_above_it(org, monkeypatch):
+    caps(ann=40, ben=10)
+    store.synced("ann", "a", sync.policy(sync.resolve_identity(store.get("ann"))))
+    data = org.model_dump()
+    members = data["levels"][1]["groups"][0]["members"]
+    members[1]["userIds"] = ["cat", "ben"]
+    members.pop(0)
+    monkeypatch.setattr(settings, "organization_hierarchy", OrganizationHierarchy.model_validate(data))
+    assert others() == (60, 50)

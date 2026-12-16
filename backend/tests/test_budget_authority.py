@@ -157,3 +157,20 @@ async def test_an_owner_cannot_raise_the_budget_of_a_team_above_their_own_key(au
         assert budget_store.read()["revision"] == revision
         authority.actor = actor("system", role="admin")
         assert (await http.patch(group_url(authority, "infra"), json={"revision": revision, "amount": "90"})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_an_owner_cannot_remove_their_own_lower_limit(authority, monkeypatch):
+    data = settings.organization_hierarchy.model_dump(exclude_unset=True)
+    data["levels"][1]["groups"][0]["members"][1]["budget"] = {"perUser": 50}
+    monkeypatch.setattr(settings, "organization_hierarchy", OrganizationHierarchy.model_validate(data))
+    organization_store.remember("manager", "manager@example.invalid", "explicit", [])
+    budget_enforcement.mark_participant("manager")
+    budget_store.edit(0, lambda state: state["overrides"].update({"manager": 5_000_000}))
+    own = group_url(authority, "infra") + "/users/manager"
+    async with client() as http:
+        for amount in (None, "6"):
+            assert (await http.patch(own, json={"revision": 1, "amount": amount})).status_code == 403
+        assert (await http.patch(own, json={"revision": 1, "amount": "4"})).status_code == 200
+        authority.actor = actor("system", role="admin")
+        assert (await http.patch(own, json={"revision": 2, "amount": None})).status_code == 200

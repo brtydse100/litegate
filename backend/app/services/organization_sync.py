@@ -48,7 +48,7 @@ def unmapped(identity: dict) -> str:
 
 
 def policy(node: OrganizationNode) -> dict:
-    return {"node_id": node.id, "per_user": node.per_user, "duration": node.duration}
+    return {"node_id": node.id, "parent_id": node.parent_id, "per_user": node.per_user, "duration": node.duration}
 
 
 async def record_identity(user_id: str, email: str, source: str, groups: list[str]) -> OrganizationNode | None:

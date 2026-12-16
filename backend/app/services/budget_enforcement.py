@@ -169,7 +169,8 @@ def members() -> tuple[dict, dict]:
         except MembershipConflict:
             node = None
         if node is None and identity["user_id"] not in _left:
-            node = tree.team_nodes.get(identity["team_id"])
+            # Their team may be gone as well: its parent's budget still has to count them.
+            node = tree.team_nodes.get(identity["team_id"]) or tree.nodes.get((identity["policy"] or {}).get("parent_id"))
         if node:
             memberships[identity["user_id"]], emails[identity["user_id"]] = node.id, identity["email"]
     return memberships, emails

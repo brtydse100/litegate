@@ -1,6 +1,7 @@
 """Scoped, durable allocation proposals; native enforcement remains gated."""
 
 import asyncio
+import math
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictStr
@@ -108,6 +109,11 @@ async def budget_view(actor: ApiActor = Depends(get_api_actor)):
     return await _response(await asyncio.to_thread(store.read), scope, actor)
 
 
+def _limit(node, value) -> float:
+    shown = _displayed(node, value)
+    return math.inf if shown is None else shown
+
+
 def _own_path(actor) -> set[str]:
     """The actor's own team and every team above it, also before they have a key."""
     identity = organization_store.get(actor.user.user_id)
@@ -135,10 +141,11 @@ def _edit(revision, actor, scope, change):
             raise HTTPException(403, "A parent or system administrator must increase the budget of a team you belong to")
         owner_group = members.get(actor.user.user_id)
         if not scope.global_admin and owner_group:
-            # Without a share (perUser applies), treat the allowance as zero.
-            own_before = before[owner_group]["users"].get(actor.user.user_id) or 0
-            own_after = after[owner_group]["users"].get(actor.user.user_id) or 0
-            if own_after > own_before:
+            user, node = actor.user.user_id, settings.organization_hierarchy.nodes[owner_group]
+            own_before, own_after = before[owner_group]["users"].get(user), after[owner_group]["users"].get(user)
+            # Without a share perUser applies, or no limit: neither naming an amount there
+            # nor removing a lower one may give them more.
+            if (own_after or 0) > (own_before or 0) or _limit(node, own_after) > _limit(node, own_before):
                 raise HTTPException(403, "A parent or system administrator must increase your personal allowance")
 
     state = store.edit(revision, validate)
