@@ -30,7 +30,7 @@ securityContext:
 
 image:
   repository: ghcr.io/brtydse100/litegate
-  tag: "3.0.0"  # Pin a specific tag in production.
+  tag: "3.1.0"  # Pin a specific tag in production.
   pullPolicy: IfNotPresent
 
 service:

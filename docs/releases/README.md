@@ -7,6 +7,7 @@ For an exhaustive history, see the [changelog](../../CHANGELOG.md).
 
 | Version | Main change |
 | --- | --- |
+| [3.1.0](v3.1.0.md) | One LiteLLM team per person, child budgets within the parent's and simpler Helm settings |
 | [3.0.0](v3.0.0.md) | Organization owners, readable team IDs, one key per person, automatic team moves and faster synchronization |
 | [2.23.2](v2.23.2.md) | People provisioned as LiteLLM viewers so keys cannot be created outside LiteGate |
 | [2.23.1](v2.23.1.md) | Browser-tab icon and custom logos shown in the mark's square tile |
