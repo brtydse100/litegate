@@ -20,6 +20,8 @@ SELF_SERVICE = "internal_user"
 STARTUP_CONCURRENCY = 5
 
 _logger = logging.getLogger(__name__)
+# People seen with the viewer role, so repeated passes do not read them again.
+_viewers: set[str] = set()
 
 
 def role_of(user: dict | None) -> str | None:
@@ -34,9 +36,11 @@ def role_of(user: dict | None) -> str | None:
 async def restrict(user_id: str, user: dict | None) -> bool:
     """Switch a self-service user to the viewer role. True when it changed.
 
-    Failures are logged and retried at the next sign-in or startup; they never
-    block the sign-in itself.
+    Failures are logged and retried by the regular passes and at the next
+    sign-in; they never block the sign-in itself.
     """
+    if role_of(user) == VIEWER:
+        _viewers.add(user_id)
     # A user record without a role is treated by LiteLLM as internal_user.
     if not isinstance(user, dict) or role_of(user) not in (SELF_SERVICE, None):
         return False
@@ -47,6 +51,7 @@ async def restrict(user_id: str, user: dict | None) -> bool:
         return False
     details = user.get("user_info") if isinstance(user.get("user_info"), dict) else user
     details["user_role"] = VIEWER
+    _viewers.add(user_id)
     await asyncio.to_thread(
         audit.record,
         actor_id="system:litegate",
@@ -67,7 +72,11 @@ def known_user_ids() -> list[str]:
 
 
 async def restrict_known_users() -> int:
-    """One startup pass over the people LiteGate knows; returns how many changed."""
+    """One pass over the people LiteGate knows who are not confirmed viewers yet.
+
+    Runs at startup and after every organization pass, so failed switches are
+    retried and people that pass discovered are covered. Returns how many changed.
+    """
     semaphore = asyncio.Semaphore(STARTUP_CONCURRENCY)
 
     async def one(user_id: str) -> bool:
@@ -79,10 +88,11 @@ async def restrict_known_users() -> int:
                 return False
 
     try:
-        changed = sum(await asyncio.gather(*(one(user_id) for user_id in await asyncio.to_thread(known_user_ids))))
+        pending = [user_id for user_id in await asyncio.to_thread(known_user_ids) if user_id not in _viewers]
+        changed = sum(await asyncio.gather(*(one(user_id) for user_id in pending)))
     except Exception:
-        # Sign-ins still switch each person; startup must not fail over this.
-        _logger.exception("Startup pass for LiteLLM viewer roles failed")
+        # Sign-ins and the next pass still switch each person.
+        _logger.exception("Pass for LiteLLM viewer roles failed")
         return 0
     if changed:
         _logger.info("Switched %d LiteLLM users to the viewer role", changed)

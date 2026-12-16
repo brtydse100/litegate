@@ -6,13 +6,14 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.models import CurrentUser
-from app.services import litellm, organization_key_policy as key_policy, organization_messages as messages, organization_store as store
+from app.services import litellm, organization_key_policy as key_policy, organization_messages as messages, organization_store as store, person_keys
 from app.services.organization_sync import resolve, resolve_identity
 
 
 async def personal_policy(user: CurrentUser, keys: list[dict] | None = None) -> dict | None:
     if not settings.organization_hierarchy.levels:
         return None
+    keys, extras = person_keys.split(keys or [])
     identity = await asyncio.to_thread(store.get, user.user_id)
     error = identity.get("sync_error") if identity else None
     try:
@@ -55,7 +56,7 @@ async def personal_policy(user: CurrentUser, keys: list[dict] | None = None) -> 
             raise HTTPException(status_code=502, detail="The key's current allowance is unavailable")
         actual = {"per_user": keys[0]["max_budget"], "duration": keys[0]["budget_duration"], "spend": litellm.total_key_spend(keys)}
         result.update(actual, budget_available=True)
-        if valid and any(not key_policy.matches(key, node) for key in keys):
+        if valid and any(not key_policy.matches(key, key_policy.beside(node, extras)) for key in keys):
             result["sync_error"] = result["sync_error"] or "Your enforced allowance differs from organizationHierarchy; contact an administrator"
     except HTTPException as exc:
         result["sync_error"] = result["sync_error"] or str(exc.detail)

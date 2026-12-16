@@ -107,7 +107,7 @@ cannot use these capabilities. See [configuration](docs/governance-and-analytics
 
 - `GET /api/v1/organization/children?parent=<id>`: lightweight direct-child
   metadata. Omit `parent` for roots. Returns `enabled`, `levels`, `groups`,
-  `total_users`, `issues` and `team_issues`; groups include `has_children` and configured
+  `total_users`, `issues`, `team_issues` and `blocked_extra_keys`; groups include `has_children` and configured
   allowance/membership metadata, with no live spend or descendant LiteLLM reads.
   `team_issues` lists LiteLLM teams an administrator must review as
   `{team_id, name, error}` and is always empty for owners. A group's `team_id`
@@ -121,9 +121,12 @@ cannot use these capabilities. See [configuration](docs/governance-and-analytics
 - `GET /api/v1/organization`: configured levels/groups, effective allowances,
   aggregate team/descendant cycle spend, tracking targets, member counts, synchronization issues and
   `team_issues`. A group whose LiteLLM team does not exist yet has zero spend and no `sync_error`. When disabled,
-  returns `enabled: false`.
+  returns `enabled: false`. `blocked_extra_keys` here and on `children` lists
+  `user_id` and key names (`keys`) of people with blocked keys beside their
+  working one, as of the last synchronization. It is empty for group owners.
 - `GET /api/v1/organization/users?node=<id>&page=1&page_size=25`: paginated users,
-  current paths, per-key allowances, and key spend. Page size is at most 100.
+  current paths, per-key allowances, key spend, and `blocked_extra_keys` (key
+  names, empty for group owners). Page size is at most 100.
   Repeat `node` (up to 50 groups) to combine several groups; omit it for every
   group the caller may see. Each group is checked against the caller's scope.
 - `GET /api/v1/organization/usage?node=<id>&start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`:
@@ -161,6 +164,8 @@ Helm-managed team budget changes, deletion, and member moves receive `409`.
 Bulk-key budget or team changes report per-item failures for managed keys.
 Personal `/api/keys` responses can add `organization_managed`, `user_budget`,
 `user_spend`, `user_budget_available`, `organization_path`, and `policy_error`.
+With or without an organization, a blocked key beside the person's working key
+carries `blocked_extra: true`.
 The compatibility-named budget/spend fields come from actual key metadata,
 not a separate user or member allowance. Missing budget metadata still returns
 healthy key metadata with `user_budget_available: false`, null budget/spend, and
@@ -709,7 +714,9 @@ It returns 409 while another replacement for the same user is running, for
 several managed keys, or when the user must sign in again after a restart that
 lost their organization details. A key in a member's previous managed group is
 moved to the current group rather than blocking budget writes.
-Multiple-key owners block enforcement migration until aggregate accounting is
-reviewed. Existing controls remain in place. Budget writes collect current spend
+Only working keys count: blocked extra keys are not replaced, unblocked or
+deleted, and their spend lowers the working key's cap. A user whose several keys
+are all blocked or expired gets 409. Another person with several working keys is
+skipped with their controls unchanged. Budget writes collect current spend
 and verify decreases before permitting increases; failed verification prevents
 increases. Disabled deployments retain their existing behavior.

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
 import { BarChart3, Network } from "lucide-react";
 import { api } from "../api/client";
 import DismissibleMessage from "./DismissibleMessage";
@@ -99,6 +100,7 @@ export default function AdminOrganization({
   /** Global administrators also see gateway readiness. */
   isAdmin?: boolean;
 }) {
+  const navigate = useNavigate();
   // Selected top-level departments; empty means the first one.
   const [rootChoices, setRootChoices] = useState<string[]>([]);
   const [tableChoice, setTableChoice] = useState<string | null>(null);
@@ -431,6 +433,7 @@ export default function AdminOrganization({
   );
   const issues = rootsQuery.data?.issues ?? [];
   const teamIssues = rootsQuery.data?.team_issues ?? [];
+  const extraKeys = rootsQuery.data?.blocked_extra_keys ?? [];
   const syncErrors = checked.filter((group) => group.sync_error);
   const attention: Array<{
     key: string;
@@ -476,6 +479,21 @@ export default function AdminOrganization({
       button: "bg-orange-tint text-orange-ink",
       onClick: () => select(group.id),
     })),
+    ...(extraKeys.length
+      ? [
+          {
+            key: "extra-keys",
+            tone: "bg-blue",
+            title: `${plural(extraKeys.length, "person")} with blocked extra keys`,
+            sub: extraKeys
+              .map((item) => `${item.user_id}: ${item.keys.join(", ")}`)
+              .join("; "),
+            action: "Open keys",
+            button: "bg-blue-tint text-blue-ink",
+            onClick: () => void navigate("/keys?blocked=true"),
+          },
+        ]
+      : []),
     // Budget warnings come last so they never push problems out of view.
     ...checked
       .filter((group) =>

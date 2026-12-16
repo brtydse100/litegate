@@ -484,11 +484,16 @@ async def delete_key(key: str) -> dict:
         _wrote_key()
 
 
+def without_ui_sessions(keys: List[dict]) -> List[dict]:
+    """Drop LiteLLM's Admin UI session tokens; they are not a person's API keys."""
+    return [key for key in keys if not isinstance(key, dict) or key.get("team_id") != "litellm-dashboard"]
+
+
 async def list_user_keys(user_id: str) -> List[dict]:
     user = await get_user(user_id)
     if user is None:
         return []
-    return user.get("keys", [])
+    return without_ui_sessions(user.get("keys", []))
 
 
 async def list_keys(page: int = 1, size: int = 50, user_id: Optional[str] = None, team_id: Optional[str] = None) -> dict:

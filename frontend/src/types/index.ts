@@ -67,6 +67,8 @@ export interface KeyInfo {
   user_budget_available?: boolean;
   policy_error?: string | null;
   policy_notice?: string | null;
+  /** A blocked key beside the person's one working key. */
+  blocked_extra?: boolean;
   user_spend?: number | null;
   organization_path?: string[];
   blocked?: boolean;

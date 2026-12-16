@@ -6,7 +6,7 @@ from app.dependencies import get_current_user
 from app.models import CurrentUser, KeyCreateResponse, KeyDeleteRequest
 from app.rate_limit import check_key_rate_limit, key_rate_limit_status
 from app.services import litellm as llm
-from app.services import audit, budget_key_guards, key_secrets, key_spend, organization_personal, organization_sync
+from app.services import audit, budget_key_guards, key_secrets, key_spend, organization_personal, organization_sync, person_keys
 
 router = APIRouter(prefix="/keys", tags=["keys"])
 
@@ -14,6 +14,8 @@ router = APIRouter(prefix="/keys", tags=["keys"])
 @router.get("")
 async def list_keys(current_user: CurrentUser = Depends(get_current_user)):
     keys = await key_spend.current_keys(current_user.user_id)
+    extras = person_keys.blocked_extras(keys)
+    keys = [{**key, "blocked_extra": True} if key in extras else key for key in keys]
     policy = await organization_personal.personal_policy(current_user, keys)
     if policy:
         keys = [

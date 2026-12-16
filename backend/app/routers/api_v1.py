@@ -217,6 +217,8 @@ async def bulk_update_keys(
                 return {"key": key, "updated": False, "error": "Unexpected update failure"}
 
     results = await asyncio.gather(*(update_one(key) for key in payload.keys))
+    if "blocked" in changes:
+        organization_sync.request_reconciliation()  # One working key per person applies within about a minute.
     updated = sum(1 for result in results if result["updated"])
     failed = len(results) - updated
     await _record_audit(

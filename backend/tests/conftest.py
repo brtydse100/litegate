@@ -1,4 +1,5 @@
 import os
+from types import SimpleNamespace
 
 # Safe defaults for modules imported during test collection. Individual config
 # tests override these values when testing precedence and parsing.
@@ -44,9 +45,13 @@ def isolated_team_issues(monkeypatch):
 @pytest.fixture(autouse=True)
 def isolated_report_and_pass_state(monkeypatch):
     """Overview status caching and verified budget passes are process-wide."""
-    from app.services import budget_pass, key_listing, litellm_snapshot, organization_bindings, organization_members, organization_reports
+    from app.services import budget_pass, extra_keys, key_listing, litellm_roles, litellm_snapshot
+    from app.services import organization_bindings, organization_members, organization_reports
 
     monkeypatch.setattr(organization_reports, "_status_cache", {})
+    monkeypatch.setattr(litellm_roles, "_viewers", set())
+    monkeypatch.setattr(extra_keys, "_blocked", {})
+    monkeypatch.setattr(extra_keys, "_reported", {})
     litellm_snapshot.clear()
     key_listing.clear()
     organization_members.clear()
@@ -56,6 +61,7 @@ def isolated_report_and_pass_state(monkeypatch):
     async def unavailable():
         raise HTTPException(status_code=503, detail="Bulk listing disabled in tests")
 
+    monkeypatch.setattr(extra_keys, "key_listing", SimpleNamespace(list_all_keys=unavailable))
     for snapshot in (litellm_snapshot.teams, litellm_snapshot.keys_by_user):
         monkeypatch.setattr(snapshot, "_load", unavailable)
     monkeypatch.setattr(organization_bindings, "litellm_snapshot", SimpleNamespace(load_teams=unavailable))

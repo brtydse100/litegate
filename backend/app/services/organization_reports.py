@@ -7,9 +7,9 @@ from time import monotonic
 from fastapi import HTTPException
 
 from app.config import settings
-from app.services import litellm, litellm_snapshot, organization_client as upstream, organization_discovery as discovery
+from app.services import extra_keys, litellm, litellm_snapshot, organization_client as upstream, organization_discovery as discovery
 from app.services import organization_bindings, organization_members as members, organization_messages as messages
-from app.services import organization_retirement as retirement
+from app.services import organization_retirement as retirement, person_keys
 from app.services.organization_access import GLOBAL_SCOPE, OrganizationScope
 
 _usage_cache: dict[tuple, tuple[float, list[dict]]] = {}
@@ -96,6 +96,7 @@ async def children(parent_id: str | None, scope: OrganizationScope = GLOBAL_SCOP
         "total_users": len(records),
         "issues": errors,
         "team_issues": organization_bindings.issues() if scope.global_admin else [],
+        "blocked_extra_keys": extra_keys.blocked_people() if scope.global_admin else [],
     }
 
 
@@ -167,24 +168,7 @@ async def overview(scope: OrganizationScope = GLOBAL_SCOPE) -> dict:
             "spend": sum(item["spend"] for item in statuses) if all(item["spend"] is not None for item in statuses) else None,
             "error": next((item["error"] for item in statuses if item["error"]), None),
         }
-        groups.append(
-            {
-                "id": node.id,
-                "name": node.member.name,
-                "level": node.level,
-                "path": list(node.path),
-                "parent_id": node.parent_id,
-                "team_id": node.team_id,
-                "members": counts[node.path],
-                "per_user": node.per_user,
-                "duration": node.duration,
-                "budget_source": node.budget_source,
-                "group_total": node.member.budget.groupTotal,
-                "group_spend": status["spend"],
-                "sync_error": status["error"],
-                **scope.metadata(node),
-            }
-        )
+        groups.append({**node_metadata(node, counts, scope), "group_spend": status["spend"], "sync_error": status["error"]})
     return {
         "enabled": bool(tree.levels),
         "levels": scope.levels(),
@@ -192,6 +176,7 @@ async def overview(scope: OrganizationScope = GLOBAL_SCOPE) -> dict:
         "total_users": len(records),
         "issues": errors,
         "team_issues": organization_bindings.issues() if scope.global_admin else [],
+        "blocked_extra_keys": extra_keys.blocked_people() if scope.global_admin else [],
     }
 
 
@@ -228,6 +213,7 @@ async def users(node_id: str | list[str] | None, page: int, size: int, scope: Or
                 "path": scope.path(node),
                 "per_user": node.per_user,
                 "duration": node.duration,
+                "blocked_extra_keys": [person_keys.label(key) for key in person_keys.blocked_extras(keys or [])] if scope.global_admin else [],
                 "budget_spend": litellm.total_key_spend(keys) if keys is not None else None,
                 # Owners see the cause too, without teams outside their scope.
                 "sync_error": (messages.scoped(identity["sync_error"], scope) if identity.get("sync_error") else None)

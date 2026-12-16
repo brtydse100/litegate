@@ -40,7 +40,7 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.organization import MembershipConflict, OrganizationNode
-from app.services import budget_allocations as allocation, budget_store, database, litellm, organization_store
+from app.services import budget_allocations as allocation, budget_store, database, litellm, organization_store, person_keys
 
 # Latest verified current-period spend per user, in micro-dollars. A snapshot
 # copies it when built; shares never fall below that consumed spend.
@@ -88,7 +88,7 @@ async def observe(user_id: str, keys: list[dict]) -> None:
         return
     # An absent key is not evidence that its budget period reset.
     if keys:
-        observe_spend(user_id, litellm.total_key_spend(keys))
+        observe_spend(user_id, person_keys.period_spend(keys))
         await asyncio.to_thread(mark_participant, user_id)
 
 
@@ -210,18 +210,18 @@ async def refresh_async() -> None:
         await asyncio.to_thread(refresh)
 
 
-async def pin(skipped: set[str] | None = None) -> contextvars.Token | None:
+async def pin(skipped: dict[str, str] | None = None) -> contextvars.Token | None:
     """Freeze one snapshot for the rest of the current reconciliation pass.
 
-    ``skipped`` people could not be verified in this pass; their caps are left
-    unchanged instead of failing the whole pass.
+    ``skipped`` people (with the reason) could not be verified in this pass; their
+    caps are left unchanged instead of failing the whole pass.
     """
     if not enforced():
         return None
     if _pinned.get() is not None:
         return None
     snapshot = await asyncio.to_thread(refresh)
-    return _pinned.set({**snapshot, "skipped": frozenset(skipped)} if skipped else snapshot)
+    return _pinned.set({**snapshot, "skipped": dict(skipped)} if skipped else snapshot)
 
 
 def unpin(token: contextvars.Token | None) -> None:
@@ -253,7 +253,7 @@ def allowance(node: OrganizationNode, user_id: str) -> OrganizationNode:
     if any(group not in snapshot["rows"] for group in path):
         raise HTTPException(409, "Organization hierarchy changed during synchronization; retrying next pass")
     if user_id in snapshot.get("skipped", ()):
-        raise HTTPException(409, "Organization membership could not be verified; keeping the current key budget until the next pass")
+        raise HTTPException(409, snapshot["skipped"][user_id])
     rows, floor = snapshot["rows"], snapshot["floors"].get(user_id, 0)
     value = None  # No share: perUser applies, limited by budgeted ancestors.
     if snapshot["memberships"].get(user_id) == node.id:
