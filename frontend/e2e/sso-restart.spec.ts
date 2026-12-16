@@ -82,14 +82,14 @@ test("two team budgets saved across restarts without persistence never break the
     expect(created.status()).toBe(201);
     secret = (await created.json()).key;
 
-    // Team 1 budget, then a restart that loses the database.
-    await saveRootBudget(admin, "Engineering", "80");
+    // Team 1 budget (above its child budgets), then a restart that loses the database.
+    await saveRootBudget(admin, "Engineering", "180");
     await restartBackend("wipe");
 
     // Team 2 budget after the restart: the save succeeds.
     await saveRootBudget(admin, "Marketing", "60");
     await restartBackend("wipe");
-    await saveRootBudget(admin, "Engineering", "90");
+    await saveRootBudget(admin, "Engineering", "190");
 
     // The member's surviving session sees one calm info message and no warnings.
     await user.goto("/my-key");
@@ -189,7 +189,7 @@ test("with persistent storage a restart keeps team budgets and shows no messages
     });
     expect(created.status()).toBe(201);
     secret = (await created.json()).key;
-    await saveRootBudget(admin, "Engineering", "70");
+    await saveRootBudget(admin, "Engineering", "170");
     await saveRootBudget(admin, "Marketing", "50");
     await restartBackend("restart");
 
@@ -198,7 +198,7 @@ test("with persistent storage a restart keeps team budgets and shows no messages
       (await openGroup(admin, "Engineering")).getByLabel(
         "Engineering group budget",
       ),
-    ).toHaveValue("70");
+    ).toHaveValue("170");
     await expect(
       (await openGroup(admin, "Marketing")).getByLabel(
         "Marketing group budget",
