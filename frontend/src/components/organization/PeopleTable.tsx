@@ -7,7 +7,6 @@ import type { BudgetGroup, BudgetUser, BudgetView } from "../../types/budgets";
 import EmailAddress from "../EmailAddress";
 import DismissibleMessage from "../DismissibleMessage";
 import { metricValue } from "../OrganizationCharts";
-import { overcommitWarning } from "./orgModel";
 
 const money = (value: number | null) =>
   value === null ? "No cap" : metricValue(value, "spend");
@@ -83,15 +82,6 @@ export default function PeopleTable({
     onError: () =>
       void client.invalidateQueries({ queryKey: ["organization-budgets"] }),
   });
-  const shownGroups = new Map(
-    (users.data?.users ?? [])
-      .map((user) => planned.get(user.user_id)?.group)
-      .filter((group): group is BudgetGroup => !!group)
-      .map((group) => [group.id, group]),
-  );
-  const overcommitted = [...shownGroups.values()].filter(
-    (group) => group.overcommitted,
-  );
 
   return (
     <section
@@ -123,15 +113,6 @@ export default function PeopleTable({
           Leave an allowance empty for an equal share of the team's budget.
         </p>
       )}
-      {overcommitted.map((group) => (
-        <p
-          key={group.id}
-          role="status"
-          className="border-b border-line-soft px-4 py-2.5 text-xs text-orange-ink"
-        >
-          {group.name}: {overcommitWarning(false)}
-        </p>
-      ))}
       {save.error && (
         <DismissibleMessage
           role="alert"

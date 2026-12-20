@@ -232,3 +232,27 @@ async def test_leaf_without_a_budget_keeps_per_user_for_people_without_an_overri
         "alice": (30, "manual"),
         "delegate": (None, "fixed"),
     }
+
+
+@pytest.mark.asyncio
+async def test_one_person_may_not_get_more_than_the_whole_team_budget(monkeypatch, context):
+    _, _, child, actor = context
+    routes = router(monkeypatch)
+    monkeypatch.setattr(organization_access, "resolve_scope", AsyncMock(return_value=organization_access.GLOBAL_SCOPE))
+    limit = 100
+    await routes.edit_envelope(child.id, routes.EnvelopeEdit(revision=0, amount=limit), actor)
+
+    async def give(amount):
+        revision = routes.store.read()["revision"]
+        return await routes.edit_override(child.id, "alice", routes.UserEdit(revision=revision, amount=amount), actor)
+
+    with pytest.raises(HTTPException) as refused:
+        await give(limit + 1)
+    assert refused.value.status_code == 422 and refused.value.detail.startswith("$101.00 is more than the whole budget of Child, which is $100.00.")
+    assert routes.store.read()["overrides"] == {}
+    await give(limit)
+    # Saved before this rule: it may be lowered, also to an amount still above, but not raised.
+    routes.store.edit(routes.store.read()["revision"], lambda state: state["overrides"].update(alice=150_000_000))
+    await give(limit + 20)
+    with pytest.raises(HTTPException):
+        await give(limit + 30)

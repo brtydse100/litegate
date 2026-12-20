@@ -153,8 +153,8 @@ async def test_advanced_permodel_budget_enterprise_gate_and_actual_payload(monke
         monkeypatch.setattr(settings, "litellm_enterprise_enabled", True)
         result = await bulk_update_keys(payload, admin())
         assert result["updated"] == 1
-        guard.assert_awaited_once_with("key-id", {"model_max_budget": budget}, use_key_budget_only=False)
-        update.assert_awaited_once_with("key-id", {"model_max_budget": budget}, use_key_budget_only=False)
+        guard.assert_awaited_once_with("key-id", {"model_max_budget": budget})
+        update.assert_awaited_once_with("key-id", {"model_max_budget": budget})
         assert audit.await_args.kwargs["details"]["setting_fields"] == ["model_max_budget"]
         assert "model-a" not in str(audit.await_args.kwargs)
 

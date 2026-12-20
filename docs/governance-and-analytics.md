@@ -142,8 +142,12 @@ blank override means the equal share. Manual overrides persist across
 recalculation. Conflicting revision edits are rejected transactionally.
 
 People's manual amounts may add up to more than their team's budget. Such edits
-are saved and the team shows a warning, because key caps stop spend at every
-budgeted team anyway. Child teams' budgets may **not** add up to more than the
+are saved without a warning, because key caps stop spend at every budgeted team
+anyway. For example, three people with $56 each can share a $100
+team: if one is away, the others can use the whole $100, and once it is used
+nobody in the team can spend more until the next reset. One person's amount may
+not exceed their whole team's budget; an amount that is already higher may stay
+or be lowered. Child teams' budgets may **not** add up to more than the
 parent's: an edit that would do so, by raising a child or lowering the parent, is
 refused with the amounts. A child without a budget counts with the budgets below
 it. If configured budgets already exceed the parent's, LiteGate still starts,

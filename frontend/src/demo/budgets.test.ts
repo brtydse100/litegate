@@ -109,3 +109,21 @@ it("rejects edits against an old revision", () => {
     setOverride(admin, "platform", "lee", { revision: 1, amount: 50 }).status,
   ).toBe(409);
 });
+
+it("lets people's amounts exceed the team's budget together but not alone", () => {
+  for (const [index, user] of ["noa", "lee"].entries())
+    expect(
+      setOverride(admin, "platform", user, {
+        revision: 1 + index,
+        amount: 200,
+      }),
+    ).toMatchObject({ status: 200 });
+  const refused = setOverride(admin, "platform", "noa", {
+    revision: 3,
+    amount: 251,
+  });
+  expect(refused).toMatchObject({ status: 422 });
+  expect(JSON.stringify(refused.body)).toContain(
+    "$251.00 is more than the whole budget of",
+  );
+});

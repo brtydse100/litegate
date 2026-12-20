@@ -371,22 +371,18 @@ def guard_team(team_id: str, changes: dict | None = None) -> None:
         raise HTTPException(status_code=409, detail="This team's membership and budget are managed by organizationHierarchy")
 
 
-async def guard_key(key: str, changes: dict, *, use_key_budget_only: bool = False) -> None:
+async def guard_key(key: str, changes: dict) -> None:
     if any("spend" in field.lower() for field in changes):
         await budget_key_guards.guard_erase_key(key)
-    if not settings.organization_hierarchy.levels or (
-        not use_key_budget_only and "team_id" not in changes and not changes_inherited_allowance(changes)
-    ):
+    if not settings.organization_hierarchy.levels or ("team_id" not in changes and not changes_inherited_allowance(changes)):
         return
     info = await litellm.get_key_info(key)
     if not info:
         raise HTTPException(status_code=404, detail="Key not found")
     identity = await asyncio.to_thread(store.get, info.get("user_id") or "")
-    configured = (resolve_identity(identity) if identity else resolve(info.get("user_id") or "", [])) if use_key_budget_only else None
     if (
         settings.organization_hierarchy.is_managed_team(info.get("team_id"))
         or settings.organization_hierarchy.is_managed_team(changes.get("team_id"))
         or (identity and identity.get("team_id"))
-        or (use_key_budget_only and (identity or configured))
     ):
         raise HTTPException(status_code=409, detail="This key's team and budget are managed by organizationHierarchy")

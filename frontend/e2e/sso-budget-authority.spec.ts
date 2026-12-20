@@ -138,8 +138,18 @@ test("a team owner splits the team total among child teams but cannot change it"
       /budget of a team you belong to/,
     );
     // Setting a teammate's amount does not change the owner's own share;
-    // amounts may add up to more than Core's budget.
-    for (const amount of ["30", "1000", null]) {
+    // amounts may add up to more than Core's budget, but one person's may not
+    // exceed it.
+    const tooHigh = await patch(
+      teamAdmin,
+      `/groups/${core.id}/users/${ordinaryUser}`,
+      "1000",
+    );
+    expect(tooHigh.status()).toBe(422);
+    expect((await tooHigh.json()).detail).toMatch(
+      /^\$1,000\.00 is more than the whole budget of Core, which is \$60\.00/,
+    );
+    for (const amount of ["30", "60", null]) {
       expect(
         (
           await patch(

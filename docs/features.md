@@ -200,14 +200,6 @@ use JSON. Discovery failures leave familiar controls available. See
 [discovered policy fields](dynamic-policy-editors.md) for MCP, member defaults,
 schema caching, validation and protected fields.
 
-Select **Use key budget as the individual allowance** to remove a duplicate
-personal user cap and the owner's team-member cap for the key's team. This
-requires one key per owner and a finite key budget; shared team budgets still
-apply. You can migrate an existing key with its saved budget, or enter a new
-key budget at the same time. LiteGate verifies the change and keeps failures
-selected for retry. This is an explicit administrator action, not a change
-performed during ordinary user login or key creation.
-
 The API accepts up to 5,000 keys in a request, updates them with bounded
 concurrency, and returns a result for each key so partial failures remain visible,
 selected, retryable, and downloadable as a failure report.

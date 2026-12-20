@@ -198,5 +198,5 @@ async def test_blocking_or_unblocking_a_key_wakes_the_next_pass(proxy, monkeypat
     monkeypatch.setattr(api_v1.policy_schemas, "merge_settings", AsyncMock(return_value={"blocked": False}))
     proxy.add("extra", blocked=True)
     actor = api_v1.ApiActor(CurrentUser(user_id="root", email="", role="admin"))
-    await api_v1.bulk_update_keys(SimpleNamespace(settings=None, keys=["extra"], use_key_budget_only=False), actor)
+    await api_v1.bulk_update_keys(SimpleNamespace(settings=None, keys=["extra"]), actor)
     assert wake.mock_calls == ["woken"] and proxy.working() == ["extra"]

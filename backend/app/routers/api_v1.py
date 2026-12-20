@@ -208,8 +208,8 @@ async def bulk_update_keys(
     async def update_one(key: str) -> dict:
         async with semaphore:
             try:
-                await organization_sync.guard_key(key, changes, use_key_budget_only=payload.use_key_budget_only)
-                await key_budgets.update_key(key, changes, use_key_budget_only=payload.use_key_budget_only)
+                await organization_sync.guard_key(key, changes)
+                await key_budgets.update_key(key, changes)
                 return {"key": key, "updated": True}
             except HTTPException as exc:
                 return {"key": key, "updated": False, "error": str(exc.detail)}
@@ -229,7 +229,6 @@ async def bulk_update_keys(
         details={
             "keys": payload.keys,
             "setting_fields": sorted(changes),
-            "use_key_budget_only": payload.use_key_budget_only,
             "updated": updated,
             "failed": failed,
         },

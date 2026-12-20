@@ -142,11 +142,9 @@ export const money = (value: number | null | undefined) =>
 
 /** Whole-dollar amounts drop their cents to keep dense tables readable. */
 /** Allocations may exceed a team's budget; key caps still stop spend at it. */
-export function overcommitWarning(hasChildTeams: boolean) {
-  return hasChildTeams
-    ? "Child budgets add up to more than this team's budget. Lower them or raise this team's budget; until then, spend stops at this team's budget."
-    : "People's allowances add up to more than this team's budget; spend stops at this team's budget.";
-}
+// People's allowances may add up to more than their team's budget: they share it.
+export const overcommitWarning =
+  "Child budgets add up to more than this team's budget. Lower them or raise this team's budget; until then, spend stops at this team's budget.";
 
 export const shortMoney = (value: number | null | undefined): string =>
   value == null

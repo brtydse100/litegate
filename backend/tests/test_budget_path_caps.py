@@ -6,7 +6,7 @@ import pytest
 
 from app.config import settings
 from app.organization import OrganizationHierarchy
-from app.services import budget_enforcement as enforcement, budget_pass, litellm, organization_store as store, organization_sync as sync
+from app.services import budget_enforcement as enforcement, budget_pass, budget_store, litellm, organization_store as store, organization_sync as sync
 
 
 @pytest.fixture
@@ -140,3 +140,19 @@ def test_a_person_removed_together_with_their_team_still_counts_above_it(org, mo
     members.pop(0)
     monkeypatch.setattr(settings, "organization_hierarchy", OrganizationHierarchy.model_validate(data))
     assert others() == (60, 50)
+
+
+def test_people_share_a_team_budget_until_it_is_used_up(org):
+    """Amounts may add up to more than the team's budget, so others can use an absent person's part."""
+    leaf = next(node for node in org.nodes.values() if node.team_id == "a")
+    store.remember("dan", "dan@example.invalid", "sso", ["a"])
+    enforcement.mark_participant("dan")
+    budget_store.edit(0, lambda state: state.update(envelopes={leaf.id: 100_000_000}, overrides=dict.fromkeys(("ann", "ben", "dan"), 56_000_000)))
+
+    def team(**spend):
+        caps(**spend)
+        return tuple(sync.resolve_identity(store.get(user)).per_user for user in ("ann", "ben", "dan"))
+
+    assert team() == (56, 56, 56)
+    assert team(ann=50, ben=50) == (50, 50, 0)  # All 100 used: dan waits for the reset.
+    assert team(ann=0, ben=0) == (56, 56, 56)

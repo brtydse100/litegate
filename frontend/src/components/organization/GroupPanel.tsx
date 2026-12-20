@@ -350,9 +350,9 @@ export default function GroupPanel({
         </div>
       )}
 
-      {budgetGroup?.overcommitted && (
+      {budgetGroup?.overcommitted && subGroups.length > 0 && (
         <p role="status" className="text-sm text-orange-ink">
-          {overcommitWarning(subGroups.length > 0)}
+          {overcommitWarning}
         </p>
       )}
       {group.sync_error && (
