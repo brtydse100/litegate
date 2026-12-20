@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [3.1.2] - 2026-12-20
+
 ### Changed
 
 - One person's budget can no longer be set higher than their whole team's budget.
@@ -914,7 +916,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - LiteGate can be built as one container containing the React frontend, Nginx, and FastAPI backend.
 - A public `linux/amd64` container package is available as `ghcr.io/brtydse100/litegate:2.0.0` and `:latest`; other architectures can build locally with the included Docker Compose configuration.
 
-[Unreleased]: https://github.com/brtydse100/litegate/compare/v3.1.1...HEAD
+[Unreleased]: https://github.com/brtydse100/litegate/compare/v3.1.2...HEAD
+[3.1.2]: https://github.com/brtydse100/litegate/compare/v3.1.1...v3.1.2
 [3.1.1]: https://github.com/brtydse100/litegate/compare/v3.1.0...v3.1.1
 [3.1.0]: https://github.com/brtydse100/litegate/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/brtydse100/litegate/compare/v2.23.2...v3.0.0
