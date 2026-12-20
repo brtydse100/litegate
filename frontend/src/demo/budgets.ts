@@ -57,6 +57,12 @@ type Row = {
 };
 
 const toCents = (value: unknown) => Math.round(Number(value) * 100);
+const usd = (cents: number) =>
+  (cents / 100).toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+  });
+
 const perUserOf = (current: State, id: string) =>
   id in current.perUser
     ? current.perUser[id]
@@ -187,6 +193,7 @@ function edit(
   actor: BudgetActor,
   revision: unknown,
   change: (next: State) => Result | void,
+  check?: (before: Record<string, Row>) => Result | void,
 ): Result {
   if (revision !== state.revision)
     return fail(409, "Budget revision changed; reload and try again");
@@ -220,6 +227,8 @@ function edit(
         "A parent or system administrator must increase your personal allowance",
       );
   }
+  const denied = check?.(before);
+  if (denied) return denied;
   const excess = (rows: Record<string, Row>, id: string) =>
     Math.max(0, -(rows[id].remainder ?? 0));
   const over = demoGroups.find(
@@ -233,11 +242,6 @@ function edit(
         422,
         "A team above this one does not have enough budget for this amount; ask a system administrator",
       );
-    const usd = (cents: number) =>
-      (cents / 100).toLocaleString("en-US", {
-        style: "currency",
-        currency: "USD",
-      });
     return fail(
       422,
       `Child teams of ${over.name} would have ${usd(after[over.id].allocated)} in budgets, more than its ${usd(after[over.id].assigned)}. Lower a child budget or raise ${over.name}'s first`,
@@ -278,13 +282,34 @@ export function setOverride(
   const amount = payload.amount == null ? null : toCents(payload.amount);
   if (amount !== null && (!Number.isFinite(amount) || amount < 0))
     return fail(422, "Enter an allowance of zero or more");
-  return edit(actor, payload.revision, (next) => {
-    const member = demoMembers.find((item) => item.user_id === userId);
-    if (member?.node !== groupId)
-      return fail(404, "Direct organization member not found");
-    if (amount === null) delete next.overrides[userId];
-    else next.overrides[userId] = amount;
-  });
+  return edit(
+    actor,
+    payload.revision,
+    (next) => {
+      const member = demoMembers.find((item) => item.user_id === userId);
+      if (member?.node !== groupId)
+        return fail(404, "Direct organization member not found");
+      if (amount === null) delete next.overrides[userId];
+      else next.overrides[userId] = amount;
+    },
+    (before) => {
+      // Amounts may add up to more than the team's budget, but one person's may
+      // not exceed it; an amount already above may stay or be lowered.
+      const row = before[groupId];
+      if (
+        amount === null ||
+        row.remainder === null ||
+        amount <= Math.max(row.assigned, row.users[userId] ?? 0)
+      )
+        return;
+      const name = demoGroups.find((group) => group.id === groupId)!.name;
+      const limit = usd(row.assigned);
+      return fail(
+        422,
+        `${usd(amount)} is more than the whole budget of ${name}, which is ${limit}. Enter ${limit} or less`,
+      );
+    },
+  );
 }
 
 export function setPerUser(

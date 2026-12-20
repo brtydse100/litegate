@@ -1,4 +1,4 @@
-from pydantic import BaseModel, PrivateAttr
+from pydantic import BaseModel, ConfigDict, PrivateAttr
 from pydantic import Field, field_validator, model_validator
 from typing import Optional, List, Any, Literal
 from datetime import datetime
@@ -176,14 +176,9 @@ class KeyListRequest(BaseModel):
 
 
 class BulkKeyUpdateRequest(KeyListRequest):
-    settings: Optional[KeySettingsUpdate] = None
-    use_key_budget_only: bool = False
-
-    @model_validator(mode="after")
-    def require_settings_or_budget_migration(self):
-        if self.settings is None and not self.use_key_budget_only:
-            raise ValueError("Settings or an explicit key-budget migration is required")
-        return self
+    # Unknown fields, such as the removed use_key_budget_only, are refused rather than ignored.
+    model_config = ConfigDict(extra="forbid")
+    settings: KeySettingsUpdate
 
 
 class BulkKeyResetSpendRequest(KeyListRequest):

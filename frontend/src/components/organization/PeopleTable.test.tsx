@@ -200,7 +200,7 @@ it("keeps a rejected draft, reports it and reloads budgets for a retry", async (
   );
 });
 
-it("warns without blocking when allowances overcommit the team budget", async () => {
+it("shows no warning when allowances add up to more than the team budget", async () => {
   const over = view();
   over.applied = true;
   over.mode = "enforced";
@@ -210,11 +210,9 @@ it("warns without blocking when allowances overcommit the team budget", async ()
     overcommitted: true,
   });
   setup(over);
-  expect(await screen.findByRole("status")).toHaveTextContent(
-    "Engineering: People's allowances add up to more than this team's budget; spend stops at this team's budget.",
-  );
+  expect(await screen.findByText(/Enforced: these allowances/)).toBeVisible();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(screen.getByText(/Enforced: these allowances/)).toBeVisible();
 });
 
 it("shows fixed allowances without budget planning", async () => {

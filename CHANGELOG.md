@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- One person's budget can no longer be set higher than their whole team's budget.
+  People's amounts may still add up to more than it, so they share the team's money,
+  and the portal no longer warns about that.
+
+### Removed
+
+- The key editor's **Use key budget as the individual allowance** option and the
+  `use_key_budget_only` field of `PATCH /api/v1/keys/bulk`, which is now refused.
+  Each person has one key, and LiteGate manages team-member budgets itself.
+
 ## [3.1.1] - 2026-12-17
 
 ### Fixed

@@ -2,6 +2,7 @@
 
 import asyncio
 import math
+from functools import partial
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictStr
@@ -128,21 +129,35 @@ def _own_path(actor) -> set[str]:
     return {group.id for group in tree.lineage(node)} if node else set()
 
 
+def _money(*amounts) -> list[str]:
+    places = 2 if all(amount % 10_000 == 0 for amount in amounts) else 6
+    return [f"${allocation.dollars(amount):,.{places}f}" for amount in amounts]
+
+
+def _refuse_above_team(node, user, before, after) -> None:
+    """One person's amount may not exceed the whole team's budget; amounts already above it may stay or shrink."""
+    row = after[node.id]
+    amount, limit = row["users"].get(user), row["assigned"]
+    # Without a budget of its own (no remainder) the team sets no limit; spend already made is no new amount.
+    if row["remainder"] is None or amount is None or amount <= max(limit, before[node.id]["users"].get(user) or 0):
+        return
+    shown, total = _money(amount, limit)
+    raise HTTPException(422, f"{shown} is more than the whole budget of {node.member.name}, which is {total}. Enter {total} or less")
+
+
 def _refuse_child_overcommit(before, after, scope) -> None:
     """Amounts already above a parent's budget, for example from configuration, may stay or shrink."""
     for node in allocation.raised_overcommit(settings.organization_hierarchy, before, after):
         if not scope.allows(node):
             raise HTTPException(422, "A team above this one does not have enough budget for this amount; ask a system administrator")
-        amounts = [after[node.id][key] for key in ("allocated", "assigned")]
-        places = 2 if all(amount % 10_000 == 0 for amount in amounts) else 6
-        total, limit = (f"${allocation.dollars(amount):,.{places}f}" for amount in amounts)
+        total, limit = _money(after[node.id]["allocated"], after[node.id]["assigned"])
         raise HTTPException(
             422,
             f"Child teams of {node.member.name} would have {total} in budgets, more than its {limit}. Lower a child budget or raise {node.member.name}'s first",
         )
 
 
-def _edit(revision, actor, scope, change):
+def _edit(revision, actor, scope, change, check=None):
     def validate(state):
         members, _ = enforcement.members()
         # People's splits may add up to more than a budget (overcommit); key caps
@@ -161,6 +176,8 @@ def _edit(revision, actor, scope, change):
             # nor removing a lower one may give them more.
             if (own_after or 0) > (own_before or 0) or _limit(node, own_after) > _limit(node, own_before):
                 raise HTTPException(403, "A parent or system administrator must increase your personal allowance")
+        if check:
+            check(before, after)
         _refuse_child_overcommit(before, after, scope)
 
     state = store.edit(revision, validate)
@@ -190,7 +207,7 @@ async def edit_envelope(node_id: str, body: EnvelopeEdit, actor: ApiActor = Depe
 @router.patch("/groups/{node_id}/users/{user_id}")
 async def edit_override(node_id: str, user_id: str, body: UserEdit, actor: ApiActor = Depends(get_api_actor)):
     scope = await _scope(actor)
-    _node(node_id, scope)
+    node = _node(node_id, scope)
     amount = allocation.units(body.amount) if body.amount is not None else None
 
     def change(state, members):
@@ -198,7 +215,7 @@ async def edit_override(node_id: str, user_id: str, body: UserEdit, actor: ApiAc
             raise HTTPException(404, "Direct organization member not found")
         state["overrides"][user_id] = amount
 
-    state = await asyncio.to_thread(_edit, body.revision, actor, scope, change)
+    state = await asyncio.to_thread(_edit, body.revision, actor, scope, change, partial(_refuse_above_team, node, user_id))
     await record_audit(actor, "organization.budget_preview", user_id, details={"revision": state["revision"], "kind": "override"})
     organization_sync.request_reconciliation()
     return await _response(state, scope, actor)

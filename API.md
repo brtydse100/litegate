@@ -396,33 +396,9 @@ returns the verified replacement expiration, which is up to a minute earlier
 than the source key's and never later. Keys with additional budget windows
 also require administrator-assisted rotation to retain their usage counters.
 
-To use the key's budget as its owner's individual allowance, explicitly include
-`"use_key_budget_only": true` alongside `keys` and optional `settings`. For example:
+The request accepts only `keys` and `settings`; `settings` is required. The
+`use_key_budget_only` option was removed in 3.1.2 and is refused with 422.
 
-```json
-{
-  "keys": ["key-1"],
-  "settings": { "max_budget": 100, "budget_duration": "30d" },
-  "use_key_budget_only": true
-}
-```
-
-This administrator-only migration requires exactly one key for each owner and
-a finite key budget. LiteGate saves and verifies the key budget, then clears
-the owner's personal `max_budget` and the member's `max_budget_in_team` in
-that key's team. Shared team budgets, spend, roles, rate limits and model policy
-are preserved. Omit `settings` to migrate an already-budgeted key without
-changing its settings. Normal edits leave user budgets untouched.
-
-LiteGate verifies the upstream user and membership records rather than assuming
-that a successful HTTP response cleared a budget. Unsupported LiteLLM versions
-or incomplete verification produce a per-key failure. Key settings and some
-individual caps may already have changed; retry failed keys after resolving the
-reported error. The audit event records whether the migration was requested.
-Migration shares the owner's lifecycle lock with key regeneration and deletion,
-and rechecks ownership and managed-policy restrictions after acquiring it.
-Uncapped roster-only members are accepted only when LiteLLM confirms their
-membership without an unresolved budget record or inherited member cap.
 Regeneration preserves a known finite individual key budget and reset interval
 for unmanaged keys, along with recorded spend. An unverifiable replacement is
 revoked before the old key is deleted. Managed keys retain their hierarchy policy.
@@ -680,7 +656,8 @@ These routes require a configured `organizationHierarchy` and Organization scope
 - `PATCH /api/v1/organization/budgets/groups/{id}/users/{user_id}`:
   `{revision, amount}` sets a manual override for a person of a team without
   sub-teams (404 otherwise). Null restores the equal share. Overrides may add up
-  to more than the team's budget.
+  to more than the team's budget, but one that is higher than the team's whole
+  budget is refused with 422 unless it lowers an amount already above it.
 - `POST /api/v1/organization/budgets/activate`: `{revision}` is system-admin
   only and currently returns 503. Enforcement is enabled by configuration.
 - Each group also reports `per_user` (the effective per-user limit),
@@ -700,7 +677,7 @@ configuration-managed teams.
 Amounts are nonnegative, finite and have at most six decimal places (422
 otherwise). Conflicting revisions return 409. People's amounts above their team's
 budget, and child budgets configured above the parent's, are reported with
-`overcommitted`. An owner cannot increase their own
+`overcommitted`; the portal warns only about child budgets. An owner cannot increase their own
 personal allocation, directly or indirectly, or the budget of their own team or
 any team above it (403). Inaccessible groups and
 people return 404. Qualified delegated portal users can use these scoped routes;

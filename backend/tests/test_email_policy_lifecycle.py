@@ -47,7 +47,7 @@ async def test_admin_guard_and_personal_policy_use_stored_identity(monkeypatch, 
     key = {"user_id": "subject", "team_id": identity.team_id, "max_budget": 100, "budget_duration": "30d", "spend": 17}
     monkeypatch.setattr(litellm, "get_key_info", AsyncMock(return_value=key))
     with pytest.raises(HTTPException) as error:
-        await sync.guard_key("test-key", {}, use_key_budget_only=True)
+        await sync.guard_key("test-key", {"max_budget": 500})
     assert error.value.status_code == 409
     policy = await organization_personal.personal_policy(CurrentUser(user_id="subject", email="stale@example.com", auth_source="sso"), [key])
     assert policy["path"][-1] == "squad1"
