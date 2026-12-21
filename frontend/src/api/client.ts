@@ -115,11 +115,6 @@ function peoplePage(data: unknown, page: number, size: number): PeoplePage {
 export const api = {
   organizationBudgets: () =>
     request<import("../types/budgets").BudgetView>("/v1/organization/budgets"),
-  setGroupBudget: (group: string, revision: number, amount: string) =>
-    request<import("../types/budgets").BudgetView>(
-      `/v1/organization/budgets/groups/${encodeURIComponent(group)}`,
-      { method: "PATCH", body: JSON.stringify({ revision, amount }) },
-    ),
   setUserBudget: (
     group: string,
     user: string,
@@ -129,11 +124,6 @@ export const api = {
     request<import("../types/budgets").BudgetView>(
       `/v1/organization/budgets/groups/${encodeURIComponent(group)}/users/${encodeURIComponent(user)}`,
       { method: "PATCH", body: JSON.stringify({ revision, amount }) },
-    ),
-  setGroupPerUser: (group: string, amount: string | null) =>
-    request<import("../types/budgets").PerUserLimit>(
-      `/v1/organization/groups/${encodeURIComponent(group)}/per-user`,
-      { method: "PATCH", body: JSON.stringify({ amount }) },
     ),
   organizationAccess: () =>
     request<{ organization: boolean; global_admin: boolean; roots: string[] }>(

@@ -99,7 +99,7 @@ function TeamEditor({
   const [budget, setBudget] = useState(
     existing?.max_budget != null ? String(existing.max_budget) : "",
   );
-  // A config-managed team's budget is its organization group's per-user limit.
+  // A config-managed team shows its organization group's configured per-user limit.
   const perUserNode = existing?.organization_managed
     ? (existing.organization_node_id ?? null)
     : null;
@@ -107,8 +107,6 @@ function TeamEditor({
     existing?.organization_per_user != null
       ? String(existing.organization_per_user)
       : "";
-  const [perUserLimit, setPerUserLimit] = useState(configuredPerUser);
-  const [savingPerUser, setSavingPerUser] = useState(false);
   const [budgetDuration, setBudgetDuration] = useState(
     existing?.budget_duration ?? "",
   );
@@ -124,7 +122,7 @@ function TeamEditor({
     advanced.current?.setServerError(error);
   }, [error]);
 
-  async function submit(event: React.FormEvent) {
+  function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!models.all && !models.models.length) {
       setModelError("Select at least one model or allow all models.");
@@ -160,17 +158,6 @@ function TeamEditor({
       if (rpmLimit !== undefined) payload.rpm_limit = rpmLimit;
       onCreate(payload);
       return;
-    }
-    if (perUserNode && perUserLimit.trim() !== configuredPerUser) {
-      setSavingPerUser(true);
-      try {
-        await api.setGroupPerUser(perUserNode, perUserLimit.trim() || null);
-      } catch (failure) {
-        setModelError((failure as Error).message);
-        return;
-      } finally {
-        setSavingPerUser(false);
-      }
     }
     onUpdate(state.team.team_id, {
       ...advancedPayload,
@@ -266,10 +253,11 @@ function TeamEditor({
           {perUserNode ? (
             <NumericPolicyInput
               label="Per-user limit (USD)"
-              value={perUserLimit}
-              onValueChange={setPerUserLimit}
+              disabled
+              value={configuredPerUser}
+              onValueChange={() => undefined}
               step="any"
-              placeholder="Configured value"
+              placeholder="Not set"
             />
           ) : (
             <NumericPolicyInput
@@ -305,8 +293,9 @@ function TeamEditor({
           </label>
           {perUserNode && (
             <p className="text-xs text-ink-4 sm:col-span-2">
-              The per-user limit caps each member's key in this organization
-              group. Clear it to use the organization configuration again.
+              The per-user limit comes from the organization configuration. It
+              applies only to people without their own amount or a share of a
+              team budget.
             </p>
           )}
           <NumericPolicyInput
@@ -376,9 +365,7 @@ function TeamEditor({
             Cancel
           </button>
           <button
-            disabled={
-              pending || savingPerUser || operationsBlocked || !alias.trim()
-            }
+            disabled={pending || operationsBlocked || !alias.trim()}
             className="rounded-lg bg-blue-solid px-4 py-2 text-sm font-semibold text-paper hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {pending

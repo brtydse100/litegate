@@ -10,7 +10,7 @@ import asyncio
 from fastapi import HTTPException
 
 from app.config import settings
-from app.services import audit, litellm_snapshot, local_users, organization_limits, organization_messages as messages
+from app.services import audit, litellm_snapshot, local_users, organization_messages as messages
 from app.services import organization_retirement, organization_teams
 
 # Unmanaged teams named like a group: team ID -> issue shown to administrators.
@@ -25,8 +25,7 @@ def rows() -> dict[str, str]:
 def load() -> None:
     """Recognize earlier adoptions at startup, before any synchronization."""
     if settings.organization_hierarchy.levels:
-        settings.organization_hierarchy = organization_limits.base().bound(rows())
-        organization_limits.apply()
+        settings.organization_hierarchy = settings.organization_hierarchy.bound(rows())
 
 
 def issues() -> list[dict]:

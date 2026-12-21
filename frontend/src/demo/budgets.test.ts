@@ -2,9 +2,7 @@ import { beforeEach, expect, it } from "vitest";
 import {
   budgetView,
   resetDemoBudgets,
-  setEnvelope,
   setOverride,
-  setPerUser,
   type BudgetActor,
 } from "./budgets";
 
@@ -27,7 +25,7 @@ const group = (actor: BudgetActor, id: string) =>
 
 beforeEach(resetDemoBudgets);
 
-it("shares a team's budget equally, capped by the per-user limit", () => {
+it("shares a team's budget equally; the per-user limit never caps a share or manual amount", () => {
   const platform = group(admin, "platform");
   expect(platform.assigned).toBe(250);
   expect(platform.users.map((user) => user.allocation)).toEqual([
@@ -39,7 +37,8 @@ it("shares a team's budget equally, capped by the per-user limit", () => {
   const noa = group(admin, "platform").users.find(
     (user) => user.user_id === "noa",
   )!;
-  expect(noa).toMatchObject({ mode: "manual", override: 150, allocation: 100 });
+  // Platform's per-user limit is $100.
+  expect(noa).toMatchObject({ mode: "manual", override: 150, allocation: 150 });
   // Everyone else keeps budget / people; the team is now overcommitted.
   const lee = group(admin, "platform").users.find(
     (user) => user.user_id === "lee",
@@ -48,43 +47,21 @@ it("shares a team's budget equally, capped by the per-user limit", () => {
   expect(group(admin, "platform").overcommitted).toBe(true);
 });
 
-it("lets owners split inside their scope but not change their own total", () => {
+it("shows configured team budgets that nobody can change", () => {
   expect(budgetView(teamsOwner).groups.map((item) => item.id)).toEqual([
     "infrastructure",
     "platform",
     "cloud",
   ]);
-  expect(group(teamsOwner, "infrastructure").can_edit_envelope).toBe(false);
-  expect(group(teamsOwner, "platform").can_edit_envelope).toBe(true);
-  expect(
-    setEnvelope(teamsOwner, "infrastructure", { revision: 1, amount: 900 })
-      .status,
-  ).toBe(403);
-  // Child teams cannot get more than Infrastructure was given.
-  expect(
-    setEnvelope(teamsOwner, "platform", { revision: 1, amount: 400 }),
-  ).toMatchObject({
-    status: 422,
-    body: {
-      detail: expect.stringContaining("Child teams of Infrastructure"),
-    },
-  });
-  expect(
-    setEnvelope(teamsOwner, "platform", { revision: 1, amount: 270 }).status,
-  ).toBe(200);
-  expect(group(teamsOwner, "platform").assigned).toBe(270);
-  expect(group(teamsOwner, "infrastructure").overcommitted).toBe(false);
-  expect(
-    setEnvelope(teamsOwner, "marketing", { revision: 2, amount: 1 }).status,
-  ).toBe(404);
+  expect(group(teamsOwner, "infrastructure").assigned).toBe(400);
+  expect(group(teamsOwner, "platform")).not.toHaveProperty("can_edit_envelope");
 });
 
-it("never lets an owner raise their own allowance or set per-user limits", () => {
+it("never lets an owner raise their own allowance", () => {
   const own = group(peopleOwner, "platform").users.find(
     (user) => user.user_id === "demo-admin",
   )!;
   expect(own.can_edit).toBe(false);
-  expect(group(peopleOwner, "platform").can_edit_per_user).toBe(false);
   // Even through the API, the owner cannot raise their own allowance.
   expect(
     setOverride(peopleOwner, "platform", "demo-admin", {
@@ -97,8 +74,6 @@ it("never lets an owner raise their own allowance or set per-user limits", () =>
     setOverride(peopleOwner, "platform", "noa", { revision: 1, amount: 10 })
       .status,
   ).toBe(200);
-  expect(setPerUser(peopleOwner, "platform", { amount: 500 }).status).toBe(403);
-  expect(setPerUser(admin, "platform", { amount: 60 }).status).toBe(200);
 });
 
 it("rejects edits against an old revision", () => {

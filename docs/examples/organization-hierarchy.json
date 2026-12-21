@@ -12,7 +12,6 @@
                 "alice@example.com"
               ],
               "budget": {
-                "perUser": 100,
                 "duration": "30d"
               }
             }
@@ -40,7 +39,10 @@
               "name": "Applications",
               "ssoGroups": [
                 "engineers"
-              ]
+              ],
+              "budget": {
+                "perUser": 100
+              }
             }
           ]
         }

@@ -48,6 +48,13 @@ def context(monkeypatch):
     return tree, root, child, actor
 
 
+def configure_child(monkeypatch, amount):
+    """Give Child a configured team budget, as Helm values or config.yaml would."""
+    data = settings.organization_hierarchy.model_dump(exclude_unset=True)
+    data["levels"][1]["groups"][0]["members"][0]["budget"] = {"groupTotal": amount}
+    monkeypatch.setattr(settings, "organization_hierarchy", OrganizationHierarchy.model_validate(data))
+
+
 def router(monkeypatch):
     assert util.find_spec("app.routers.budgets") is not None, "Budget endpoints must be implemented"
     routes = import_module("app.routers.budgets")
@@ -56,28 +63,25 @@ def router(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_scope_hides_other_groups_and_root_envelope_cannot_be_edited(monkeypatch, context):
+async def test_scope_hides_other_groups_and_team_budgets_cannot_be_edited(monkeypatch, context):
     tree, root, child, actor = context
     routes = router(monkeypatch)
     view = await routes.budget_view(actor)
     assert {row["id"] for row in view["groups"]} == {root.id, child.id}
     assert view["applied"] is True  # Budgets are always enforced with a hierarchy.
     root_row = next(row for row in view["groups"] if row["id"] == root.id)
-    assert root_row["can_edit_envelope"] is False
-    with pytest.raises(HTTPException) as denied:
-        await routes.edit_envelope(root.id, routes.EnvelopeEdit(revision=0, amount=200), actor)
-    assert denied.value.status_code == 403
-    with pytest.raises(HTTPException) as hidden:
-        await routes.edit_envelope(tree.roots[1].id, routes.EnvelopeEdit(revision=0, amount=10), actor)
-    assert hidden.value.status_code == 404
+    assert root_row["assigned"] == 100 and "can_edit_envelope" not in root_row
+    # Team budgets come only from configuration: no endpoint changes them.
+    assert all(route.path != "/v1/organization/budgets/groups/{node_id}" for route in routes.router.routes)
 
 
 @pytest.mark.asyncio
-async def test_delegate_cannot_increase_own_allowance_indirectly(monkeypatch, context):
+async def test_delegate_cannot_increase_own_allowance(monkeypatch, context):
     _, root, child, actor = context
     routes = router(monkeypatch)
+    configure_child(monkeypatch, 40)
     with pytest.raises(HTTPException) as denied:
-        await routes.edit_envelope(child.id, routes.EnvelopeEdit(revision=0, amount=40), actor)
+        await routes.edit_override(child.id, "delegate", routes.UserEdit(revision=0, amount=30), actor)
     assert denied.value.status_code == 403
     assert (await routes.budget_view(actor))["revision"] == 0
 
@@ -89,9 +93,8 @@ async def test_budget_edits_wake_the_organization_sweep(monkeypatch, context):
     wake = Mock()
     monkeypatch.setattr(routes.organization_sync, "request_reconciliation", wake)
     monkeypatch.setattr(organization_access, "resolve_scope", AsyncMock(return_value=organization_access.GLOBAL_SCOPE))
-    await routes.edit_envelope(child.id, routes.EnvelopeEdit(revision=0, amount=40), actor)
-    await routes.edit_override(child.id, "alice", routes.UserEdit(revision=1, amount=0), actor)
-    assert wake.call_count == 2
+    await routes.edit_override(child.id, "alice", routes.UserEdit(revision=0, amount=0), actor)
+    assert wake.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -99,18 +102,18 @@ async def test_admin_edit_automatic_zero_override_and_scoped_subject_validation(
     tree, root, child, actor = context
     routes = router(monkeypatch)
     monkeypatch.setattr(organization_access, "resolve_scope", AsyncMock(return_value=organization_access.GLOBAL_SCOPE))
-    view = await routes.edit_envelope(child.id, routes.EnvelopeEdit(revision=0, amount=40), actor)
+    configure_child(monkeypatch, 40)
+    view = await routes.edit_override(child.id, "alice", routes.UserEdit(revision=0, amount=0), actor)
     assert view["revision"] == 1
-    view = await routes.edit_override(child.id, "alice", routes.UserEdit(revision=1, amount=0), actor)
     row = next(row for row in view["groups"] if row["id"] == child.id)
     # Unassigned people get envelope / participants; manual people their amount.
     assert {u["user_id"]: u["allocation"] for u in row["users"]} == {"alice": 0, "delegate": 20}
     assert next(u for u in row["users"] if u["user_id"] == "alice")["mode"] == "manual"
     with pytest.raises(HTTPException) as absent:
-        await routes.edit_override(root.id, "alice", routes.UserEdit(revision=2, amount=1), actor)
+        await routes.edit_override(root.id, "alice", routes.UserEdit(revision=1, amount=1), actor)
     assert absent.value.status_code == 404
     with pytest.raises(HTTPException) as stale:
-        await routes.edit_override(child.id, "alice", routes.UserEdit(revision=1, amount=None), actor)
+        await routes.edit_override(child.id, "alice", routes.UserEdit(revision=0, amount=None), actor)
     assert stale.value.status_code == 409
 
 
@@ -171,40 +174,12 @@ async def test_overcommitted_leaf_manual_amounts_are_accepted_and_flagged_in_sco
 
 
 @pytest.mark.asyncio
-async def test_child_budgets_may_not_add_up_to_more_than_the_parent(monkeypatch, context):
+async def test_configured_child_budgets_above_the_parent_are_shown(monkeypatch, context):
     _, root, child, actor = context
     routes = router(monkeypatch)
-    monkeypatch.setattr(organization_access, "resolve_scope", AsyncMock(return_value=organization_access.GLOBAL_SCOPE))
-
-    async def edit(node, amount):
-        revision = routes.store.read()["revision"]
-        return await routes.edit_envelope(node.id, routes.EnvelopeEdit(revision=revision, amount=amount), actor)
-
-    with pytest.raises(HTTPException) as raised:
-        await edit(child, 150)
-    assert raised.value.status_code == 422 and "$150.00" in raised.value.detail and "$100.00" in raised.value.detail
-    await edit(child, 100)  # Exactly the parent's budget is fine.
-    with pytest.raises(HTTPException) as lowered:  # Nor may the parent shrink below its children.
-        await edit(root, 99)
-    assert lowered.value.status_code == 422
-    assert routes.store.read()["revision"] == 1
-    with pytest.raises(HTTPException) as tiny:  # The two amounts never read as equal.
-        await edit(child, "100.000001")
-    assert "$100.000001" in tiny.value.detail and "$100.000000" in tiny.value.detail
-
-
-@pytest.mark.asyncio
-async def test_child_budgets_already_above_the_parent_are_shown_and_can_only_shrink(monkeypatch, context):
-    _, root, child, actor = context
-    routes = router(monkeypatch)
-    monkeypatch.setattr(organization_access, "resolve_scope", AsyncMock(return_value=organization_access.GLOBAL_SCOPE))
-    routes.store.edit(0, lambda state: state["envelopes"].update({child.id: 150_000_000}))
+    configure_child(monkeypatch, 150)
     rows = {row["id"]: row for row in (await routes.budget_view(actor))["groups"]}
     assert rows[root.id]["overcommitted"] is True and rows[root.id]["remainder"] == -50
-    with pytest.raises(HTTPException):
-        await routes.edit_envelope(child.id, routes.EnvelopeEdit(revision=1, amount=151), actor)
-    await routes.edit_envelope(child.id, routes.EnvelopeEdit(revision=1, amount=120), actor)
-    await routes.edit_envelope(root.id, routes.EnvelopeEdit(revision=2, amount=110), actor)
 
 
 @pytest.mark.asyncio
@@ -240,7 +215,7 @@ async def test_one_person_may_not_get_more_than_the_whole_team_budget(monkeypatc
     routes = router(monkeypatch)
     monkeypatch.setattr(organization_access, "resolve_scope", AsyncMock(return_value=organization_access.GLOBAL_SCOPE))
     limit = 100
-    await routes.edit_envelope(child.id, routes.EnvelopeEdit(revision=0, amount=limit), actor)
+    configure_child(monkeypatch, limit)
 
     async def give(amount):
         revision = routes.store.read()["revision"]

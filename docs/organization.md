@@ -31,8 +31,8 @@ and shows no spend. Key changes and budget enforcement always read live data.
 Select a group row to open its edit panel and usage report, or expand it to
 fetch its direct children. When a branch would show more than three nested
 levels, the table re-roots at the opened group and a breadcrumb leads back up.
-The edit panel saves the group budget and per-person limit through the budget
-endpoints for people allowed to change them; otherwise it is read-only.
+The edit panel shows the group budget and per-person limit read-only: both come
+only from configuration.
 Deeper groups load the same way as you open them. Child lists, team
 details, users and usage have separate loading/error states and retry controls;
 navigation remains usable while a slow branch or chart request completes.
@@ -78,16 +78,16 @@ organizationHierarchy:
             - name: Engineering
               litellmTeamId: engineering
               owners: ["local:alice"]
-              budget: { duration: "30d", groupTotal: 5000, perUser: 200 }
+              budget: { duration: "30d", groupTotal: 5000 }
             - name: Marketing
               litellmTeamId: marketing
-              budget: { duration: "30d", groupTotal: 2000, perUser: 50 }
+              budget: { duration: "30d", groupTotal: 2000 }
 
     - name: "Business Unit"
       groups:
         - parent: Engineering
           members:
-            - { name: Digital, budget: { perUser: 50 } }
+            - { name: Digital }
         - parent: Marketing
           members:
             - { name: Campaigns, ssoGroups: ["campaign-users"] }
@@ -97,7 +97,7 @@ organizationHierarchy:
         - parent: Digital
           members:
             - { name: squad1, ssoGroups: ["squad1-users", "external-squad1"], budget: { perUser: 100 } }
-            - { name: squad2, ssoGroups: ["squad2-users"] }
+            - { name: squad2, ssoGroups: ["squad2-users"], budget: { perUser: 50 } }
             - { name: squad3, userIds: ["local:alice"] }
             - { name: squad4, ssoGroups: ["squad4-users"] }
         - parent: Campaigns
@@ -248,12 +248,12 @@ services:
         {"levels":[
           {"name":"Division","groups":[{"members":[
             {"name":"Engineering","litellmTeamId":"engineering",
-             "owners":["alice@example.com"],"budget":{"perUser":100,"duration":"30d"}}
+             "owners":["alice@example.com"],"budget":{"duration":"30d"}}
           ]}]},
           {"name":"Team","groups":[{"parent":"Engineering","members":[
             {"name":"Platform","userIds":["alice@example.com","local:operator"],
              "budget":{"perUser":50}},
-            {"name":"Applications","ssoGroups":["engineers"]}
+            {"name":"Applications","ssoGroups":["engineers"],"budget":{"perUser":100}}
           ]}]}
         ]}
 ```
@@ -440,18 +440,20 @@ are not inherited automatically: LiteGate retains the old key assignment and
 reports the source team for administrator review. Resolve these restrictions in
 LiteLLM before retrying; migration never silently replaces them with broader access.
 
-The closest explicitly configured `perUser` wins, overriding every ancestor's
-per-user default. In the example Engineering defaults to $200, Digital overrides
-that to $50, squad1 overrides it to $100, and squads 2–4 inherit $50.
+`perUser` applies only to the group that sets it; groups below do not inherit
+it. It is the key allowance of people who have neither their own amount nor a
+share of a team budget, so in a team with `groupTotal` it has no effect, and it
+never limits an amount an owner sets. In the example squad1's people get $100
+and squad2's $50; squads 3 and 4 set none, so their people stop only at
+Engineering's $5,000. A team with neither a `perUser` nor a `groupTotal` on it or
+above it has no key budget limit.
 
-System administrators can change a group's per-user limit without editing the
-configuration: in a group's **Organization** edit panel, or in the **Teams** edit
-dialog of a configuration-managed team. The portal value replaces that group's
-configured `perUser` and is inherited the same way; clearing it restores the
-configured value. It is stored in LiteGate's database, so keep persistent
-storage, and keys follow within about a minute.
+Team budgets (`groupTotal`) and per-user limits come only from this
+configuration (Helm values or `config.yaml`). Nobody changes them in the portal,
+including system administrators; owners and system administrators set each
+person's amount within them.
 
-The inherited `perUser` value is the allowance on each user's unique key; the
+The `perUser` value is the allowance on each user's unique key; the
 configuration name is retained for compatibility. The key belongs to the deepest
 matched group, including users assigned directly to a middle level. Duplicate
 personal-user and team-member caps are removed only after the key policy is
@@ -466,12 +468,11 @@ stops at every budgeted team on a person's path through
 [enforced equal splits](governance-and-analytics.md#enforced-equal-splits).
 Engineering's $5,000 target compares against direct-team and descendant-team
 usage, counting each distinct team once.
-Managed teams have no native shared spend cap; individual keys enforce the
-inherited allowance. Native shared budgets on unrelated, unmanaged teams remain
+Managed teams have no native shared spend cap; individual keys enforce each
+person's allowance and the team budgets on their path. Native shared budgets on unrelated, unmanaged teams remain
 unchanged. Detailed historical user graphs attribute usage to current membership.
 
-Omitted `perUser` inherits. Explicit `perUser: null` disables that cap at this
-group and below unless another descendant sets it. Tracking targets omitted or
+Omitted or null `perUser` sets no per-user limit for that group. Tracking targets omitted or
 null have no threshold. `0` is zero key allowance, not unlimited; LiteLLM can still serve
 explicitly free models. `duration` inherits independently and accepts values
 such as `30d` (30-day duration) or `1mo` (calendar month), using LiteLLM's reset
@@ -486,7 +487,7 @@ records block normalization rather than being interpreted as an unlimited budget
 
 LiteGate reconciles all group teams and known users on a full sweep every
 `organization_sync_interval_seconds` (default 15 minutes) with bounded
-concurrency, sooner after a budget or per-user limit edit, and again during
+concurrency, sooner after a change to a person's amount, and again during
 managed login/key creation. Changes that are not edits wait for the next full
 sweep: caps raised after a budget-period reset, newly listed explicit users, and
 key budgets changed directly in LiteLLM are repaired within one interval.
@@ -510,7 +511,7 @@ LiteLLM's reset scheduling. Lowering a cap below current spend may prevent furth
 requests immediately. Failures are shown in the admin dashboard.
 
 **Rate limits:** Hierarchy budgets are USD spending allowances, not request or token rate limits.
-`perUser` sets each managed key's spend allowance; `groupTotal` is split and
+`perUser` sets the spend allowance of keys without a share; `groupTotal` is split and
 enforced as described above. Neither field sets requests per minute (RPM), tokens per minute
 (TPM), or concurrent request limits, and the hierarchy has no inherited rate-limit
 fields. For newly generated keys, use root-level `key_rpm_limit`, `key_tpm_limit`,
@@ -658,7 +659,7 @@ migration, and enforced allowances use the existing hierarchy lifecycle.
 The first hierarchy synchronization runs beside startup: LiteGate loads its
 database and hierarchy, serves requests at once, and readiness does not wait for
 the pass. It then sweeps every `organization_sync_interval_seconds` (default `900`,
-allowed `60`–`86400`). Budget and per-user limit edits wake the sweep early. A failed or
+allowed `60`–`86400`). Changes to people's amounts wake the sweep early. A failed or
 unverified pass retries after a minute, then backs off by doubling up to the
 interval while the problem persists; passes are always at least 60 seconds
 apart. Sign-in and key operations synchronize their own user immediately. Period

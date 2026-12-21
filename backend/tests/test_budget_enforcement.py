@@ -69,11 +69,18 @@ def test_total_is_split_equally_among_signed_in_members_and_updates_on_join(org)
     assert key_policy.key_policy(sync.resolve_identity(store.get("ann")))["max_budget"] == 30
 
 
-def test_per_user_is_a_ceiling_and_unbudgeted_groups_keep_it(org):
+def test_per_user_never_limits_a_share_and_unbudgeted_groups_keep_it(org):
     org({"groupTotal": 90, "perUser": 20})
     join("ann", "ben", "dan")
-    assert (cap("ann"), cap("ben")) == (20, 20)
+    assert (cap("ann"), cap("ben")) == (45, 45)
     assert cap("dan") == 7
+
+
+def test_per_user_never_limits_a_manual_amount(org):
+    org()
+    budget_store.edit(0, lambda state: state.update(overrides={"dan": 20_000_000}))
+    join("dan")
+    assert cap("dan") == 20  # Sales' perUser is 7.
 
 
 def test_consumed_spend_is_never_reclaimed_by_a_new_member(org):
@@ -83,17 +90,18 @@ def test_consumed_spend_is_never_reclaimed_by_a_new_member(org):
     # Spend floors are taken when the snapshot is rebuilt (e.g. on a join).
     enforcement._snapshot = None
     # ann already spent more than an equal share; ben gets only what remains.
-    assert (cap("ann"), cap("ben")) == (80.000001, 9.999999)
+    assert (cap("ann"), cap("ben")) == (80, 10)
 
 
-def test_planning_page_override_and_envelope_are_enforced(org):
+def test_manual_amounts_are_enforced_and_team_budgets_come_only_from_configuration(org):
     hierarchy = org()
     join("ann", "ben", "cat")
     engineering = next(node for node in hierarchy.nodes.values() if node.team_id == "eng")
+    # A team budget an earlier version saved in the portal is ignored.
     budget_store.edit(0, lambda state: state.update(envelopes={engineering.id: 120_000_000}, overrides={"ann": 60_000_000}))
     enforcement.refresh()
     # Unassigned people get envelope / participants, like a window member split.
-    assert (cap("ann"), cap("ben"), cap("cat")) == (60, 40, 40)
+    assert (cap("ann"), cap("ben"), cap("cat")) == (60, 30, 30)
 
 
 @pytest.mark.asyncio
@@ -149,10 +157,9 @@ async def test_no_hierarchy_makes_no_extra_requests(org, monkeypatch):
 async def test_admin_budget_changes_survive_a_restart(org, monkeypatch):
     import asyncio
 
-    hierarchy = org()
+    org()
     join("ann", "ben", "cat")
-    engineering = next(node for node in hierarchy.nodes.values() if node.team_id == "eng")
-    budget_store.edit(0, lambda state: state.update(envelopes={engineering.id: 120_000_000}, overrides={"ann": 60_000_000}))
+    budget_store.edit(0, lambda state: state.update(overrides={"ann": 60_000_000}))
     enforcement.refresh()
     before = (cap("ann"), cap("ben"), cap("cat"))
     # A restart clears all process memory; only the database remains.
@@ -162,7 +169,7 @@ async def test_admin_budget_changes_survive_a_restart(org, monkeypatch):
     monkeypatch.setattr(enforcement, "_marked", set())
     monkeypatch.setattr(litellm, "list_user_keys", AsyncMock(return_value=[]))
     await enforcement.observe_all(["ann", "ben", "cat"], asyncio.Semaphore(5))
-    assert (cap("ann"), cap("ben"), cap("cat")) == before == (60, 40, 40)
+    assert (cap("ann"), cap("ben"), cap("cat")) == before == (60, 30, 30)
 
 
 @pytest.mark.asyncio

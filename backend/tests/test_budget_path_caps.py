@@ -1,5 +1,6 @@
 """Key caps stop spend at every budgeted team on a person's path."""
 
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -66,6 +67,17 @@ def test_cap_stops_at_an_ancestor_remaining(org):
 def test_cap_never_falls_below_spend(org):
     # Root is overspent between passes: nobody may spend more, nobody is cut below spend.
     assert caps(ann=30, cat=90) == (30, 0, 90)
+
+
+def test_an_exhausted_budget_never_reopens_a_key_by_rounding(org):
+    # Spend finer than a micro-dollar: a cap above it would admit one more request every pass.
+    assert caps(cat=100.0000001)[2] <= 100.0000001
+
+
+def test_an_exhausted_per_user_limit_never_reopens_a_key_by_rounding(org, monkeypatch):
+    leaf = next(node for node in org.nodes.values() if node.team_id == "b")
+    monkeypatch.setitem(org.nodes, leaf.id, replace(leaf, per_user=25))
+    assert caps(cat=25.0000001)[2] == 25
 
 
 @pytest.mark.asyncio
@@ -144,15 +156,14 @@ def test_a_person_removed_together_with_their_team_still_counts_above_it(org, mo
 
 def test_people_share_a_team_budget_until_it_is_used_up(org):
     """Amounts may add up to more than the team's budget, so others can use an absent person's part."""
-    leaf = next(node for node in org.nodes.values() if node.team_id == "a")
     store.remember("dan", "dan@example.invalid", "sso", ["a"])
     enforcement.mark_participant("dan")
-    budget_store.edit(0, lambda state: state.update(envelopes={leaf.id: 100_000_000}, overrides=dict.fromkeys(("ann", "ben", "dan"), 56_000_000)))
+    budget_store.edit(0, lambda state: state.update(overrides=dict.fromkeys(("ann", "ben", "dan"), 56_000_000)))
 
     def team(**spend):
         caps(**spend)
         return tuple(sync.resolve_identity(store.get(user)).per_user for user in ("ann", "ben", "dan"))
 
     assert team() == (56, 56, 56)
-    assert team(ann=50, ben=50) == (50, 50, 0)  # All 100 used: dan waits for the reset.
+    assert team(ann=40, ben=40) == (40, 40, 0)  # LeafA's configured 80 used: dan waits for the reset.
     assert team(ann=0, ben=0) == (56, 56, 56)

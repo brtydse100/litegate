@@ -50,9 +50,11 @@ ingress:
 
 # Optional organization structure. See docs/organization.md for a complete example.
 # People belong only on teams without sub-teams, each with a real LiteLLM team, and
-# owners: grants Organization access. perUser is a per-key allowance; groupTotal
-# is shared by the group's signed-in members as enforced key caps.
-# Groups and budgets are managed through these values; labels are chosen by you.
+# owners: grants Organization access. groupTotal is shared by the group's
+# signed-in members as enforced key caps. perUser is the per-key allowance of
+# people without their own amount or share, only in the group that sets it.
+# Team budgets and per-user limits are set only here; the portal cannot change
+# them. Labels are chosen by you.
 # Recommended: write the hierarchy here as YAML. A team may list SSO groups and
 # user IDs together, and owners: names its team admins:
 # organizationHierarchy:

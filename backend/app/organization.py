@@ -156,9 +156,10 @@ class OrganizationHierarchy(BaseModel):
                         )
                     teams[team_id] = path
                     budget = member.budget
-                    per_user = budget.perUser if "perUser" in budget.model_fields_set else parent.per_user if parent else None
+                    # perUser applies only to the group that sets it; child groups do not inherit it.
+                    per_user = budget.perUser if "perUser" in budget.model_fields_set else None
                     duration = budget.duration if "duration" in budget.model_fields_set else parent.duration if parent else None
-                    source = node_id if "perUser" in budget.model_fields_set else parent.budget_source if parent else None
+                    source = node_id if "perUser" in budget.model_fields_set else None
                     node = OrganizationNode(node_id, depth, member, path, parent.id if parent else None, team_id, per_user, duration, source)
                     current[member.name] = node
                     result[node_id] = node

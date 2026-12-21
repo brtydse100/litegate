@@ -26,6 +26,25 @@ def _read(db) -> dict:
     return {**json.loads(row["state_json"]), "revision": row["revision"]}
 
 
+def drop_portal_budgets() -> dict[str, dict]:
+    """Remove team budgets and per-user limits saved in the portal; configuration is their only source now.
+
+    Returns what was dropped, ``{"envelopes": {...}, "per_user": {...}}``, so startup can log it.
+    """
+    with database.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        state = _read(db)
+        dropped = {key: state.pop(key, None) or {} for key in ("envelopes", "per_user")}
+        state["envelopes"] = {}  # Unused, but v3.1 and earlier need it after a rollback.
+        if any(dropped.values()):
+            state["revision"] += 1
+            db.execute(
+                "UPDATE budget_policy SET revision=?,state_json=? WHERE id=1",
+                (state["revision"], json.dumps({key: value for key, value in state.items() if key != "revision"}, sort_keys=True)),
+            )
+        return dropped
+
+
 def read() -> dict:
     with database.connect(read_only=True) as db:
         return _read(db)

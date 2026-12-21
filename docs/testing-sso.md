@@ -59,21 +59,22 @@ A second suite runs the same harness with enforced organization budgets:
 npx playwright test --config playwright.sso-restart.config.ts
 ```
 
-It saves budgets for two teams across backend restarts. One test deletes the
+These tests use a hierarchy that configures team budgets and a per-user limit
+(`deploy/docker-compose/sso/organization-budgets.json`). One test deletes the
 test database on each restart, like a deployment without persistent storage, and
-checks that the key page shows one dismissible info notice (sign in again) and no
-warnings. The other keeps the database and checks that budgets and the saved key
-survive. Another moves a member to a different Keycloak group, wipes the
+checks that the configured budgets stay, the key page shows one dismissible
+info notice (sign in again) and no warnings. The other keeps the database and
+checks that budgets and the saved key survive. Another moves a member to a different Keycloak group, wipes the
 database, signs them in again and regenerates their key: the new key is in the
 new team with the consumed spend carried over, and the old key stops working.
-Two more tests have a system administrator set a per-user limit on Budget
-planning and on the Teams page (a team administrator only sees it, and the
-member's key follows), and have five members replace their keys at the same time
-(all succeed in parallel, with the old keys deleted). A further test
-signs in real team administrators and checks, in the page and through the API,
-that they can redistribute within their team's total (child teams and member
-overrides) but never change that total, over-allocate it, or raise their own
-share.
+Two more tests check that the configured per-user limit is read-only on the
+Organization and Teams pages for everyone (the member's key follows their
+share), and have five members replace their keys at the same time (all succeed
+in parallel, with the old keys deleted). A further test signs in real team and
+system administrators and checks, in the page and through the API, that nobody
+can change a configured team budget, that owners set members' amounts but no
+single amount above the team's whole budget, and that an owner cannot raise
+their own share.
 
 The helper can restart its own test backend through an ignored marker file.
 Writing `wipe` to it deletes only the test database before restarting.

@@ -38,11 +38,7 @@ function view(revision = 4): BudgetView {
         overcommitted: false,
         used: null,
         remaining: null,
-        can_edit_envelope: false,
         per_user: 100,
-        per_user_config: 100,
-        per_user_override: null,
-        can_edit_per_user: false,
         users: [
           {
             user_id: "alice",
@@ -245,4 +241,15 @@ it("names a person's blocked extra keys and how to switch to one", async () => {
     "block their current key on the Keys page, then unblock the other",
   );
   expect(screen.getAllByText(/Blocked extra keys:/)).toHaveLength(1);
+});
+
+it("says that a person without an amount, share or limit has none", async () => {
+  const unlimited = view();
+  Object.assign(unlimited.groups[0].users[0], {
+    allocation: null,
+    mode: "fixed",
+  });
+  setup(unlimited);
+  expect(await screen.findByText("No personal limit")).toBeVisible();
+  expect(screen.queryByText(/Unavailable/)).toBeNull();
 });

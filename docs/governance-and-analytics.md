@@ -133,8 +133,9 @@ charges round to `$0.00` on screen; stored usage, allocation calculations and
 numeric editing retain their full precision.
 
 Budget planning is available whenever `organizationHierarchy` is configured and
-stores allocations: team budgets are edited in a group's **Organization** panel
-and member allowances in its **People** list. They cap members' keys (see
+stores each person's manual amount, edited in a group's **People** list. Team
+budgets come only from configuration and are read-only in the portal, also for
+system administrators. Both cap members' keys (see
 [Enforced equal splits](#enforced-equal-splits)). A parent team's budget is split
 among its child teams; only teams without sub-teams have people, and their budget
 is split among them in integer micro-dollars. Zero is a manual zero allocation; a
@@ -147,17 +148,11 @@ anyway. For example, three people with $56 each can share a $100
 team: if one is away, the others can use the whole $100, and once it is used
 nobody in the team can spend more until the next reset. One person's amount may
 not exceed their whole team's budget; an amount that is already higher may stay
-or be lowered. Child teams' budgets may **not** add up to more than the
-parent's: an edit that would do so, by raising a child or lowering the parent, is
-refused with the amounts. A child without a budget counts with the budgets below
-it. If configured budgets already exceed the parent's, LiteGate still starts,
-shows a warning and accepts only edits that do not make it worse. An owner whose
-own team has no budget can be refused because of a team above it; the message names
-no team or amount, but trying amounts shows how much is still free there. Owners cannot edit the budget of the
-top team they own or raise their own personal allowance, including indirectly:
-they cannot raise the budget of the team they belong to, or of any team above it.
-Only an owner of the parent team or a system administrator changes a team's
-budget. The backend enforces this restriction even for direct API requests.
+or be lowered. If child teams' configured budgets add up to more than the
+parent's, LiteGate still starts and shows a warning; spend stops at the parent's
+budget. A child without a budget counts with the budgets below it. Owners cannot
+raise their own personal allowance. The backend enforces this restriction even
+for direct API requests.
 
 Existing per-key enforcement remains active. The page reports unknown used and
 remaining amounts as unavailable. Its native Activate action returns 503. A native adapter and durable apply journal are covered by contract
@@ -170,8 +165,8 @@ Whenever `organizationHierarchy` is configured, group budgets are enforced as
 key caps, which can lower existing caps. Budget planning only adds manual values
 on top.
 
-- A group is **budgeted** when it has `groupTotal`, a planned envelope, or
-  a manual override for one of its members. In a team without sub-teams, a
+- A group is **budgeted** when it has `groupTotal` or a manual override for one
+  of its members. Team budgets come only from configuration. In a team without sub-teams, a
   person with a manual override gets that amount and every other participating
   person gets the team's budget **divided by its number of participants**
   (overrides are not subtracted first). No administrator action is needed.
@@ -188,9 +183,9 @@ on top.
   time, every share in their group is recalculated. Sign-in lowers the
   affected caps at once; the next organization sweep applies any increases.
   Upgrading counts users who already signed in.
-- `perUser` remains a **ceiling** on each share. People of teams without a
-  budget keep their fixed `perUser` allowance, still limited by budgeted teams
-  above them.
+- `perUser` **never limits** a share or a manual amount. It applies only in the
+  group that sets it, to people with neither, still limited by budgeted teams
+  above them; groups below do not inherit it.
 - Shares never fall below a member's current-period spend, so a newcomer only
   shares what is left. Shares are recalculated every pass from current spend,
   so a restart or a period reset is reflected, but a key is only rewritten when
@@ -225,9 +220,8 @@ on top.
   those members' keys, from one bulk listing when that takes fewer requests, so sign-ins and key replacements in different groups
   run in parallel, and the minute-by-minute synchronization releases each group
   before the next. A returning member whose group and share are unchanged signs
-  in without a budget pass. After an assigned total changes (money moves between
-  groups), operations read and lower every member first until the next full
-  synchronization has applied it.
+  in without a budget pass. After a restart, operations read and lower every
+  member first until the first full synchronization has run.
 - A member moved to another managed group keeps their key: sign-in or the next
   synchronization moves it to the new group. Consumed spend follows the member,
   so the new group counts it and the previous group's share is released to its

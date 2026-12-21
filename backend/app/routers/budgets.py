@@ -1,4 +1,4 @@
-"""Scoped, durable allocation proposals; native enforcement remains gated."""
+"""People's budget amounts within configured team budgets; native enforcement remains gated."""
 
 import asyncio
 import math
@@ -8,11 +8,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictStr
 
 from app.config import settings
-from app.organization import MembershipConflict
 from app.routers.api_actor import ApiActor, get_api_actor, record_audit
 from app.services import budget_allocations as allocation, budget_native as native, budget_store as store
-from app.services import budget_enforcement as enforcement, budget_pass, organization_access as access, organization_limits
-from app.services import organization_store, organization_sync
+from app.services import budget_enforcement as enforcement, organization_access as access, organization_sync
 
 router = APIRouter(prefix="/v1/organization/budgets", tags=["organization budgets"])
 
@@ -20,10 +18,6 @@ router = APIRouter(prefix="/v1/organization/budgets", tags=["organization budget
 class Activation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: int = Field(ge=0, strict=True)
-
-
-class EnvelopeEdit(Activation):
-    amount: StrictFloat | StrictStr
 
 
 class UserEdit(Activation):
@@ -39,10 +33,6 @@ def _node(node_id, scope):
     if node is None or not scope.allows(node):
         raise HTTPException(404, "Organization group not found")
     return node
-
-
-def _can_edit_envelope(node, scope):
-    return scope.global_admin or bool(node.parent_id and scope.allows(settings.organization_hierarchy.nodes[node.parent_id]))
 
 
 def _view(state, scope, actor):
@@ -77,11 +67,7 @@ def _view(state, scope, actor):
                 "overcommitted": row["overcommitted"],
                 "used": None,
                 "remaining": None,
-                "can_edit_envelope": _can_edit_envelope(node, scope),
                 "per_user": node.per_user,
-                "per_user_config": organization_limits.configured_per_user(node.id),
-                "per_user_override": organization_limits.override(node.id),
-                "can_edit_per_user": scope.global_admin,
                 "users": users,
             }
         )
@@ -90,12 +76,8 @@ def _view(state, scope, actor):
 
 
 def _displayed(node, value):
-    """The person's share capped by perUser, or perUser without a share."""
-    if value is None:
-        return node.per_user
-    if node.per_user is not None:
-        return min(allocation.dollars(value), node.per_user)
-    return allocation.dollars(value)
+    """The person's share or manual amount, or perUser without either; perUser never limits them."""
+    return node.per_user if value is None else allocation.dollars(value)
 
 
 async def _response(state, scope, actor):
@@ -115,20 +97,6 @@ def _limit(node, value) -> float:
     return math.inf if shown is None else shown
 
 
-def _own_path(actor) -> set[str]:
-    """The actor's own team and every team above it, also before they have a key."""
-    identity = organization_store.get(actor.user.user_id)
-    user = identity or {"groups": [], "email": actor.user.email, "auth_source": actor.user.auth_source}
-    tree = settings.organization_hierarchy
-    try:
-        node = tree.resolve(actor.user.user_id, user["groups"], email=user["email"], source=user["auth_source"])
-    except MembershipConflict:
-        node = None
-    if node is None and identity:
-        node = tree.team_nodes.get(identity["team_id"])
-    return {group.id for group in tree.lineage(node)} if node else set()
-
-
 def _money(*amounts) -> list[str]:
     places = 2 if all(amount % 10_000 == 0 for amount in amounts) else 6
     return [f"${allocation.dollars(amount):,.{places}f}" for amount in amounts]
@@ -145,29 +113,14 @@ def _refuse_above_team(node, user, before, after) -> None:
     raise HTTPException(422, f"{shown} is more than the whole budget of {node.member.name}, which is {total}. Enter {total} or less")
 
 
-def _refuse_child_overcommit(before, after, scope) -> None:
-    """Amounts already above a parent's budget, for example from configuration, may stay or shrink."""
-    for node in allocation.raised_overcommit(settings.organization_hierarchy, before, after):
-        if not scope.allows(node):
-            raise HTTPException(422, "A team above this one does not have enough budget for this amount; ask a system administrator")
-        total, limit = _money(after[node.id]["allocated"], after[node.id]["assigned"])
-        raise HTTPException(
-            422,
-            f"Child teams of {node.member.name} would have {total} in budgets, more than its {limit}. Lower a child budget or raise {node.member.name}'s first",
-        )
-
-
 def _edit(revision, actor, scope, change, check=None):
     def validate(state):
         members, _ = enforcement.members()
         # People's splits may add up to more than a budget (overcommit); key caps
-        # stop spend at every budgeted group on their path instead. Child teams' may not.
+        # stop spend at every budgeted group on their path instead.
         before = enforcement.allocations(state, members)
         change(state, members)
         after = enforcement.allocations(state, members)
-        # Their key also stops at these teams' remaining money, so a raise lifts their cap now or later.
-        if not scope.global_admin and any(after[group]["assigned"] > before[group]["assigned"] for group in _own_path(actor)):
-            raise HTTPException(403, "A parent or system administrator must increase the budget of a team you belong to")
         owner_group = members.get(actor.user.user_id)
         if not scope.global_admin and owner_group:
             user, node = actor.user.user_id, settings.organization_hierarchy.nodes[owner_group]
@@ -178,30 +131,11 @@ def _edit(revision, actor, scope, change, check=None):
                 raise HTTPException(403, "A parent or system administrator must increase your personal allowance")
         if check:
             check(before, after)
-        _refuse_child_overcommit(before, after, scope)
 
     state = store.edit(revision, validate)
     if enforcement.enforced():
         enforcement.refresh()
     return state
-
-
-@router.patch("/groups/{node_id}")
-async def edit_envelope(node_id: str, body: EnvelopeEdit, actor: ApiActor = Depends(get_api_actor)):
-    scope = await _scope(actor)
-    node = _node(node_id, scope)
-    if not _can_edit_envelope(node, scope):
-        raise HTTPException(
-            403, "Only a parent or system administrator can change this team's assigned budget; redistribute it among members or child teams"
-        )
-    amount = allocation.units(body.amount)
-    state = await asyncio.to_thread(_edit, body.revision, actor, scope, lambda state, members: state["envelopes"].update({node_id: amount}))
-    # Money may have moved between groups: apply every decrease before any raise.
-    budget_pass.mark_cross_group_edit()
-    budget_pass.settle_soon()
-    await record_audit(actor, "organization.budget_preview", node_id, details={"revision": state["revision"], "kind": "envelope"})
-    organization_sync.request_reconciliation()
-    return await _response(state, scope, actor)
 
 
 @router.patch("/groups/{node_id}/users/{user_id}")

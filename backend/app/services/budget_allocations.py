@@ -40,10 +40,9 @@ def allocate(tree: OrganizationHierarchy, envelopes: dict, overrides: dict, memb
     ``envelopes`` holds only groups that have a budget; a child without one counts
     with the budgets below it. Amounts may add up to more than the envelope
     (overcommit): key caps stop spend at every budgeted group on a person's path
-    instead (``budget_enforcement.allowance``). Edits may not overcommit a parent
-    team (``raised_overcommit``), but configured budgets can. In a
-    leaf with a budget, a manual override is that person's amount and everyone
-    else gets ``envelope // participants``; no amount falls below consumed
+    instead (``budget_enforcement.allowance``). Envelopes come only from
+    configuration, which may overcommit a parent team. In a leaf with a budget,
+    a manual override is that person's amount and everyone else gets ``envelope // participants``; no amount falls below consumed
     spend. In a leaf without one, people without an override keep ``perUser``
     (``None`` here). ``spent`` sums current-period spend over each subtree.
     """
@@ -84,12 +83,3 @@ def allocate(tree: OrganizationHierarchy, envelopes: dict, overrides: dict, memb
             "users": users,
         }
     return result
-
-
-def raised_overcommit(tree: OrganizationHierarchy, before: dict, after: dict) -> list:
-    """Parent teams whose child budgets an edit takes (further) above their own budget."""
-
-    def excess(row: dict) -> int:
-        return max(0, -row["remainder"]) if row["remainder"] is not None else 0
-
-    return [node for node in tree.nodes.values() if node.id in tree.parent_ids and excess(after[node.id]) > excess(before[node.id])]

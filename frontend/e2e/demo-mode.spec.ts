@@ -18,10 +18,10 @@ test("organization demo filters usage and protects the admin view", async ({
     .click();
   await groups.getByRole("button", { name: /^Platform,/ }).click();
   const platform = page.getByRole("complementary", { name: "Edit Platform" });
-  await expect(platform.getByLabel("Platform per-person limit")).toHaveValue(
-    "100",
-  );
-  await expect(platform.getByText(/Overrides Infrastructure/)).toBeVisible();
+  // Per-person limits and team budgets come only from configuration.
+  await expect(platform.getByLabel("Platform per-person limit")).toHaveCount(0);
+  await expect(platform.getByText("$100", { exact: true })).toBeVisible();
+  await expect(platform.getByText(/^From configuration/)).toBeVisible();
   await expect(
     page
       .getByRole("region", { name: "Usage report" })
@@ -40,9 +40,7 @@ test("organization demo filters usage and protects the admin view", async ({
   await expect(groups.getByRole("button", { name: /^Platform,/ })).toHaveCount(
     0,
   );
-  await expect(platform.getByLabel("Platform per-person limit")).toHaveValue(
-    "100",
-  );
+  await expect(platform.getByText("$100", { exact: true })).toBeVisible();
   await groups
     .getByRole("button", {
       name: "Expand Engineering → Infrastructure",
@@ -51,8 +49,11 @@ test("organization demo filters usage and protects the admin view", async ({
     .click();
   await groups.getByRole("button", { name: /^Cloud,/ }).click();
   const cloud = page.getByRole("complementary", { name: "Edit Cloud" });
-  await expect(cloud.getByText(/Inherited from Engineering/)).toBeVisible();
-  await expect(cloud.getByLabel("Cloud per-person limit")).toHaveValue("50");
+  // Cloud sets no limit of its own and no longer inherits Engineering's.
+  await expect(
+    cloud.getByText("Not set in configuration for this group"),
+  ).toBeVisible();
+  await expect(cloud.getByText("No limit", { exact: true })).toBeVisible();
   const memberChart = page
     .getByRole("heading", { name: "Usage by member" })
     .locator("..");
@@ -327,39 +328,21 @@ test("team owners see only their own team", async ({ page }) => {
     page.getByRole("link", { name: "Keys", exact: true }),
   ).toHaveCount(0);
 
-  // A Teams owner splits their team's budget among its teams, but cannot give
-  // them more than their own team was given, nor raise the team they are in.
+  // Team budgets come only from configuration: an owner sees them but
+  // cannot change them, and there is nothing to save.
   await groups.getByRole("button", { name: /^Cloud,/ }).click();
   const cloud = page.getByRole("complementary", { name: "Edit Cloud" });
-  await cloud.getByLabel("Cloud group budget").fill("9000");
-  await cloud.getByRole("button", { name: "Save changes" }).click();
-  await expect(cloud.getByRole("alert")).toContainText(
-    "Child teams of Infrastructure would have",
+  await expect(cloud.getByLabel("Cloud group budget")).toHaveCount(0);
+  await expect(cloud.getByText("$120", { exact: true })).toBeVisible();
+  await expect(cloud.getByText(/^Set in configuration/)).toBeVisible();
+  await expect(cloud.getByRole("button", { name: "Save changes" })).toHaveCount(
+    0,
   );
-  await cloud.getByLabel("Cloud group budget").fill("40");
-  await cloud.getByRole("button", { name: "Save changes" }).click();
-  await expect(
-    cloud.getByRole("button", { name: "Save changes" }),
-  ).toBeDisabled();
-  await expect(cloud.getByRole("alert")).toHaveCount(0);
   await groups.getByRole("button", { name: /^Platform,/ }).click();
   const panel = page.getByRole("complementary", { name: "Edit Platform" });
-  const envelope = panel.getByLabel("Platform group budget");
-  await expect(envelope).toHaveValue("250");
+  await expect(panel.getByLabel("Platform group budget")).toHaveCount(0);
+  await expect(panel.getByText("$250", { exact: true })).toBeVisible();
   await expect(panel.getByLabel("Platform per-person limit")).toHaveCount(0);
-  await envelope.fill("400");
-  await panel.getByRole("button", { name: "Save changes" }).click();
-  await expect(panel.getByRole("alert")).toContainText(
-    "budget of a team you belong to",
-  );
-  await expect(envelope).toHaveValue("400");
-  await envelope.fill("240");
-  await panel.getByRole("button", { name: "Save changes" }).click();
-  await expect(
-    panel.getByRole("button", { name: "Save changes" }),
-  ).toBeDisabled();
-  await expect(panel.getByRole("alert")).toHaveCount(0);
-  await expect(envelope).toHaveValue("240");
 
   // Opening a team shows everyone in it, with allowances to split, so a
   // Teams owner never needs another view for people.
@@ -397,7 +380,7 @@ test("team owners see only their own team", async ({ page }) => {
   await people.getByRole("button", { name: "Team details" }).click();
   await expect(
     page.getByRole("complementary", { name: "Edit Platform" }),
-  ).toContainText("Set by a parent team");
+  ).toContainText("Set in configuration");
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: /^Usage report, Platform,/ }).click();
   await expect(

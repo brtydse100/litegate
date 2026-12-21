@@ -9,13 +9,7 @@ import {
   organizationKeyPolicy,
   organizationTeams,
 } from "./organization";
-import {
-  budgetView,
-  setEnvelope,
-  setOverride,
-  setPerUser,
-  type BudgetActor,
-} from "./budgets";
+import { budgetView, setOverride, type BudgetActor } from "./budgets";
 
 let demoUser: User = {
   user_id: "demo-admin",
@@ -342,14 +336,10 @@ function budgetRoute(
     if (parts.length === 5 && method === "GET")
       return json(view(budgetView(actor)));
     if (method !== "PATCH") return json({ detail: "Method not allowed" }, 405);
-    if (parts.length === 7) return reply(setEnvelope(actor, parts[6], payload));
     if (parts.length === 9)
       return reply(setOverride(actor, parts[6], parts[8], payload));
     return json({ detail: "Not found" }, 404);
   }
-  // /api/v1/organization/groups/{id}/per-user
-  if (parts[4] === "groups" && parts[6] === "per-user" && method === "PATCH")
-    return reply(setPerUser(actor, parts[5], payload));
   return null;
 }
 

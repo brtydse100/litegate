@@ -51,7 +51,7 @@ async def test_people_with_a_synchronization_error_leave_a_parent_team_unless_th
 async def test_a_key_created_in_an_old_team_during_the_pass_is_kept_and_moved_by_the_next(gateway, monkeypatch):
     await settle(gateway)
     gateway.roster["dept"].append("ann")
-    monkeypatch.setattr(settings, "organization_hierarchy", tree({"groupTotal": 100, "perUser": 40}))
+    monkeypatch.setattr(settings, "organization_hierarchy", tree({"groupTotal": 80}))
     normalize = key_policy.normalize_individual_caps
 
     async def create_meanwhile(node, user_id, keys):
