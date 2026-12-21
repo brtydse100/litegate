@@ -10,6 +10,12 @@ describe("limitOrigin", () => {
     });
   });
 
+  it("says that a limit on a group with sub-groups limits nobody", () => {
+    expect(
+      limitOrigin({ id: "eng", budget_source: "eng" }, true).description,
+    ).toMatch(/limits nobody here/);
+  });
+
   it("never claims a limit the group does not configure", () => {
     expect(limitOrigin({ id: "apps", budget_source: null })).toEqual({
       tag: "",

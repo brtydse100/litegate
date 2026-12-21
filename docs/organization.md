@@ -468,8 +468,8 @@ stops at every budgeted team on a person's path through
 [enforced equal splits](governance-and-analytics.md#enforced-equal-splits).
 Engineering's $5,000 target compares against direct-team and descendant-team
 usage, counting each distinct team once.
-Managed teams have no native shared spend cap; individual keys enforce the
-inherited allowance. Native shared budgets on unrelated, unmanaged teams remain
+Managed teams have no native shared spend cap; individual keys enforce each
+person's allowance and the team budgets on their path. Native shared budgets on unrelated, unmanaged teams remain
 unchanged. Detailed historical user graphs attribute usage to current membership.
 
 Omitted or null `perUser` sets no per-user limit for that group. Tracking targets omitted or

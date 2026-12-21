@@ -222,3 +222,10 @@ def test_startup_drops_budgets_and_limits_saved_in_the_portal(limits, caplog):
     revision = state["revision"]
     budget_enforcement.drop_portal_budgets()  # Nothing left: no new revision.
     assert budget_store.read()["revision"] == revision
+
+
+def test_startup_warns_about_a_per_user_limit_that_applies_to_nobody(limits, caplog):
+    with caplog.at_level("WARNING"):
+        budget_enforcement.warn_unused_limits()
+    # Only Engineering: Apps has people, and sets no limit.
+    assert [record.getMessage().split(" limits nobody")[0] for record in caplog.records] == ["The perUser of Engineering"]

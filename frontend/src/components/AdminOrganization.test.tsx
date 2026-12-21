@@ -802,7 +802,7 @@ describe("organization dashboard contracts", () => {
     renderOrganization();
     const card = (await screen.findByText("Team budget")).parentElement!;
     expect(card).toHaveTextContent("$1,000");
-    expect(card).toHaveTextContent("$50 per person");
+    expect(card).toHaveTextContent("No per-person limit");
     expect(screen.queryByText("LiteLLM gateway")).not.toBeInTheDocument();
   });
 

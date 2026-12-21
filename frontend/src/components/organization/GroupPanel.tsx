@@ -198,15 +198,13 @@ export default function GroupPanel({
       <div className={label}>
         Group budget
         <span className="text-sm font-normal text-ink-3">
-          {budgetGroup
-            ? shortMoney(budgetGroup.assigned)
-            : total == null
-              ? "No target"
-              : shortMoney(total)}
+          {total == null ? "No budget" : shortMoney(total)}
         </span>
         {budgetGroup && (
           <span className="text-xs font-normal text-ink-4">
-            Set in configuration. Owners set people's amounts within it.
+            {total == null
+              ? "Not set in configuration. Budgets of teams above, if any, still stop spend."
+              : "Set in configuration. Owners set people's amounts within it."}
           </span>
         )}
       </div>
@@ -227,7 +225,7 @@ export default function GroupPanel({
           </span>
         </div>
         <p className="col-span-2 -mt-1 text-xs text-ink-4">
-          {limitOrigin(group).description}
+          {limitOrigin(group, subGroups.length > 0).description}
         </p>
       </div>
 

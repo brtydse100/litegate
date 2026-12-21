@@ -18,6 +18,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   keys have no budget limit. Set `perUser` on each team that relied on it.
 - `perUser` never limits a share of a team budget or an amount an owner sets.
   It is only the allowance of people with neither.
+- A startup warning names each team with sub-teams that sets `perUser`, because
+  it limits nobody there.
+- The portal shows "No budget" and "No personal limit" instead of `$0` and
+  "Unavailable" when a team or person has none.
+
+### Fixed
+
+- Someone who used up a budget could get one more request through after each
+  synchronization, because their spend was rounded up and reopened the key.
 
 ### Removed
 

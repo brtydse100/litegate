@@ -8,10 +8,9 @@ therefore locks only the groups it can change (the member's current group, the
 group they came from and the groups their keys are in) and re-reads only those
 members' keys; operations on other groups run in parallel.
 
-Moving money between groups (an assigned-total edit) is the exception: until a
-full pass has applied the resulting decreases, operations take the exclusive
-lock and read every member, so no increase can precede another group's
-decrease.
+After a restart is the exception: until the first full pass has applied every
+decrease, operations take the exclusive lock and read every member, so no
+increase can precede another group's decrease.
 """
 
 import asyncio

@@ -565,7 +565,10 @@ export default function AdminOrganization({
   const plannedRows =
     budgets.data?.groups.filter((group) => activeIds.includes(group.id)) ?? [];
   const planned =
-    plannedRows.length === activeRoots.length && plannedRows.length > 0
+    plannedRows.length === activeRoots.length &&
+    plannedRows.length > 0 &&
+    // Without a budget there is no remainder: show no target, not $0.
+    plannedRows.every((group) => group.remainder !== null)
       ? {
           assigned: plannedRows.reduce((sum, group) => sum + group.assigned, 0),
           allocated: plannedRows.reduce(

@@ -90,7 +90,7 @@ def test_consumed_spend_is_never_reclaimed_by_a_new_member(org):
     # Spend floors are taken when the snapshot is rebuilt (e.g. on a join).
     enforcement._snapshot = None
     # ann already spent more than an equal share; ben gets only what remains.
-    assert (cap("ann"), cap("ben")) == (80.000001, 9.999999)
+    assert (cap("ann"), cap("ben")) == (80, 10)
 
 
 def test_manual_amounts_are_enforced_and_team_budgets_come_only_from_configuration(org):

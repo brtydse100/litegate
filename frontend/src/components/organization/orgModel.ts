@@ -105,15 +105,19 @@ export const reached = (
  * Where a group's per-person limit comes from: only its own configuration.
  * Groups never inherit it from the group above.
  */
-export function limitOrigin(group: Pick<Group, "id" | "budget_source">): {
+export function limitOrigin(
+  group: Pick<Group, "id" | "budget_source">,
+  hasSubGroups = false,
+): {
   tag: string;
   description: string;
 } {
   return group.budget_source === group.id
     ? {
         tag: "set here",
-        description:
-          "From configuration. Only for people without their own amount or a share of a team budget",
+        description: hasSubGroups
+          ? "From configuration, but it limits nobody here: sub-groups do not inherit it"
+          : "From configuration. Only for people without their own amount or a share of a team budget",
       }
     : { tag: "", description: "Not set in configuration for this group" };
 }
@@ -125,7 +129,7 @@ export const money = (value: number | null | undefined) =>
 /** Allocations may exceed a team's budget; key caps still stop spend at it. */
 // People's allowances may add up to more than their team's budget: they share it.
 export const overcommitWarning =
-  "Child budgets add up to more than this team's budget. Lower them or raise this team's budget; until then, spend stops at this team's budget.";
+  "Child budgets add up to more than this team's budget. Lower them or raise this team's budget in configuration; until then, spend stops at this team's budget.";
 
 export const shortMoney = (value: number | null | undefined): string =>
   value == null

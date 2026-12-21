@@ -35,7 +35,7 @@ import math
 import threading
 from dataclasses import replace
 from datetime import datetime, timezone
-from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from decimal import ROUND_FLOOR, Decimal
 
 from fastapi import HTTPException
 
@@ -81,8 +81,8 @@ def participants() -> set[str]:
         return {row[0] for row in db.execute("SELECT user_id FROM organization_participants")}
 
 
-def _units(value, rounding) -> int:
-    return int((Decimal(str(value)) * allocation.SCALE).to_integral_value(rounding=rounding))
+def _units(value) -> int:
+    return int((Decimal(str(value)) * allocation.SCALE).to_integral_value(rounding=ROUND_FLOOR))
 
 
 def observations() -> int:
@@ -94,7 +94,8 @@ def observe_spend(user_id: str, spend: float) -> None:
     global _observations
     _observations += 1
     _observed_at[user_id] = _observations
-    _spent[user_id] = _units(spend, ROUND_CEILING) if math.isfinite(spend) and spend > 0 else 0
+    # Rounded down: a cap at this floor must never exceed real spend, or an exhausted key reopens.
+    _spent[user_id] = _units(spend) if math.isfinite(spend) and spend > 0 else 0
 
 
 async def observe(user_id: str, keys: list[dict]) -> None:
@@ -195,6 +196,18 @@ def drop_portal_budgets() -> None:
                 name,
                 saved,
                 configured,
+            )
+
+
+def warn_unused_limits() -> None:
+    """Report each perUser on a team with sub-teams: people sit only on teams without them, so it limits nobody."""
+    nodes = settings.organization_hierarchy.nodes
+    parents = {node.parent_id for node in nodes.values()}
+    for node in nodes.values():
+        if node.id in parents and node.member.budget.perUser is not None:
+            logging.getLogger(__name__).warning(
+                "The perUser of %s limits nobody: the team has sub-teams, which do not inherit it. Set perUser on each team that has people",
+                "/".join(node.path),
             )
 
 
@@ -326,7 +339,7 @@ def allowance(node: OrganizationNode, user_id: str) -> OrganizationNode:
             # participant at zero: keep the key's current cap and retry.
             raise HTTPException(409, "Organization membership changed during synchronization; retrying next pass")
     if value is None and node.per_user is not None:
-        value = _units(node.per_user, ROUND_FLOOR)
+        value = _units(node.per_user)
     unspent = [rows[group]["unspent"] for group in path if rows[group]["unspent"] is not None]
     if unspent and value != 0:
         # Stop at the tightest budgeted group on the path; never below spend.

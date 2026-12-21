@@ -78,7 +78,7 @@ The portal opens at **http://localhost**.
 
 ### Organization hierarchy and budgets in Docker Compose
 
-Docker supports the same hierarchy, membership mappings, inherited key allowances,
+Docker supports the same hierarchy, membership mappings, key allowances,
 and administrative usage graphs as Helm. Add `organizationHierarchy` at the top
 level of `deploy/docker-compose/config.yaml`, alongside `litellm_url`:
 
@@ -91,7 +91,7 @@ organizationHierarchy:
             - name: Engineering
               litellmTeamId: engineering
               owners: [alice@example.com]
-              budget: { perUser: 100, duration: "30d", groupTotal: 5000 }
+              budget: { duration: "30d", groupTotal: 5000 }
     - name: Team
       groups:
         - parent: Engineering
@@ -101,13 +101,14 @@ organizationHierarchy:
               budget: { perUser: 50 }
             - name: Applications
               ssoGroups: [engineers]
+              budget: { perUser: 100 }
 ```
 
 Both supplied Compose files already mount this config read-only at
 `/app/backend/config.yaml`. People belong only on teams without sub-teams, and
-Alice owns Engineering. Matching SSO users join Applications with Engineering's
-$100 per-key allowance every 30 days; Platform members inherit the duration
-and override the allowance to $50. `groupTotal` is Engineering's shared budget,
+Alice owns Engineering. Matching SSO users join Applications, where each key gets
+$100; Platform members get $50. Both teams inherit the 30-day reset, but
+`perUser` applies only to the team that sets it. `groupTotal` is Engineering's shared budget,
 enforced on members' keys through
 [enforced equal splits](docs/governance-and-analytics.md#enforced-equal-splits). RPM, TPM, and concurrent request limits
 are separate controls; they are not inherited hierarchy budgets. See

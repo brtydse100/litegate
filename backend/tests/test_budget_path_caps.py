@@ -1,5 +1,6 @@
 """Key caps stop spend at every budgeted team on a person's path."""
 
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -66,6 +67,17 @@ def test_cap_stops_at_an_ancestor_remaining(org):
 def test_cap_never_falls_below_spend(org):
     # Root is overspent between passes: nobody may spend more, nobody is cut below spend.
     assert caps(ann=30, cat=90) == (30, 0, 90)
+
+
+def test_an_exhausted_budget_never_reopens_a_key_by_rounding(org):
+    # Spend finer than a micro-dollar: a cap above it would admit one more request every pass.
+    assert caps(cat=100.0000001)[2] <= 100.0000001
+
+
+def test_an_exhausted_per_user_limit_never_reopens_a_key_by_rounding(org, monkeypatch):
+    leaf = next(node for node in org.nodes.values() if node.team_id == "b")
+    monkeypatch.setitem(org.nodes, leaf.id, replace(leaf, per_user=25))
+    assert caps(cat=25.0000001)[2] == 25
 
 
 @pytest.mark.asyncio

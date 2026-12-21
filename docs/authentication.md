@@ -229,7 +229,7 @@ owned keys also move to that primary team at login, including keys already in
 another team. Their secrets, spend, names, and other key settings are preserved.
 Keys already in the primary team are skipped; old memberships are retained.
 For hierarchy-managed users, the deepest configured team takes priority and
-the verified inherited key allowance applies instead. See
+that team's verified key allowance applies instead. See
 [organization migration](organization.md#budgets).
 
 Flat SSO migration applies to OIDC and generic OAuth, including

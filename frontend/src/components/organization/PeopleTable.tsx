@@ -185,10 +185,9 @@ export default function PeopleTable({
                         {plan ? (
                           <>
                             <p className="text-ink-2">
-                              {modes[plan.user.mode]}:{" "}
                               {plan.user.allocation === null
-                                ? "Unavailable"
-                                : metricValue(plan.user.allocation, "spend")}
+                                ? "No personal limit"
+                                : `${modes[plan.user.mode]}: ${metricValue(plan.user.allocation, "spend")}`}
                             </p>
                             {plan.user.can_edit ? (
                               <form

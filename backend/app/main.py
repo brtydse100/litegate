@@ -21,7 +21,8 @@ async def lifespan(_: FastAPI):
     local_users.init_db()
     if settings.organization_hierarchy.levels:
         organization_bindings.load()
-    budget_enforcement.drop_portal_budgets()
+        budget_enforcement.drop_portal_budgets()
+        budget_enforcement.warn_unused_limits()
     await litellm.start_client()
     organization_task = None
     analytics_task = None

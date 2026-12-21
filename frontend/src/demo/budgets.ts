@@ -11,17 +11,11 @@ import { demoGroups, demoMembers } from "./organization";
  */
 
 // Synthetic configured team budgets in cents.
-const envelopes: Record<string, number> = {
-  engineering: 100000,
-  marketing: 50000,
-  infrastructure: 40000,
-  applications: 30000,
-  digital: 20000,
-  platform: 25000,
-  cloud: 12000,
-  backend: 20000,
-  social: 15000,
-};
+const envelopes: Record<string, number> = Object.fromEntries(
+  demoGroups.flatMap((group) =>
+    group.group_total === null ? [] : [[group.id, group.group_total * 100]],
+  ),
+);
 
 let state = {
   revision: 1,

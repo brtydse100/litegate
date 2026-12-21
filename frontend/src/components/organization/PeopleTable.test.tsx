@@ -242,3 +242,14 @@ it("names a person's blocked extra keys and how to switch to one", async () => {
   );
   expect(screen.getAllByText(/Blocked extra keys:/)).toHaveLength(1);
 });
+
+it("says that a person without an amount, share or limit has none", async () => {
+  const unlimited = view();
+  Object.assign(unlimited.groups[0].users[0], {
+    allocation: null,
+    mode: "fixed",
+  });
+  setup(unlimited);
+  expect(await screen.findByText("No personal limit")).toBeVisible();
+  expect(screen.queryByText(/Unavailable/)).toBeNull();
+});

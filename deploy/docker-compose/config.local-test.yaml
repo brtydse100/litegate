@@ -8,7 +8,7 @@ organizationHierarchy:
             - name: Engineering
               litellmTeamId: local-engineering
               owners: ["local:carol"]
-              budget: {duration: 30d, groupTotal: 2000, perUser: 50}
+              budget: {duration: 30d, groupTotal: 2000}
     - name: Group
       groups:
         - parent: Engineering
@@ -16,10 +16,11 @@ organizationHierarchy:
             - name: Leadership
               litellmTeamId: local-leadership
               userIds: ["local:carol"]
+              budget: {perUser: 50}
             - name: DevOps
               litellmTeamId: local-devops
               owners: ["local:bob"]
-              budget: {groupTotal: 200, perUser: 20}
+              budget: {groupTotal: 200}
     - name: Team
       groups:
         - parent: DevOps
