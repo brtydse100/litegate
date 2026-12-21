@@ -97,24 +97,24 @@ async def test_managed_allowance_updates_preserve_windows_and_rotation_carries_s
             "levels": [
                 {
                     "name": "Group",
-                    "groups": [
-                        {
-                            "members": [
-                                {"name": "Engineering", "litellmTeamId": team_id, "budget": {"perUser": 50, "groupTotal": 5000, "duration": "30d"}}
-                            ]
-                        }
-                    ],
+                    "groups": [{"members": [{"name": "Engineering", "litellmTeamId": team_id, "budget": {"groupTotal": 5000, "duration": "30d"}}]}],
                 },
                 {
                     "name": "Squad",
                     "groups": [
-                        {"parent": "Engineering", "members": [{"name": "Platform", "litellmTeamId": f"{team_id}-platform", "userIds": [user_id]}]}
+                        {
+                            "parent": "Engineering",
+                            "members": [
+                                {"name": "Platform", "litellmTeamId": f"{team_id}-platform", "userIds": [user_id], "budget": {"perUser": 50}}
+                            ],
+                        }
                     ],
                 },
             ]
         }
     )
-    root = tree.roots[0]
+    # perUser applies only to the group that sets it: Platform, not Engineering.
+    platform = tree.levels[1].groups[0].members[0]
     monkeypatch.setattr(settings, "organization_hierarchy", tree)
     monkeypatch.setattr(settings, "local_users_db_path", str(tmp_path / "integration-organization.db"))
     from app.services import local_users
@@ -135,7 +135,7 @@ async def test_managed_allowance_updates_preserve_windows_and_rotation_carries_s
         assert (await organization.team_info(leaf.team_id))["team_info"]["max_budget"] is None
         assert await litellm.get_team(team_id) is None  # Nobody is in the parent itself.
         await litellm.update_key(keys[0], {"spend": 12})
-        root.member.budget.perUser = 100
+        platform.budget.perUser = 100
         tree = OrganizationHierarchy.model_validate(tree.model_dump(exclude_unset=True))
         monkeypatch.setattr(settings, "organization_hierarchy", tree)
         await organization_sync.synchronize_user(user_id)
@@ -164,7 +164,7 @@ async def test_managed_allowance_updates_preserve_windows_and_rotation_carries_s
         default = (await organization.team_info(leaf.team_id))["team_info"]["team_member_budget_table"]
         assert default["max_budget"] is None
         assert default["rpm_limit"] == 120
-        tree.roots[0].member.budget.perUser = None
+        tree.levels[1].groups[0].members[0].budget.perUser = None
         monkeypatch.setattr(settings, "organization_hierarchy", OrganizationHierarchy.model_validate(tree.model_dump(exclude_unset=True)))
         await organization_sync.synchronize_user(user_id)
         # Without a per-user limit, Engineering's groupTotal still caps every key below it.

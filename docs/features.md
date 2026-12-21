@@ -263,9 +263,9 @@ sees only their own team, with the same sidebar and Organization page as an
 administrator. A **Team budget** card replaces gateway status, and the usage
 report opens only on request. A team of people opens on its **People** list;
 choosing any team shows everyone in it, including sub-teams. With budget
-planning enabled, owners split their team's budget among its teams (in the edit
-panel) and members (in the People list), but cannot raise their own team's
-total, their own allowance or per-person limits. The sidebar has a theme
+planning enabled, owners set members' amounts within their team's budget (in
+the People list) but cannot raise their own allowance. Team budgets and
+per-person limits come only from configuration and are read-only for everyone. The sidebar has a theme
 switch. The live demo's **Owner** role
 shows a team of people and a team of teams (**People** and **Teams**), with
 synthetic budget planning. Full email

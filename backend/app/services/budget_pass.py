@@ -31,19 +31,10 @@ from app.services import organization_store as store, person_keys
 
 _logger = logging.getLogger(__name__)
 _gates = WeakKeyDictionary()
-# A background full pass started right after a cross-group edit, so sign-ins
-# briefly wait for it instead of each reading the whole installation.
-_settling: asyncio.Task | None = None
-SETTLE_WAIT = 10
 _observed = contextvars.ContextVar("budget_pass_keys", default=None)
-# Cross-group edits since the last full pass; a new process starts unverified.
+# A new process starts unverified until its first full pass, so operations read everyone until then.
 _generation = 1
 _clean = 0
-
-
-def mark_cross_group_edit() -> None:
-    global _generation
-    _generation += 1
 
 
 def generation() -> int:
@@ -57,33 +48,6 @@ def mark_clean(verified: int) -> None:
 
 def cross_group_pending() -> bool:
     return _clean < _generation
-
-
-def settle_soon() -> None:
-    """Apply a cross-group edit now in one background pass (one at a time)."""
-    global _settling
-    if _settling is None or _settling.done():
-        _settling = asyncio.get_running_loop().create_task(_settle())
-
-
-async def _settle() -> None:
-    while enforcement.enforced() and cross_group_pending():
-        verified = _generation
-        try:
-            await full_pass()
-        except Exception:
-            _logger.exception("Background budget pass failed; operations fall back to their own full pass")
-            return
-        mark_clean(verified)
-
-
-async def _await_settled() -> None:
-    task = _settling
-    if task is not None and not task.done():
-        try:
-            await asyncio.wait_for(asyncio.shield(task), SETTLE_WAIT)
-        except TimeoutError:
-            pass
 
 
 async def keys(user_id: str) -> list[dict]:
@@ -377,8 +341,6 @@ def serialized(function=None, *, provision=False):
             with litellm_client.team_cache():
                 return await function(*args, **kwargs)
 
-        if user_id is not None and cross_group_pending():
-            await _await_settled()
         if user_id is None or cross_group_pending():
             return await _run(None, operation, user_id=user_id)
         identities = await asyncio.to_thread(store.list_identities)

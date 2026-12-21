@@ -1,8 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
-import { api } from "../../api/client";
-import DismissibleMessage from "../DismissibleMessage";
 import { durationLabel } from "../../keyBudget";
 import type { BudgetGroup } from "../../types/budgets";
 import {
@@ -18,8 +15,6 @@ import {
   type Hue,
 } from "./orgModel";
 
-const field =
-  "min-h-11 rounded-lg border border-line-input bg-card px-3 text-sm font-normal text-ink";
 const label = "flex flex-col gap-1.5 text-[13px] font-semibold text-ink-2";
 
 interface Child {
@@ -31,8 +26,6 @@ interface Child {
 export default function GroupPanel({
   group,
   hue,
-  parent,
-  source,
   levelName,
   childLevelName,
   subGroups,
@@ -40,15 +33,11 @@ export default function GroupPanel({
   ownSpend,
   ownSpendState,
   budgetGroup,
-  revision,
   onClose,
   onSelect,
 }: {
   group: Group;
   hue: Hue;
-  parent?: Group;
-  /** Group the per-person allowance is inherited from, if any. */
-  source?: Group;
   levelName?: string;
   childLevelName?: string;
   subGroups: Child[];
@@ -58,50 +47,18 @@ export default function GroupPanel({
   ownSpend: number | null | undefined;
   ownSpendState: "loading" | "error" | "ready";
   budgetGroup?: BudgetGroup;
-  revision?: number;
   onClose: () => void;
   onSelect: (id: string) => void;
 }) {
-  const client = useQueryClient();
   const heading = useRef<HTMLHeadingElement>(null);
   // Opening a group moves focus to its panel: beside the report from 1140px
   // (sidebar 236 + report 560 + panel 340), above it on narrower screens.
   useEffect(() => {
     heading.current?.focus();
   }, []);
-  const [envelope, setEnvelope] = useState<string | null>(null);
-  const [perUser, setPerUser] = useState<string | null>(null);
-  const editEnvelope = !!budgetGroup?.can_edit_envelope && revision != null;
-  const editPerUser = !!budgetGroup?.can_edit_per_user;
-  const save = useMutation({
-    mutationFn: async () => {
-      if (editEnvelope && envelope !== null) {
-        const view = await api.setGroupBudget(group.id, revision!, envelope);
-        client.setQueryData(["organization-budgets"], view);
-        setEnvelope(null);
-      }
-      if (editPerUser && perUser !== null) {
-        await api.setGroupPerUser(group.id, perUser === "" ? null : perUser);
-        setPerUser(null);
-      }
-    },
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["organization-budgets"] });
-      void client.invalidateQueries({ queryKey: ["organization-overview"] });
-      void client.invalidateQueries({ queryKey: ["organization-children"] });
-      void client.invalidateQueries({ queryKey: ["teams"] });
-    },
-    // A conflict means the revision or allocations changed; reload them so
-    // the retained draft can be reviewed and saved against current data.
-    onError: () =>
-      void client.invalidateQueries({ queryKey: ["organization-budgets"] }),
-  });
-  const dirty =
-    (editEnvelope && envelope !== null) || (editPerUser && perUser !== null);
   const total = group.group_total;
   const used = percent(totalSpend, total);
   const childNames = subGroups.map((child) => child.group.name);
-  const inheritedFrom = source;
   const segments = [
     ...(ownSpend != null && ownSpend > 0
       ? [{ name: "own", value: ownSpend, color: "rgb(var(--ink-3))" }]
@@ -237,41 +194,22 @@ export default function GroupPanel({
         </span>
       </div>
 
-      {editEnvelope ? (
-        <label className={label}>
-          Group budget
-          {/* The ring goes round the whole field so it never crosses the "$". */}
-          <span className="flex min-h-11 items-center rounded-lg border border-line-input px-3 focus-within:outline focus-within:outline-2 focus-within:outline-blue">
-            <span className="text-ink-4">$</span>
-            <input
-              type="number"
-              min="0"
-              step="any"
-              aria-label={`${group.name} group budget`}
-              value={envelope ?? String(budgetGroup!.assigned)}
-              onChange={(event) => setEnvelope(event.target.value)}
-              className="min-w-0 flex-1 border-0 bg-transparent px-1.5 py-2.5 text-sm font-normal text-ink focus:outline-none"
-            />
+      {/* Team budgets come only from configuration: nobody edits them here. */}
+      <div className={label}>
+        Group budget
+        <span className="text-sm font-normal text-ink-3">
+          {budgetGroup
+            ? shortMoney(budgetGroup.assigned)
+            : total == null
+              ? "No target"
+              : shortMoney(total)}
+        </span>
+        {budgetGroup && (
+          <span className="text-xs font-normal text-ink-4">
+            Set in configuration. Owners set people's amounts within it.
           </span>
-        </label>
-      ) : (
-        <div className={label}>
-          Group budget
-          <span className="text-sm font-normal text-ink-3">
-            {budgetGroup
-              ? shortMoney(budgetGroup.assigned)
-              : total == null
-                ? "No target"
-                : shortMoney(total)}
-          </span>
-          {budgetGroup && (
-            <span className="text-xs font-normal text-ink-4">
-              Set by a parent team or a system administrator. Split it among
-              people and teams below it.
-            </span>
-          )}
-        </div>
-      )}
+        )}
+      </div>
 
       <div className="grid grid-cols-2 gap-3">
         <div className={label}>
@@ -280,50 +218,16 @@ export default function GroupPanel({
             {durationLabel(group.duration) ?? "No automatic reset"}
           </span>
         </div>
-        {editPerUser ? (
-          <label className={label}>
-            Per-person limit
-            <input
-              type="number"
-              min="0"
-              step="any"
-              aria-label={`${group.name} per-person limit`}
-              placeholder={
-                budgetGroup!.per_user_override != null
-                  ? "Inherited or configured"
-                  : "No limit"
-              }
-              value={
-                perUser ??
-                (budgetGroup!.per_user == null
-                  ? ""
-                  : String(budgetGroup!.per_user))
-              }
-              onChange={(event) => setPerUser(event.target.value)}
-              className={field}
-            />
-          </label>
-        ) : (
-          <div className={label}>
-            Per-person limit
-            <span className="text-sm font-normal text-ink-3">
-              {(budgetGroup?.per_user ?? group.per_user) == null
-                ? "No limit"
-                : shortMoney(budgetGroup?.per_user ?? group.per_user)}
-            </span>
-          </div>
-        )}
-        {editPerUser && budgetGroup!.per_user_override != null && (
-          <p className="col-span-2 -mt-1 text-xs text-ink-4">
-            Set here; leave empty and save to return to the inherited or
-            configured limit.
-          </p>
-        )}
+        <div className={label}>
+          Per-person limit
+          <span className="text-sm font-normal text-ink-3">
+            {(budgetGroup?.per_user ?? group.per_user) == null
+              ? "No limit"
+              : shortMoney(budgetGroup?.per_user ?? group.per_user)}
+          </span>
+        </div>
         <p className="col-span-2 -mt-1 text-xs text-ink-4">
-          {limitOrigin(group, parent, inheritedFrom).description}
-          {childLevelName && subGroups.length
-            ? ` · ${pluralWord(childLevelName)} can override`
-            : ""}
+          {limitOrigin(group).description}
         </p>
       </div>
 
@@ -359,40 +263,6 @@ export default function GroupPanel({
         <p role="alert" className="text-sm text-orange-ink">
           {group.sync_error}
         </p>
-      )}
-      {save.error && (
-        <DismissibleMessage
-          role="alert"
-          messageKey={save.error.message}
-          className="text-sm text-danger"
-        >
-          {save.error.message}
-        </DismissibleMessage>
-      )}
-
-      {(editEnvelope || editPerUser) && (
-        <div className="mt-auto flex gap-2 border-t border-line-soft pt-3">
-          <button
-            type="button"
-            disabled={!dirty || save.isPending}
-            onClick={() => save.mutate()}
-            className="min-h-10 flex-1 rounded-lg bg-blue-solid px-4 text-sm font-medium text-paper transition-[filter] duration-150 hover:brightness-110 disabled:opacity-40"
-          >
-            {save.isPending ? "Saving…" : "Save changes"}
-          </button>
-          <button
-            type="button"
-            disabled={save.isPending}
-            onClick={() => {
-              setEnvelope(null);
-              setPerUser(null);
-              save.reset();
-            }}
-            className="min-h-11 rounded-lg bg-ink/[0.06] px-4 text-ink hover:bg-ink/10"
-          >
-            Cancel
-          </button>
-        </div>
       )}
     </aside>
   );

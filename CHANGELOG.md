@@ -7,6 +7,25 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- Team budgets (`groupTotal`) and per-user limits (`perUser`) come only from
+  configuration (Helm values or `config.yaml`). The Organization page and the
+  Teams page show them read-only for everyone, including system administrators.
+- `perUser` applies only to the group that sets it; groups below no longer
+  inherit it. People in a team without `groupTotal` stop at the nearest team
+  above that has one; if none has one and the team sets no `perUser`, their
+  keys have no budget limit. Set `perUser` on each team that relied on it.
+- `perUser` never limits a share of a team budget or an amount an owner sets.
+  It is only the allowance of people with neither.
+
+### Removed
+
+- `PATCH /api/v1/organization/budgets/groups/{id}` (team budgets) and
+  `PATCH /api/v1/organization/groups/{id}/per-user` (per-user limits).
+- Team budgets and per-user limits saved in the portal. They are dropped at
+  startup, and the log lists each team whose value changed.
+
 ## [3.1.2] - 2026-12-20
 
 ### Changed

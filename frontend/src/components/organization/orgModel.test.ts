@@ -2,43 +2,18 @@ import { describe, expect, it } from "vitest";
 import { limitOrigin, plural, reached, shortMoney } from "./orgModel";
 
 describe("limitOrigin", () => {
-  const parent = { name: "Engineering", per_user: 50 };
-
-  it("calls a limit set on a sub-group an override", () => {
-    expect(
-      limitOrigin({ id: "apps", budget_source: "apps", per_user: 10 }, parent),
-    ).toEqual({ tag: "override", description: "Overrides Engineering ($50)" });
-  });
-
-  it("calls a limit set on a top-level group set here", () => {
-    expect(
-      limitOrigin({ id: "eng", budget_source: "eng", per_user: 50 }).tag,
-    ).toBe("set here");
-  });
-
-  it("names a visible source group", () => {
-    expect(
-      limitOrigin({ id: "apps", budget_source: "eng", per_user: 50 }, parent, {
-        name: "Engineering",
-      }).description,
-    ).toBe("Inherited from Engineering");
-  });
-
-  it("never claims an override when no limit exists anywhere", () => {
-    expect(
-      limitOrigin({ id: "apps", budget_source: null, per_user: null }, parent),
-    ).toEqual({
-      tag: "",
-      description: "No limit is set on this group or above it",
+  it("shows a limit configured on the group itself", () => {
+    expect(limitOrigin({ id: "apps", budget_source: "apps" })).toEqual({
+      tag: "set here",
+      description:
+        "From configuration. Only for people without their own amount or a share of a team budget",
     });
   });
 
-  it("does not name a source outside the viewer's scope", () => {
-    expect(
-      limitOrigin({ id: "apps", budget_source: null, per_user: 50 }, parent),
-    ).toEqual({
-      tag: "inherited",
-      description: "Inherited from a group outside your view",
+  it("never claims a limit the group does not configure", () => {
+    expect(limitOrigin({ id: "apps", budget_source: null })).toEqual({
+      tag: "",
+      description: "Not set in configuration for this group",
     });
   });
 });

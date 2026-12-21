@@ -1,12 +1,12 @@
 """Enforced hierarchical allowances: budget splits and key caps for leaf members.
 
-A group is *budgeted* when it has a configured ``groupTotal``, an envelope set on
-the Budget planning page, or a manual override for one of its members. A parent
-group's budget is split among its child groups; a leaf's budget among its
+A group is *budgeted* when it has a configured ``groupTotal`` or a manual
+override for one of its members. Group budgets come only from configuration. A
+parent group's budget is split among its child groups; a leaf's budget among its
 participating people: a manual override is that person's share, everyone else
 gets ``envelope // participants``. Splits may add up to more than the budget
-(overcommit). ``perUser`` remains a ceiling. People in leaves without a budget
-keep ``perUser``.
+(overcommit). ``perUser`` is only the amount of people with neither a share nor
+an override; it never limits shares or overrides.
 
 Spend stops at every budgeted group on a person's path: each pass caps a key at
 the person's share, and at their spend plus the smallest unspent budget of their
@@ -30,6 +30,7 @@ a share actually changes.
 import asyncio
 import contextvars
 import itertools
+import logging
 import math
 import threading
 from dataclasses import replace
@@ -176,11 +177,31 @@ def members() -> tuple[dict, dict]:
     return memberships, emails
 
 
+def drop_portal_budgets() -> None:
+    """Configuration is the only source of team budgets and per-user limits: drop any saved in the portal."""
+    dropped = budget_store.drop_portal_budgets()
+    nodes = settings.organization_hierarchy.nodes
+    for kind, setting in (("envelopes", "groupTotal"), ("per_user", "perUser")):
+        for node_id, value in sorted(dropped[kind].items()):
+            node = nodes.get(node_id)
+            name = "/".join(node.path) if node else f"a removed group ({node_id})"
+            configured = getattr(node.member.budget, setting) if node else None
+            saved = allocation.dollars(value) if value is not None else None
+            if node and saved == configured:
+                continue
+            logging.getLogger(__name__).warning(
+                "Dropped the %s of %s saved in the portal (%s); the configured value applies: %s",
+                setting,
+                name,
+                saved,
+                configured,
+            )
+
+
 def budgeted_nodes(state: dict, memberships: dict) -> set[str]:
-    """Groups with a configured total, a planning-page envelope, or a member override."""
+    """Groups with a configured total or a member override."""
     tree = settings.organization_hierarchy
     result = {node.id for node in tree.nodes.values() if node.member.budget.groupTotal is not None}
-    result.update(node_id for node_id in state["envelopes"] if node_id in tree.nodes)
     result.update(group for user, group in memberships.items() if state["overrides"].get(user) is not None)
     return result
 
@@ -190,7 +211,6 @@ def allocations(state: dict, memberships: dict, *, floors: dict | None = None) -
     envelopes = {
         node.id: allocation.units(node.member.budget.groupTotal) for node in tree.nodes.values() if node.member.budget.groupTotal is not None
     }
-    envelopes.update({key: value for key, value in state["envelopes"].items() if key in tree.nodes})
     return allocation.allocate(tree, envelopes, state["overrides"], memberships, spent=spent() if floors is None else floors)
 
 
@@ -292,7 +312,7 @@ def allowance(node: OrganizationNode, user_id: str) -> OrganizationNode:
     if user_id in snapshot.get("skipped", ()):
         raise HTTPException(409, snapshot["skipped"][user_id])
     rows, floor = snapshot["rows"], snapshot["floors"].get(user_id, 0)
-    value = None  # No share: perUser applies, limited by budgeted ancestors.
+    value = None  # No share and no override: perUser applies, limited by budgeted ancestors.
     if snapshot["memberships"].get(user_id) == node.id:
         value = rows[node.id]["users"].get(user_id)
     elif node.id in snapshot["budgeted"]:
@@ -305,6 +325,8 @@ def allowance(node: OrganizationNode, user_id: str) -> OrganizationNode:
             # Membership changed after the snapshot was built. Never cap a
             # participant at zero: keep the key's current cap and retry.
             raise HTTPException(409, "Organization membership changed during synchronization; retrying next pass")
+    if value is None and node.per_user is not None:
+        value = _units(node.per_user, ROUND_FLOOR)
     unspent = [rows[group]["unspent"] for group in path if rows[group]["unspent"] is not None]
     if unspent and value != 0:
         # Stop at the tightest budgeted group on the path; never below spend.
@@ -312,6 +334,4 @@ def allowance(node: OrganizationNode, user_id: str) -> OrganizationNode:
         value = max(floor, stop if value is None else min(value, stop))
     if value is None:
         return node
-    if node.per_user is not None:
-        value = min(value, _units(node.per_user, ROUND_FLOOR))
     return replace(node, per_user=allocation.dollars(value))

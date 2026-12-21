@@ -20,7 +20,6 @@ vi.mock("../api/client", () => ({
     updateTeam: vi.fn(),
     deleteTeam: vi.fn(),
     moveTeamMember: vi.fn(),
-    setGroupPerUser: vi.fn(),
   },
 }));
 
@@ -246,7 +245,7 @@ describe("team policy editing", () => {
 });
 
 describe("organization per-user limits", () => {
-  it("edits a config-managed team's per-user limit instead of its shared budget", async () => {
+  it("shows a config-managed team's configured per-user limit read-only", async () => {
     vi.mocked(api.policySchemas).mockResolvedValue({
       available: false,
       schemas: {},
@@ -257,12 +256,6 @@ describe("organization per-user limits", () => {
       retry_after: 0,
     });
     vi.mocked(api.listModels).mockResolvedValue({ models: [] });
-    vi.mocked(api.setGroupPerUser).mockResolvedValue({
-      node_id: "node-eng",
-      per_user: 150,
-      per_user_config: 200,
-      per_user_override: 150,
-    });
     vi.mocked(api.listTeams).mockResolvedValue({
       teams: [
         {
@@ -271,7 +264,6 @@ describe("organization per-user limits", () => {
           organization_managed: true,
           organization_node_id: "node-eng",
           organization_per_user: 200,
-          organization_per_user_override: null,
           max_budget: null,
           budget_duration: "30d",
           models: [],
@@ -302,13 +294,12 @@ describe("organization per-user limits", () => {
     ).not.toBeInTheDocument();
     const limit = within(dialog).getByLabelText("Per-user limit (USD)");
     expect(limit).toHaveValue(200);
-    expect(limit).toBeEnabled();
-    fireEvent.change(limit, { target: { value: "150" } });
+    expect(limit).toBeDisabled();
+    expect(
+      within(dialog).getByText(/comes from the organization configuration/),
+    ).toBeInTheDocument();
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Save changes" }),
-    );
-    await waitFor(() =>
-      expect(api.setGroupPerUser).toHaveBeenCalledWith("node-eng", "150"),
     );
     await waitFor(() => expect(api.updateTeam).toHaveBeenCalled());
     expect(vi.mocked(api.updateTeam).mock.calls[0][1]).not.toHaveProperty(

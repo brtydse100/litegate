@@ -1,7 +1,7 @@
-"""Large organizations: scoped budget passes, cached reads and per-user limits."""
+"""Large organizations: scoped budget passes, cached reads and configured per-user limits."""
 
 import asyncio
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -13,8 +13,8 @@ from app.organization import OrganizationHierarchy
 from app.routers import budgets
 from app.routers.api_actor import ApiActor, get_api_actor
 from app.routers.team_policy_context import decorate_team
-from app.services import budget_pass, litellm, litellm_client, organization_client as upstream, organization_limits
-from app.services import audit, organization_reports as reports, organization_store as store, organization_sync as sync
+from app.services import budget_enforcement, budget_pass, budget_store, litellm, litellm_client, organization_client as upstream
+from app.services import organization_reports as reports, organization_store as store, organization_sync as sync
 from tests.test_budget_enforcement import join, org  # noqa: F401 - fixture
 
 
@@ -51,9 +51,9 @@ async def test_an_operation_reads_only_the_members_of_its_groups(org, reads, mon
 
     assert await operation("dan") == "dan"
     assert set(seen) == {"dan"}
-    # After money moves between groups every member is read again first.
+    # Until a full pass verified everyone, as after a restart, every member is read first.
     seen.clear()
-    budget_pass.mark_cross_group_edit()
+    monkeypatch.setattr(budget_pass, "_generation", budget_pass.generation() + 1)
     await operation("dan")
     assert set(seen) == set(teams)
 
@@ -174,9 +174,6 @@ def limits(monkeypatch):
     tree = nested()
     monkeypatch.setattr(settings, "organization_hierarchy", tree)
     monkeypatch.setattr(budgets.native, "capabilities", AsyncMock(return_value={"supported": False, "version": None, "reasons": []}))
-    monkeypatch.setattr(organization_limits, "_base", None)
-    monkeypatch.setattr(organization_limits, "_effective", None)
-    monkeypatch.setattr(organization_limits, "_applied", {})
     store.remember("alice", "alice@example.invalid", "explicit", [])
     ids = {node.team_id: node.id for node in tree.nodes.values()}
     actor = {"value": ApiActor(CurrentUser(user_id="root", email="root@example.invalid", role="admin", auth_source="sso"))}
@@ -194,66 +191,34 @@ def client():
 
 
 @pytest.mark.asyncio
-async def test_a_per_user_limit_overrides_configuration_and_is_inherited(limits):
+async def test_per_user_applies_only_where_configured_and_cannot_be_changed_in_the_portal(limits):
     ids, _ = limits
-    assert per_user() == 50
+    assert settings.organization_hierarchy.nodes[ids["eng"]].per_user == 50
+    # Apps sets no perUser and no longer inherits Engineering's.
+    assert settings.organization_hierarchy.nodes[ids["apps"]].per_user is None
     async with client() as http:
-        parent = await http.patch(f"/api/v1/organization/groups/{ids['eng']}/per-user", json={"amount": "30"})
-        assert parent.json() == {"node_id": ids["eng"], "per_user": 30, "per_user_config": 50, "per_user_override": 30}
-        assert per_user() == 30  # Apps inherits its parent's limit
-        await http.patch(f"/api/v1/organization/groups/{ids['apps']}/per-user", json={"amount": 10})
-        assert per_user() == 10
+        removed = await http.patch(f"/api/v1/organization/groups/{ids['apps']}/per-user", json={"amount": "30"})
+        assert removed.status_code in (404, 405)
         view = (await http.get("/api/v1/organization/budgets")).json()
-        apps = next(group for group in view["groups"] if group["id"] == ids["apps"])
-        assert (apps["per_user"], apps["per_user_config"], apps["per_user_override"], apps["can_edit_per_user"]) == (10, 50, 10, True)
-        await http.patch(f"/api/v1/organization/groups/{ids['apps']}/per-user", json={"amount": None})
-        await http.patch(f"/api/v1/organization/groups/{ids['eng']}/per-user", json={"amount": None})
-    assert per_user() == 50
-    assert organization_limits.base().nodes[ids["eng"]].per_user == 50
-
-
-@pytest.mark.asyncio
-async def test_a_per_user_limit_edit_wakes_the_organization_sweep(limits, monkeypatch):
-    ids, _ = limits
-    wake = Mock()
-    monkeypatch.setattr(sync, "request_reconciliation", wake)
-    async with client() as http:
-        await http.patch(f"/api/v1/organization/groups/{ids['eng']}/per-user", json={"amount": "30"})
-        await http.patch(f"/api/v1/organization/groups/{ids['eng']}/per-user", json={"amount": None})
-    assert wake.call_count == 2
-
-
-@pytest.mark.asyncio
-async def test_the_limit_survives_a_restart_and_shows_on_the_teams_page(limits, monkeypatch):
-    ids, _ = limits
-    organization_limits.save(ids["apps"], 12_000_000)
-    # A restart rebuilds the configuration, then applies the stored override.
-    monkeypatch.setattr(settings, "organization_hierarchy", nested())
-    assert per_user() == 50
-    organization_limits.apply()
-    assert per_user() == 12
+    apps = next(group for group in view["groups"] if group["id"] == ids["apps"])
+    assert apps["per_user"] is None
+    assert not {"per_user_config", "per_user_override", "can_edit_per_user", "can_edit_envelope"} & apps.keys()
     team = decorate_team({"team_id": "apps"})
-    assert (team["organization_node_id"], team["organization_per_user"], team["organization_per_user_override"]) == (ids["apps"], 12, 12)
+    assert (team["organization_node_id"], team["organization_per_user"]) == (ids["apps"], None)
+    assert "organization_per_user_override" not in team
 
 
-@pytest.mark.asyncio
-async def test_only_a_global_administrator_changes_per_user_limits(limits, monkeypatch):
-    ids, actor = limits
-    actor["value"] = ApiActor(CurrentUser(user_id="manager", email="manager@example.invalid", role="user", auth_source="sso"))
-    monkeypatch.setattr(settings, "organization_hierarchy", nested("manager"))
-    async with client() as http:
-        denied = await http.patch(f"/api/v1/organization/groups/{ids['apps']}/per-user", json={"amount": "999"})
-        assert denied.status_code == 403
-        view = (await http.get("/api/v1/organization/budgets")).json()
-    assert all(group["can_edit_per_user"] is False for group in view["groups"])
-    assert per_user() == 50
-
-
-@pytest.mark.asyncio
-async def test_per_user_limit_changes_are_validated_and_audited(limits):
+def test_startup_drops_budgets_and_limits_saved_in_the_portal(limits, caplog):
     ids, _ = limits
-    async with client() as http:
-        assert (await http.patch(f"/api/v1/organization/groups/{ids['apps']}/per-user", json={"amount": "-1"})).status_code == 422
-        assert (await http.patch("/api/v1/organization/groups/missing/per-user", json={"amount": "5"})).status_code == 404
-        assert (await http.patch(f"/api/v1/organization/groups/{ids['apps']}/per-user", json={"amount": "5"})).status_code == 200
-    assert any(event["action"] == "organization.per_user_limit" for event in audit.list_events(limit=5))
+    budget_store.edit(
+        budget_store.read()["revision"], lambda state: state.update(envelopes={ids["eng"]: 900_000_000}, per_user={ids["apps"]: 12_000_000})
+    )
+    with caplog.at_level("WARNING"):
+        budget_enforcement.drop_portal_budgets()
+    state = budget_store.read()
+    assert state["envelopes"] == {} and "per_user" not in state  # The empty entry keeps a rollback working.
+    assert "groupTotal of Engineering saved in the portal (900.0); the configured value applies: 500" in caplog.text
+    assert "perUser of Engineering/Apps saved in the portal (12.0); the configured value applies: None" in caplog.text
+    revision = state["revision"]
+    budget_enforcement.drop_portal_budgets()  # Nothing left: no new revision.
+    assert budget_store.read()["revision"] == revision

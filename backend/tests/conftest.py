@@ -74,4 +74,3 @@ def isolated_report_and_pass_state(monkeypatch):
     monkeypatch.setattr(budget_enforcement, "_observed_at", {})
     monkeypatch.setattr(budget_pass, "_generation", 1)
     monkeypatch.setattr(budget_pass, "_clean", 0)
-    monkeypatch.setattr(budget_pass, "_settling", None)

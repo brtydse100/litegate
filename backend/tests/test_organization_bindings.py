@@ -6,7 +6,7 @@ import pytest
 
 from app.config import settings
 from app.organization import OrganizationHierarchy
-from app.services import litellm, local_users, organization_limits, organization_reports, organization_retirement
+from app.services import litellm, local_users, organization_reports, organization_retirement
 from app.services import organization_bindings as bindings
 from app.services import organization_client as upstream
 from app.services.organization_access import OrganizationScope
@@ -63,17 +63,15 @@ async def test_unmanaged_same_named_team_is_left_alone_and_shown_to_administrato
 
 
 @pytest.mark.asyncio
-async def test_earlier_adoptions_stay_recognized_after_restart_and_limit_overrides(monkeypatch):
+async def test_earlier_adoptions_stay_recognized_after_restart(monkeypatch):
     hierarchy = tree({"Eng": ["B"], "Ops": []})
     b = node(hierarchy, "B")
     adopt(b, "old-b")
     monkeypatch.setattr(settings, "organization_hierarchy", hierarchy)
     bindings.load()
-    organization_limits.save(b.id, 1_000_000)
 
     current = settings.organization_hierarchy
     assert current.nodes[b.id].team_id == "litegate-eng-b"
-    assert current.nodes[b.id].per_user == 1
     assert current.is_managed_team("old-b") and current.is_managed_team(f"litegate-org-{b.id}")
     assert current.team_nodes["old-b"].id == b.id
     assert "old-b" in current.usage_team_ids

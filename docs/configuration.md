@@ -178,7 +178,7 @@ free their share of the budget, block or delete their key in LiteLLM.
 The first hierarchy synchronization runs beside startup: LiteGate loads its
 database and hierarchy, serves requests at once, and readiness does not wait for
 the pass. It then sweeps every `organization_sync_interval_seconds` (default `900`,
-allowed `60`–`86400`). Budget and per-user limit edits wake the sweep early. A failed or
+allowed `60`–`86400`). Changes to people's amounts wake the sweep early. A failed or
 unverified pass retries after a minute, then backs off by doubling up to the
 interval while the problem persists; passes are always at least 60 seconds
 apart. Sign-in and key operations synchronize their own user immediately. Period

@@ -92,7 +92,7 @@ def test_concurrent_revision_allows_only_one_writer_and_preserves_restart():
 
     def update(value):
         try:
-            return store.edit(0, lambda state: state["envelopes"].update({"root": value}))["revision"]
+            return store.edit(0, lambda state: state["overrides"].update({"ann": value}))["revision"]
         except HTTPException as exc:
             return exc.status_code
 
@@ -100,7 +100,7 @@ def test_concurrent_revision_allows_only_one_writer_and_preserves_restart():
         results = list(executor.map(update, [10, 20]))
     assert sorted(results) == [1, 409]
     assert store.read()["revision"] == 1
-    assert store.read()["envelopes"]["root"] in {10, 20}
+    assert store.read()["overrides"]["ann"] in {10, 20}
 
 
 def test_spend_observation_survives_transfer_and_rejects_stale_period():
@@ -125,5 +125,4 @@ def test_a_child_without_a_budget_counts_with_the_budgets_below_it():
     before = allocation.allocate(nested, {top.id: 100, a.id: 60, b.id: 40}, {}, {})
     after = allocation.allocate(nested, {top.id: 100, a.id: 60, b.id: 41}, {}, {})
     assert before[top.id]["allocated"] == 100 and after[top.id]["allocated"] == 101
-    assert allocation.raised_overcommit(nested, before, after) == [top]
-    assert allocation.raised_overcommit(nested, after, before) == []
+    assert not before[top.id]["overcommitted"] and after[top.id]["overcommitted"]

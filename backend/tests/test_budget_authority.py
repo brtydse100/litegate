@@ -1,4 +1,4 @@
-"""HTTP budget authority: owners split a team's budget among its child teams."""
+"""HTTP budget authority: team budgets come only from configuration; owners set people's amounts."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -76,48 +76,32 @@ def group_url(context, team):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("amount", ["50", "150"])
-async def test_team_admin_cannot_change_assigned_total_even_with_direct_api_request(authority, amount):
+@pytest.mark.parametrize(
+    "who",
+    [actor("manager"), actor("child-manager"), actor("ordinary"), actor("key", role="admin", source="litellm_key"), actor("system", role="admin")],
+)
+async def test_nobody_changes_a_team_budget_in_the_portal(authority, who):
+    """Team budgets come only from configuration (Helm values or config.yaml), also for system administrators."""
+    authority.actor = who
     async with client() as http:
-        result = await http.patch(group_url(authority, "eng"), json={"revision": 0, "amount": amount})
-    assert result.status_code == 403
-    assert "assigned budget" in result.json()["detail"]
+        for team in ("eng", "apps"):
+            result = await http.patch(group_url(authority, team), json={"revision": 0, "amount": "50"})
+            assert result.status_code == 404  # The endpoint is gone.
     assert budget_store.read()["revision"] == 0
     assert budget_store.read()["envelopes"] == {}
 
 
 @pytest.mark.asyncio
-async def test_parent_admin_redistributes_existing_total_and_member_overrides(authority):
-    async with client() as http:
-        reduced = await http.patch(group_url(authority, "infra"), json={"revision": 0, "amount": "20"})
-        assert reduced.status_code == 200
-        redistributed = await http.patch(group_url(authority, "apps"), json={"revision": 1, "amount": "80"})
-        assert redistributed.status_code == 200
-        view = {row["id"]: row for row in redistributed.json()["groups"]}
-        root = view[authority.nodes["eng"].id]
-        assert root["assigned"] == 100 and root["allocated"] == 100
-        assert root["can_edit_envelope"] is False
-        assert view[authority.nodes["apps"].id]["can_edit_envelope"] is True
-        member = await http.patch(group_url(authority, "infra") + "/users/bob", json={"revision": 2, "amount": "15"})
-        assert member.status_code == 200
-        refused = await http.patch(group_url(authority, "apps"), json={"revision": 3, "amount": "81"})
-        assert refused.status_code == 422
-        assert refused.json()["detail"].startswith("Child teams of Engineering would have $101.00 in budgets, more than its $100.00.")
-    assert budget_store.read()["revision"] == 3
-    assert authority.nodes["eng"].id not in budget_store.read()["envelopes"]
-
-
-@pytest.mark.asyncio
-async def test_child_admin_needs_parent_authority_to_change_its_envelope(authority):
+async def test_owners_set_amounts_only_for_people_in_their_teams(authority):
     authority.actor = actor("child-manager")
     async with client() as http:
-        denied = await http.patch(group_url(authority, "apps"), json={"revision": 0, "amount": "50"})
-        assert denied.status_code == 403
         member = await http.patch(group_url(authority, "apps") + "/users/alice", json={"revision": 0, "amount": "30"})
         assert member.status_code == 200
-        hidden = await http.patch(group_url(authority, "infra"), json={"revision": 1, "amount": "20"})
+        view = {row["id"]: row for row in member.json()["groups"]}
+        assert view[authority.nodes["apps"].id]["assigned"] == 40  # As configured.
+        hidden = await http.patch(group_url(authority, "infra") + "/users/bob", json={"revision": 1, "amount": "20"})
         assert hidden.status_code == 404
-    assert budget_store.read()["envelopes"] == {}
+    assert budget_store.read()["overrides"] == {"alice": 30_000_000}
 
 
 @pytest.mark.asyncio
@@ -125,36 +109,9 @@ async def test_child_admin_needs_parent_authority_to_change_its_envelope(authori
 async def test_unqualified_users_and_key_identities_cannot_allocate(authority, role, source):
     authority.actor = actor("ordinary", role=role, source=source)
     async with client() as http:
-        result = await http.patch(group_url(authority, "apps"), json={"revision": 0, "amount": "50"})
+        result = await http.patch(group_url(authority, "apps") + "/users/alice", json={"revision": 0, "amount": "30"})
     assert result.status_code == 403
     assert budget_store.read()["revision"] == 0
-
-
-@pytest.mark.asyncio
-async def test_system_admin_retains_authority_to_assign_total(authority):
-    authority.actor = actor("system", role="admin")
-    async with client() as http:
-        result = await http.patch(group_url(authority, "eng"), json={"revision": 0, "amount": "150"})
-    assert result.status_code == 200
-    root = next(row for row in result.json()["groups"] if row["id"] == authority.nodes["eng"].id)
-    assert root["assigned"] == 150 and root["can_edit_envelope"] is True
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("has_key", [False, True])
-async def test_an_owner_cannot_raise_the_budget_of_a_team_above_their_own_key(authority, has_key):
-    """Even when their split amount stays the same: their key also stops at the team's remaining money."""
-    organization_store.remember("manager", "manager@example.invalid", "explicit", [])
-    if has_key:
-        budget_enforcement.mark_participant("manager")
-        budget_store.edit(0, lambda state: state["overrides"].update({"manager": 30_000_000}))
-    revision = budget_store.read()["revision"]
-    async with client() as http:
-        raised = await http.patch(group_url(authority, "infra"), json={"revision": revision, "amount": "90"})
-        assert raised.status_code == 403 and "team you belong to" in raised.json()["detail"]
-        assert budget_store.read()["revision"] == revision
-        authority.actor = actor("system", role="admin")
-        assert (await http.patch(group_url(authority, "infra"), json={"revision": revision, "amount": "60"})).status_code == 200
 
 
 @pytest.mark.asyncio

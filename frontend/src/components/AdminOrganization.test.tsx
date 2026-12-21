@@ -394,7 +394,7 @@ describe("organization dashboard contracts", () => {
       within(edit).getByRole("heading", { name: "Platform" }),
     ).toHaveFocus();
     expect(within(edit).getByText("$100")).toBeVisible();
-    expect(within(edit).getByText(/Overrides Infrastructure/)).toBeVisible();
+    expect(within(edit).getByText(/^From configuration/)).toBeVisible();
     await waitFor(() =>
       expect(api.organizationUsage).toHaveBeenLastCalledWith(
         ["platform"],
@@ -425,7 +425,7 @@ describe("organization dashboard contracts", () => {
     expect(api.organizationUsers).toHaveBeenLastCalledWith(["platform"], 1);
   });
 
-  it("shows inherited allowance and the usage report cards", async () => {
+  it("shows no per-person limit a group does not configure, and the usage report cards", async () => {
     renderOrganization();
     const rows = await groupList();
     fireEvent.click(
@@ -437,7 +437,9 @@ describe("organization dashboard contracts", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Select Cloud" }),
     );
-    expect(await screen.findByText(/Inherited from Engineering/)).toBeVisible();
+    expect(
+      await screen.findByText("Not set in configuration for this group"),
+    ).toBeVisible();
     expect(
       await within(rows).findByRole("button", { name: "Cloud, 1 user" }),
     ).toHaveAttribute("aria-pressed", "true");

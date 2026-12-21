@@ -170,8 +170,8 @@ Whenever `organizationHierarchy` is configured, group budgets are enforced as
 key caps, which can lower existing caps. Budget planning only adds manual values
 on top.
 
-- A group is **budgeted** when it has `groupTotal`, a planned envelope, or
-  a manual override for one of its members. In a team without sub-teams, a
+- A group is **budgeted** when it has `groupTotal` or a manual override for one
+  of its members. Team budgets come only from configuration. In a team without sub-teams, a
   person with a manual override gets that amount and every other participating
   person gets the team's budget **divided by its number of participants**
   (overrides are not subtracted first). No administrator action is needed.
@@ -188,9 +188,9 @@ on top.
   time, every share in their group is recalculated. Sign-in lowers the
   affected caps at once; the next organization sweep applies any increases.
   Upgrading counts users who already signed in.
-- `perUser` remains a **ceiling** on each share. People of teams without a
-  budget keep their fixed `perUser` allowance, still limited by budgeted teams
-  above them.
+- `perUser` **never limits** a share or a manual amount. It applies only in the
+  group that sets it, to people with neither, still limited by budgeted teams
+  above them; groups below do not inherit it.
 - Shares never fall below a member's current-period spend, so a newcomer only
   shares what is left. Shares are recalculated every pass from current spend,
   so a restart or a period reset is reflected, but a key is only rewritten when
@@ -225,9 +225,8 @@ on top.
   those members' keys, from one bulk listing when that takes fewer requests, so sign-ins and key replacements in different groups
   run in parallel, and the minute-by-minute synchronization releases each group
   before the next. A returning member whose group and share are unchanged signs
-  in without a budget pass. After an assigned total changes (money moves between
-  groups), operations read and lower every member first until the next full
-  synchronization has applied it.
+  in without a budget pass. After a restart, operations read and lower every
+  member first until the first full synchronization has run.
 - A member moved to another managed group keeps their key: sign-in or the next
   synchronization moves it to the new group. Consumed spend follows the member,
   so the new group counts it and the previous group's share is released to its

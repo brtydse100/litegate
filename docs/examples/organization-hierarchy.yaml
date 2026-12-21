@@ -10,7 +10,6 @@ organizationHierarchy:
         owners:
         - alice@example.com
         budget:
-          perUser: 100
           duration: 30d
   - name: Team
     groups:
@@ -26,3 +25,6 @@ organizationHierarchy:
       - name: Applications
         ssoGroups:
         - engineers
+        # perUser applies only to the group that sets it; it is not inherited.
+        budget:
+          perUser: 100

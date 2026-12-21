@@ -144,15 +144,14 @@ def test_a_person_removed_together_with_their_team_still_counts_above_it(org, mo
 
 def test_people_share_a_team_budget_until_it_is_used_up(org):
     """Amounts may add up to more than the team's budget, so others can use an absent person's part."""
-    leaf = next(node for node in org.nodes.values() if node.team_id == "a")
     store.remember("dan", "dan@example.invalid", "sso", ["a"])
     enforcement.mark_participant("dan")
-    budget_store.edit(0, lambda state: state.update(envelopes={leaf.id: 100_000_000}, overrides=dict.fromkeys(("ann", "ben", "dan"), 56_000_000)))
+    budget_store.edit(0, lambda state: state.update(overrides=dict.fromkeys(("ann", "ben", "dan"), 56_000_000)))
 
     def team(**spend):
         caps(**spend)
         return tuple(sync.resolve_identity(store.get(user)).per_user for user in ("ann", "ben", "dan"))
 
     assert team() == (56, 56, 56)
-    assert team(ann=50, ben=50) == (50, 50, 0)  # All 100 used: dan waits for the reset.
+    assert team(ann=40, ben=40) == (40, 40, 0)  # LeafA's configured 80 used: dan waits for the reset.
     assert team(ann=0, ben=0) == (56, 56, 56)

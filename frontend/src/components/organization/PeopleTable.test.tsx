@@ -38,11 +38,7 @@ function view(revision = 4): BudgetView {
         overcommitted: false,
         used: null,
         remaining: null,
-        can_edit_envelope: false,
         per_user: 100,
-        per_user_config: 100,
-        per_user_override: null,
-        can_edit_per_user: false,
         users: [
           {
             user_id: "alice",

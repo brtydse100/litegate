@@ -1,18 +1,17 @@
-import type { BudgetGroup, BudgetView, PerUserLimit } from "../types/budgets";
+import type { BudgetGroup, BudgetView } from "../types/budgets";
 import { demoGroups, demoMembers } from "./organization";
 
 /**
- * Browser-only budget planning, following the backend's rules: a parent team's
- * budget is split among its child teams, and a team of people gives each
- * person their manual override or an equal share (budget / people), capped by
- * the per-user limit. People's amounts may add up to more than the budget,
- * child teams' may not. Delegated
- * owners redistribute inside their scope but cannot change their own team's
- * assigned total, raise their own allowance or set per-user limits.
+ * Browser-only budget planning, following the backend's rules: team budgets
+ * come only from configuration, so nobody changes them here. A team of people
+ * gives each person their manual amount or an equal share (budget / people);
+ * the per-user limit applies only to people with neither. People's amounts may
+ * add up to more than the budget. Owners set people's amounts inside their
+ * scope but cannot raise their own allowance.
  */
 
-// Synthetic envelopes in cents: each team's share of its department.
-const initialEnvelopes: Record<string, number> = {
+// Synthetic configured team budgets in cents.
+const envelopes: Record<string, number> = {
   engineering: 100000,
   marketing: 50000,
   infrastructure: 40000,
@@ -26,19 +25,12 @@ const initialEnvelopes: Record<string, number> = {
 
 let state = {
   revision: 1,
-  envelopes: { ...initialEnvelopes },
   overrides: {} as Record<string, number>,
-  perUser: {} as Record<string, number | null>,
 };
 
 /** Restores the seeded budgets, for tests. */
 export function resetDemoBudgets() {
-  state = {
-    revision: 1,
-    envelopes: { ...initialEnvelopes },
-    overrides: {},
-    perUser: {},
-  };
+  state = { revision: 1, overrides: {} };
 }
 
 export interface BudgetActor {
@@ -63,10 +55,8 @@ const usd = (cents: number) =>
     currency: "USD",
   });
 
-const perUserOf = (current: State, id: string) =>
-  id in current.perUser
-    ? current.perUser[id]
-    : (demoGroups.find((group) => group.id === id)?.per_user ?? null);
+const perUserOf = (id: string) =>
+  demoGroups.find((group) => group.id === id)?.per_user ?? null;
 
 function allocate(current: State) {
   const rows: Record<string, Row> = {};
@@ -75,12 +65,11 @@ function allocate(current: State) {
     demoGroups
       .filter((child) => child.parent_id === id)
       .reduce(
-        (sum, child) =>
-          sum + (current.envelopes[child.id] ?? inChildren(child.id)),
+        (sum, child) => sum + (envelopes[child.id] ?? inChildren(child.id)),
         0,
       );
   for (const group of demoGroups) {
-    const assigned = current.envelopes[group.id];
+    const assigned = envelopes[group.id];
     const hasChildren = demoGroups.some(
       (child) => child.parent_id === group.id,
     );
@@ -113,11 +102,9 @@ function allocate(current: State) {
   return rows;
 }
 
-/** The allowance a member's key gets: the share, never above the cap. */
-function displayed(current: State, groupId: string, value: number | null) {
-  const cap = perUserOf(current, groupId);
-  if (value === null) return cap;
-  return cap === null ? value / 100 : Math.min(value / 100, cap);
+/** The allowance a member's key gets: the share or manual amount, else the per-user limit. */
+function displayed(groupId: string, value: number | null) {
+  return value === null ? perUserOf(groupId) : value / 100;
 }
 
 export function budgetView(actor: BudgetActor): BudgetView {
@@ -140,25 +127,19 @@ export function budgetView(actor: BudgetActor): BudgetView {
         overcommitted: row.remainder !== null && row.remainder < 0,
         used: null,
         remaining: null,
-        can_edit_envelope:
-          actor.admin || (!!group.parent_id && actor.allows(group.parent_id)),
-        per_user: perUserOf(state, group.id),
-        per_user_config: group.per_user,
-        per_user_override:
-          group.id in state.perUser ? state.perUser[group.id] : null,
-        can_edit_per_user: actor.admin,
+        per_user: perUserOf(group.id),
         users: Object.entries(row.users).map(([userId, value]) => ({
           user_id: userId,
           email:
             demoMembers.find((member) => member.user_id === userId)?.email ??
             "",
-          allocation: displayed(state, group.id, value),
+          allocation: displayed(group.id, value),
           override:
             userId in state.overrides ? state.overrides[userId] / 100 : null,
           mode:
             userId in state.overrides
               ? "manual"
-              : group.id in state.envelopes
+              : group.id in envelopes
                 ? "automatic"
                 : "fixed",
           used: null,
@@ -188,7 +169,7 @@ const fail = (status: number, detail: string): Result => ({
   body: { detail },
 });
 
-/** Applies a change unless it raises the actor's own share or a budget above their key. */
+/** Applies a change unless it raises the actor's own share. */
 function edit(
   actor: BudgetActor,
   revision: unknown,
@@ -197,28 +178,13 @@ function edit(
 ): Result {
   if (revision !== state.revision)
     return fail(409, "Budget revision changed; reload and try again");
-  const next: State = {
-    ...state,
-    envelopes: { ...state.envelopes },
-    overrides: { ...state.overrides },
-    perUser: { ...state.perUser },
-  };
+  const next: State = { ...state, overrides: { ...state.overrides } };
   const refused = change(next);
   if (refused) return refused;
   const before = allocate(state);
   const after = allocate(next);
   const own = demoMembers.find((member) => member.user_id === actor.userId);
   if (!actor.admin && own) {
-    let group = demoGroups.find((item) => item.id === own.node);
-    while (group) {
-      const { id, parent_id } = group;
-      if ((next.envelopes[id] ?? 0) > (state.envelopes[id] ?? 0))
-        return fail(
-          403,
-          "A parent or system administrator must increase the budget of a team you belong to",
-        );
-      group = demoGroups.find((item) => item.id === parent_id);
-    }
     const was = before[own.node].users[actor.userId] ?? 0;
     const now = after[own.node].users[actor.userId] ?? 0;
     if (now > was)
@@ -229,47 +195,8 @@ function edit(
   }
   const denied = check?.(before);
   if (denied) return denied;
-  const excess = (rows: Record<string, Row>, id: string) =>
-    Math.max(0, -(rows[id].remainder ?? 0));
-  const over = demoGroups.find(
-    ({ id }) =>
-      demoGroups.some((child) => child.parent_id === id) &&
-      excess(after, id) > excess(before, id),
-  );
-  if (over) {
-    if (!actor.allows(over.id))
-      return fail(
-        422,
-        "A team above this one does not have enough budget for this amount; ask a system administrator",
-      );
-    return fail(
-      422,
-      `Child teams of ${over.name} would have ${usd(after[over.id].allocated)} in budgets, more than its ${usd(after[over.id].assigned)}. Lower a child budget or raise ${over.name}'s first`,
-    );
-  }
   state = { ...next, revision: state.revision + 1 };
   return { status: 200, body: budgetView(actor) };
-}
-
-export function setEnvelope(
-  actor: BudgetActor,
-  groupId: string,
-  payload: Record<string, unknown>,
-): Result {
-  const group = demoGroups.find((item) => item.id === groupId);
-  if (!group || !actor.allows(groupId))
-    return fail(404, "Organization group not found");
-  if (!actor.admin && !(group.parent_id && actor.allows(group.parent_id)))
-    return fail(
-      403,
-      "Only a parent or system administrator can change this team's assigned budget; redistribute it among members or child teams",
-    );
-  const amount = toCents(payload.amount);
-  if (!Number.isFinite(amount) || amount < 0)
-    return fail(422, "Enter a budget of zero or more");
-  return edit(actor, payload.revision, (next) => {
-    next.envelopes[groupId] = amount;
-  });
 }
 
 export function setOverride(
@@ -310,26 +237,4 @@ export function setOverride(
       );
     },
   );
-}
-
-export function setPerUser(
-  actor: BudgetActor,
-  groupId: string,
-  payload: Record<string, unknown>,
-): Result {
-  if (!actor.admin) return fail(403, "System administrator access required");
-  const group = demoGroups.find((item) => item.id === groupId);
-  if (!group) return fail(404, "Organization group not found");
-  const amount = payload.amount == null ? null : Number(payload.amount);
-  if (amount !== null && (!Number.isFinite(amount) || amount < 0))
-    return fail(422, "Enter a limit of zero or more");
-  if (amount === null) delete state.perUser[groupId];
-  else state.perUser[groupId] = amount;
-  const limit: PerUserLimit = {
-    node_id: groupId,
-    per_user: perUserOf(state, groupId),
-    per_user_config: group.per_user,
-    per_user_override: amount,
-  };
-  return { status: 200, body: limit };
 }

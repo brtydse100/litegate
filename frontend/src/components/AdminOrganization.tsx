@@ -601,12 +601,6 @@ export default function AdminOrganization({
           key={selected.id}
           group={selected}
           hue={hue(selected)}
-          parent={selected.parent_id ? byId.get(selected.parent_id) : undefined}
-          source={
-            selected.budget_source && selected.budget_source !== selected.id
-              ? byId.get(selected.budget_source)
-              : undefined
-          }
           levelName={levels[selected.level]}
           childLevelName={childLevel(selected)}
           subGroups={groups
@@ -625,7 +619,6 @@ export default function AdminOrganization({
           budgetGroup={budgets.data?.groups.find(
             (group) => group.id === selected.id,
           )}
-          revision={budgets.data?.revision}
           onClose={closeGroup}
           onSelect={select}
         />
@@ -1084,10 +1077,7 @@ export default function AdminOrganization({
                   const children = childLevel(group);
                   const count = childCount(group);
                   const used = percent(group.group_spend, group.group_total);
-                  const parent = group.parent_id
-                    ? byId.get(group.parent_id)
-                    : undefined;
-                  const tag = limitOrigin(group, parent).tag;
+                  const tag = limitOrigin(group).tag;
                   const color = hue(group);
                   const active = group.id === nodeId;
                   const open = isExpanded(group.id);

@@ -641,18 +641,16 @@ These routes require a configured `organizationHierarchy` and Organization scope
   `applied: true`.
   Users are listed only on teams without sub-teams; a parent group's `users` is
   empty. Each user's `mode` is `automatic` (budget / participants), `manual`, or
-  `fixed` (a team without a budget: `perUser`); `allocation` is that share capped
-  by `perUser`. The key cap can be lower: spend also stops at every budgeted
-  group above. Only members who signed in or hold a key are listed. Each group
+  `fixed` (a team without a budget: `perUser`); `allocation` is that share or
+  manual amount, which `perUser` never limits, or `perUser` for people with
+  neither. The key cap can be lower: spend also stops at every budgeted group
+  above. Only members who signed in or hold a key are listed. Each group
   reports `assigned` (its budget, 0 without one), `allocated` (child teams'
   budgets, counting the budgets below a child without one, or the sum of its people's shares), `remainder` (`assigned` minus
   `allocated`, negative when overcommitted, null without a budget) and
   `overcommitted` (boolean).
-- `PATCH /api/v1/organization/budgets/groups/{id}`: `{revision, amount}` sets a
-  child team's budget. An edit that takes the child budgets of a team further above
-  that team's own budget is refused with 422. A team
-  owner cannot change their own team's assigned total; only a parent-scope owner
-  or system administrator may set it. Direct requests to change it return 403.
+- Team budgets come only from configuration (`groupTotal`); no endpoint changes
+  them. `PATCH /api/v1/organization/budgets/groups/{id}` was removed in v3.2.0.
 - `PATCH /api/v1/organization/budgets/groups/{id}/users/{user_id}`:
   `{revision, amount}` sets a manual override for a person of a team without
   sub-teams (404 otherwise). Null restores the equal share. Overrides may add up
@@ -660,26 +658,19 @@ These routes require a configured `organizationHierarchy` and Organization scope
   budget is refused with 422 unless it lowers an amount already above it.
 - `POST /api/v1/organization/budgets/activate`: `{revision}` is system-admin
   only and currently returns 503. Enforcement is enabled by configuration.
-- Each group also reports `per_user` (the effective per-user limit),
-  `per_user_config` (the configured `perUser`), `per_user_override` (set in the
-  portal, or null) and `can_edit_per_user` (system administrators only).
+- Each group also reports `per_user`: its own configured `perUser`, or null.
+  Groups do not inherit it from the group above.
 
-`PATCH /api/v1/organization/groups/{id}/per-user` with `{"amount": "25"}` sets a
-group's per-user limit, overriding its configured `perUser`; `{"amount": null}`
-restores the configured value. Child groups inherit it like a configured value.
-It requires a system administrator (403 otherwise), works whether or not budget
-planning is enabled, is audited as `organization.per_user_limit`, and returns
-`{node_id, per_user, per_user_config, per_user_override}`. Keys follow within
-about a minute. Team listings add `organization_node_id`,
-`organization_per_user` and `organization_per_user_override` for
+Per-user limits come only from configuration as well:
+`PATCH /api/v1/organization/groups/{id}/per-user` was removed in v3.2.0. Team
+listings add `organization_node_id` and `organization_per_user` for
 configuration-managed teams.
 
 Amounts are nonnegative, finite and have at most six decimal places (422
 otherwise). Conflicting revisions return 409. People's amounts above their team's
 budget, and child budgets configured above the parent's, are reported with
 `overcommitted`; the portal warns only about child budgets. An owner cannot increase their own
-personal allocation, directly or indirectly, or the budget of their own team or
-any team above it (403). Inaccessible groups and
+personal allocation, directly or indirectly (403). Inaccessible groups and
 people return 404. Qualified delegated portal users can use these scoped routes;
 other ordinary users and LiteLLM-key identities are denied. Activation requires
 a system administrator.
