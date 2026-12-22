@@ -1,6 +1,7 @@
 """One key per person: tell a person's working key from their blocked or expired ones."""
 
 from datetime import datetime, timezone
+from decimal import ROUND_FLOOR, Decimal
 
 from app.services import key_rotation_freeze, litellm
 
@@ -57,4 +58,8 @@ def period_spend(keys: list[dict]) -> float:
 def remaining(per_user: float | None, extras: list[dict]) -> float | None:
     """The working key's cap: blocked extras already used part of the person's allowance."""
     used = period_spend(extras)
-    return per_user if per_user is None or not used else max(0.0, round(per_user - used, 6))
+    if per_user is None or not used:
+        return per_user
+    # Rounded down: rounding up would leave a used-up person room for one more request.
+    left = Decimal(str(per_user)) - Decimal(str(used))
+    return max(0.0, float(left.quantize(Decimal("0.000001"), rounding=ROUND_FLOOR)))

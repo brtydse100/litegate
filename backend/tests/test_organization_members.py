@@ -19,7 +19,7 @@ def hierarchy(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_resolved_members_are_reused_until_an_identity_is_written():
+async def test_resolved_members_are_reused_until_an_identity_is_written(unenforced_budgets):
     store.remember("ann", "ann@example.com", "sso", ["squad1"])
     with patch.object(store, "list_identities", wraps=store.list_identities) as listing:
         assert [row[1].member.name for row in await members.resolved()] == ["squad1"]
@@ -31,7 +31,7 @@ async def test_resolved_members_are_reused_until_an_identity_is_written():
 
 
 @pytest.mark.asyncio
-async def test_replaced_hierarchy_resolves_again(monkeypatch, hierarchy):
+async def test_replaced_hierarchy_resolves_again(monkeypatch, hierarchy, unenforced_budgets):
     store.remember("ann", "ann@example.com", "sso", ["squad1"])
     await members.resolved()
     monkeypatch.setattr(settings, "organization_hierarchy", hierarchy.bound({}))
