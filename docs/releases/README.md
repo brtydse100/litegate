@@ -7,6 +7,7 @@ For an exhaustive history, see the [changelog](../../CHANGELOG.md).
 
 | Version | Main change |
 | --- | --- |
+| [3.2.1](v3.2.1.md) | Used-up allowances stay closed beside a blocked key, and a clearer owner budget card |
 | [3.2.0](v3.2.0.md) | Team budgets and per-person limits come only from configuration, and used-up budgets stay closed |
 | [3.1.2](v3.1.2.md) | People share their team's budget, and the key-budget migration option is removed |
 | [3.1.1](v3.1.1.md) | Safer team moves: keys and sign-in are protected while people leave parent teams |
