@@ -7,6 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- Someone with spend on a blocked extra key could, very rarely, get one more
+  request through after using up their allowance. What is left is now rounded
+  down.
+- The owner's "Team budget" card no longer shows a per-person limit for a team
+  with sub-teams, where `perUser` limits nobody.
+
 ## [3.2.0] - 2026-12-22
 
 ### Changed

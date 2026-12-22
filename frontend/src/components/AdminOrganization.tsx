@@ -793,7 +793,7 @@ export default function AdminOrganization({
                           ? `${shortMoney(planned.allocated - planned.assigned)} over`
                           : `${shortMoney(planned.assigned - planned.allocated)} left`
                       }`
-                    : root?.per_user != null
+                    : leafScope && root.per_user != null
                       ? `${shortMoney(root.per_user)} per person`
                       : "No per-person limit"
                 }

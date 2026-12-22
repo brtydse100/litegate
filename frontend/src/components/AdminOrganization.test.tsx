@@ -806,6 +806,30 @@ describe("organization dashboard contracts", () => {
     expect(screen.queryByText("LiteLLM gateway")).not.toBeInTheDocument();
   });
 
+  it.each([
+    [true, "No per-person limit"],
+    [false, "$50 per person"],
+  ])(
+    "shows an owner a per-person limit only where it applies (sub-teams: %s)",
+    async (hasChildren, expected) => {
+      const limits = { group_total: null, per_user: 50 };
+      vi.mocked(api.organizationChildren).mockImplementation(async (parent) => {
+        const data = organizationChildren(parent);
+        return {
+          ...data,
+          groups: data.groups.map((group) => ({
+            ...group,
+            ...limits,
+            has_children: hasChildren,
+          })),
+        };
+      });
+      renderOrganization();
+      const card = (await screen.findByText("Team budget")).parentElement!;
+      expect(card).toHaveTextContent(expected);
+    },
+  );
+
   it("closes the usage report from its button or its close control", async () => {
     renderOrganization();
     const open = await screen.findByRole("button", {

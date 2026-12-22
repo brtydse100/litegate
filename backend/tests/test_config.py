@@ -4,6 +4,17 @@ import pytest
 from pydantic import ValidationError
 
 
+@pytest.fixture
+def reloadable_config():
+    """Put the shared module back after a reload, so later tests use the app's own settings."""
+    import app.config as cfg_module
+
+    original = dict(vars(cfg_module))
+    yield
+    vars(cfg_module).clear()
+    vars(cfg_module).update(original)
+
+
 def test_yaml_list_is_loaded_without_mutating_environment(tmp_path, monkeypatch):
     (tmp_path / "config.yaml").write_text("key_models:\n  - gpt-4\n  - gpt-3.5-turbo\n")
     monkeypatch.setenv("LITELLM_MASTER_KEY", "sk-test")
@@ -76,7 +87,7 @@ def test_environment_takes_precedence_over_yaml(tmp_path, monkeypatch):
     assert configured.litellm_master_key == "from-env"
 
 
-def test_key_models_list_parses_json(monkeypatch):
+def test_key_models_list_parses_json(monkeypatch, reloadable_config):
     monkeypatch.setenv("LITELLM_MASTER_KEY", "sk-test")
     monkeypatch.setenv("JWT_SECRET", "x" * 32)
     monkeypatch.setenv("KEY_MODELS", '["gpt-4","gpt-3.5-turbo"]')
@@ -91,7 +102,7 @@ def test_key_models_list_parses_json(monkeypatch):
     assert cfg_module.settings.key_models_list == ["gpt-4", "gpt-3.5-turbo"]
 
 
-def test_key_models_list_empty_default(monkeypatch):
+def test_key_models_list_empty_default(monkeypatch, reloadable_config):
     monkeypatch.setenv("LITELLM_MASTER_KEY", "sk-test")
     monkeypatch.setenv("JWT_SECRET", "x" * 32)
     monkeypatch.setenv("KEY_MODELS", "[]")
@@ -105,7 +116,7 @@ def test_key_models_list_empty_default(monkeypatch):
     assert cfg_module.settings.key_models_list == []
 
 
-def test_admin_identity_supports_nested_group_claim(monkeypatch):
+def test_admin_identity_supports_nested_group_claim(monkeypatch, reloadable_config):
     monkeypatch.setenv("LITELLM_MASTER_KEY", "sk-test")
     monkeypatch.setenv("JWT_SECRET", "x" * 32)
     monkeypatch.setenv("ADMIN_GROUPS", "Platform Admins,LLM Operators")

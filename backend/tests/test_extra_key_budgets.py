@@ -94,6 +94,12 @@ def test_an_expired_keys_earlier_period_is_not_counted_again():
     assert person_keys.remaining(3, [{"spend": 7}]) == 0 and person_keys.remaining(None, [{"spend": 7}]) is None
 
 
+def test_a_used_up_allowance_never_leaves_the_working_key_room():
+    # Together the keys spent $25.0000001 of $25; rounding to nearest gave the working key a $15 cap.
+    assert person_keys.remaining(25, [{"spend": 10.0000004}]) <= 14.9999997
+    assert person_keys.remaining(50, [{"spend": 12.5}]) == 37.5
+
+
 @pytest.mark.asyncio
 async def test_a_blocked_extra_in_a_restricted_outside_team_does_not_stop_sync(team, proxy, monkeypatch):
     monkeypatch.setattr(key_policy, "_restrictions", lambda info, user: ["models"])
