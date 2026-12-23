@@ -10,6 +10,14 @@ import {
   organizationTeams,
 } from "./organization";
 import { budgetView, setOverride, type BudgetActor } from "./budgets";
+import {
+  changeSplit,
+  demoWindowsOn,
+  windowGroup,
+  windowKey,
+  windowUser,
+  withWindows,
+} from "./budgetWindows";
 
 let demoUser: User = {
   user_id: "demo-admin",
@@ -300,8 +308,8 @@ function matchesKey(
   );
 }
 
-async function bodyIfPatch(request: Request) {
-  return request.method === "PATCH" ? body(request) : {};
+async function bodyIfEdit(request: Request) {
+  return request.method === "GET" ? {} : body(request);
 }
 
 /** Budget planning, scoped like the rest of the organization API. */
@@ -316,9 +324,9 @@ function budgetRoute(
     allows: (id) => inOwnedScope(groupById(id)),
   };
   const view = (data: ReturnType<typeof budgetView>) => ({
-    ...data,
+    ...withWindows(data),
     // Owners see paths from their own team, like every organization view.
-    groups: data.groups.map((group) => {
+    groups: withWindows(data).groups.map((group) => {
       const shown = scoped({ ...group, level: groupById(group.id)!.level });
       return { ...group, path: shown.path, parent_id: shown.parent_id };
     }),
@@ -335,7 +343,22 @@ function budgetRoute(
   if (parts[4] === "budgets") {
     if (parts.length === 5 && method === "GET")
       return json(view(budgetView(actor)));
+    // …/groups/{id}/window-split[/reset]
+    if (
+      parts[7] === "window-split" &&
+      method === (parts.length === 9 ? "POST" : "PUT")
+    ) {
+      const saved = changeSplit(actor, parts[6], payload, parts.length === 9);
+      return saved.status === 200
+        ? json(view(budgetView(actor)))
+        : reply(saved);
+    }
     if (method !== "PATCH") return json({ detail: "Method not allowed" }, 405);
+    if (demoWindowsOn())
+      return json(
+        { detail: "Budget windows are on: split the team's budget instead" },
+        409,
+      );
     if (parts.length === 9)
       return reply(setOverride(actor, parts[6], parts[8], payload));
     return json({ detail: "Not found" }, 404);
@@ -390,14 +413,15 @@ async function mockResponse(request: Request): Promise<Response> {
     if (!signedIn) return json({ detail: "Not signed in" }, 401);
     if (demoUser.role !== "admin" && !demoOwnerOf)
       return json({ detail: "Administrator access required" }, 403);
-    const budgets = budgetRoute(path, method, await bodyIfPatch(request));
+    const budgets = budgetRoute(path, method, await bodyIfEdit(request));
     if (budgets) return budgets;
     if (method !== "GET") return json({ detail: "Method not allowed" }, 405);
     const owned = ownedGroup();
     const notFound = () =>
       json({ detail: "Organization group not found" }, 404);
     if (path === "/api/v1/organization") {
-      const overview = organizationOverview();
+      const shown = organizationOverview();
+      const overview = { ...shown, groups: shown.groups.map(windowGroup) };
       return json(
         owned
           ? {
@@ -413,7 +437,10 @@ async function mockResponse(request: Request): Promise<Response> {
     }
     if (path === "/api/v1/organization/children") {
       const parent = url.searchParams.get("parent");
-      if (!owned) return json(organizationChildren(parent));
+      if (!owned) {
+        const top = organizationChildren(parent);
+        return json({ ...top, groups: top.groups.map(windowGroup) });
+      }
       if (parent && !inOwnedScope(groupById(parent))) return notFound();
       // An owner's top level is the team they own.
       const children = organizationChildren(parent ?? owned.parent_id);
@@ -422,6 +449,7 @@ async function mockResponse(request: Request): Promise<Response> {
         levels: children.levels.slice(owned.level),
         groups: children.groups
           .filter((group) => (parent ? true : group.id === owned.id))
+          .map(windowGroup)
           .map(scoped),
         total_users: organizationUsers([owned.id], 1).total,
         team_issues: [],
@@ -432,7 +460,9 @@ async function mockResponse(request: Request): Promise<Response> {
       const group = organizationGroup(
         decodeURIComponent(path.split("/").pop() ?? ""),
       );
-      return group && inOwnedScope(group) ? json(scoped(group)) : notFound();
+      return group && inOwnedScope(group)
+        ? json(scoped(windowGroup(group)))
+        : notFound();
     }
     // Owners report on their own team unless they pick groups inside it.
     const nodes = url.searchParams.getAll("node");
@@ -447,7 +477,7 @@ async function mockResponse(request: Request): Promise<Response> {
       // Owners see paths from their own team, like every organization view.
       return json({
         ...page,
-        users: page.users.map((user) => ({
+        users: page.users.map(windowUser).map((user) => ({
           ...user,
           path: owned ? user.path.slice(owned.level) : user.path,
           blocked_extra_keys: owned ? [] : user.blocked_extra_keys,
@@ -523,8 +553,8 @@ async function mockResponse(request: Request): Promise<Response> {
     return json({
       keys:
         demoUser.role === "admin"
-          ? personalKeys
-          : [...personalKeys, demoExtraKey],
+          ? personalKeys.map(windowKey)
+          : [...personalKeys.map(windowKey), demoExtraKey],
     });
   if (path === "/api/keys" && method === "POST") {
     const key = "sk-litegate-demo-created-9b2c";

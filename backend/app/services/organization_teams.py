@@ -20,6 +20,7 @@ from app.config import settings
 from app.organization import MembershipConflict, OrganizationNode
 from app.services import audit, litellm, local_users, organization_key_policy as key_policy, organization_messages as messages
 from app.services import organization_client as upstream, organization_retirement as retirement, organization_store as store
+from app.services import window_runtime as windows
 
 _logger = logging.getLogger(__name__)
 
@@ -151,7 +152,7 @@ def read_settings(info: dict, team_id: str) -> dict:
     if unsupported:
         raise ValueError(f"its default member limits ({', '.join(unsupported)}) cannot be copied")
     if isinstance(team.get("budget_limits"), list):  # Windows without LiteLLM's own reset times and spend.
-        values["budget_limits"] = [{key: item[key] for key in ("budget_duration", "max_budget") if key in item} for item in team["budget_limits"]]
+        values["budget_limits"] = [{key: item[key] for key in ("budget_duration", "max_budget") if key in item} for item in windows.unscheduled(team)]
     values.update({f"team_member_{key}": defaults.get(key) for key in ("rpm_limit", "tpm_limit")})
     return _filled(values)
 

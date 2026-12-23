@@ -74,3 +74,14 @@ def isolated_report_and_pass_state(monkeypatch):
     monkeypatch.setattr(budget_enforcement, "_observed_at", {})
     monkeypatch.setattr(budget_pass, "_generation", 1)
     monkeypatch.setattr(budget_pass, "_clean", 0)
+
+
+@pytest.fixture(autouse=True)
+def isolated_budget_windows(monkeypatch):
+    """The feature test, schedule in use and window spend are process-wide."""
+    from app.services import window_runtime, window_usage
+
+    for name, value in {"_checked": False, "_active": None, "_until": None, "_applied": False}.items():
+        monkeypatch.setattr(window_runtime, name, value)
+    monkeypatch.setattr(window_usage, "_rows", {})
+    monkeypatch.setattr(window_usage, "_unsaved", set())

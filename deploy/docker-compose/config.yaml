@@ -26,3 +26,6 @@ local_auth_password: "changeme"
 # Teams, people, owners and budgets; example in docs/organization.md.
 organizationHierarchy:
   levels: []
+
+# Budget windows for all teams; needs LiteLLM support. See docs/configuration.md.
+budgetWindows: {}

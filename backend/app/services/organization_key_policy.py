@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from app.config import settings
 from app.organization import OrganizationNode, MembershipConflict
 from app.services import audit, budget_enforcement, litellm, organization_client as upstream, organization_store as store
-from app.services import organization_messages as messages, person_keys
+from app.services import organization_messages as messages, person_keys, window_runtime as windows
 
 
 def key_policy(node: OrganizationNode) -> dict:
@@ -174,7 +174,7 @@ def team_changes(node: OrganizationNode, info: dict) -> dict:
     changes = {field: value for field, value in {"max_budget": None, "budget_duration": node.duration}.items() if team.get(field) != value}
     if upstream.default_member_budget(info) is not None:
         changes["team_member_budget"] = None
-    return changes
+    return {**changes, **windows.team_changes(node, team)}
 
 
 def finished(node: OrganizationNode, info: dict) -> bool:
@@ -216,9 +216,14 @@ async def finish_team(node: OrganizationNode) -> dict:
                 break
         else:
             raise HTTPException(status_code=422, detail="Team policy migration supports at most 5000 keys")
+    if "budget_limits" in changes:
+        await windows.mark_applied()
     await litellm.update_team(node.team_id, changes)
     verified = await upstream.team_info(node.team_id)
     actual = verified.get("team_info")
+    if isinstance(actual, dict) and windows.team_changes(node, actual):
+        windows.recheck()
+        raise HTTPException(status_code=502, detail="LiteLLM did not keep the managed team's window budgets")
     if (
         not isinstance(actual, dict)
         or actual.get("max_budget") is not None

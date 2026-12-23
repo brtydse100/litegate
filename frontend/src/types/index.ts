@@ -65,6 +65,12 @@ export interface KeyInfo {
   user_budget?: number | null;
   organization_managed?: boolean;
   user_budget_available?: boolean;
+  /** While budget windows are on: the open window, and when it closes or the next one opens. */
+  budget_window?: {
+    name: string | null;
+    until: string | null;
+    team_budget: number | null;
+  } | null;
   policy_error?: string | null;
   policy_notice?: string | null;
   /** A blocked key beside the person's one working key. */

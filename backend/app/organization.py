@@ -6,8 +6,11 @@ from hashlib import sha256
 import json
 import re
 import unicodedata
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
+
+from app.budget_windows import Amount, WindowName
 
 
 class OrganizationBudget(BaseModel):
@@ -15,6 +18,8 @@ class OrganizationBudget(BaseModel):
     duration: str | None = None
     groupTotal: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     perUser: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    # This team's amounts in the installation's budget windows.
+    windows: dict[WindowName, Amount | Literal["unlimited"]] = Field(default_factory=dict)
 
     @field_validator("duration")
     @classmethod
@@ -112,6 +117,7 @@ class OrganizationHierarchy(BaseModel):
     levels: list[OrganizationLevel] = Field(default_factory=list, max_length=8)
     # Group ID -> LiteLLM team an earlier version adopted by name.
     _team_bindings: dict[str, str] = PrivateAttr(default_factory=dict)
+    _windowed: bool = PrivateAttr(default=False)
 
     def bound(self, bindings: dict[str, str]) -> "OrganizationHierarchy":
         """A copy that also recognizes the teams earlier versions adopted."""
@@ -119,6 +125,18 @@ class OrganizationHierarchy(BaseModel):
         copy.__dict__.pop("team_nodes", None)
         copy._team_bindings = dict(bindings)
         return copy
+
+    def with_windows(self, windowed: bool) -> "OrganizationHierarchy":
+        """A copy where budget windows replace every team's perUser and duration, or no longer do."""
+        copy = self.model_copy()
+        copy.__dict__.pop("nodes", None)
+        copy.__dict__.pop("team_nodes", None)
+        copy._windowed = windowed
+        return copy
+
+    @property
+    def windowed(self) -> bool:
+        return self._windowed
 
     @property
     def team_bindings(self) -> dict[str, str]:
@@ -160,6 +178,8 @@ class OrganizationHierarchy(BaseModel):
                     per_user = budget.perUser if "perUser" in budget.model_fields_set else None
                     duration = budget.duration if "duration" in budget.model_fields_set else parent.duration if parent else None
                     source = node_id if "perUser" in budget.model_fields_set else None
+                    if self._windowed:
+                        per_user = duration = source = None
                     node = OrganizationNode(node_id, depth, member, path, parent.id if parent else None, team_id, per_user, duration, source)
                     current[member.name] = node
                     result[node_id] = node

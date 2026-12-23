@@ -71,6 +71,26 @@ class FeatureConfiguration(unittest.TestCase):
                 backend, rf"(?m)^    {name}: \w+ = (Field\(default=)?{default}\b"
             )
 
+    def test_budget_windows_match_and_are_sent_only_when_set(self):
+        docker = yaml.safe_load(
+            (ROOT / "deploy/docker-compose/config.yaml").read_text()
+        )
+        self.assertEqual(docker["budgetWindows"], {})
+        windows = {
+            "timezone": "Europe/Berlin",
+            "windows": {"weekend": {"days": "sat-sun", "budget": 10}},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            values = Path(directory) / "values.json"
+            values.write_text(json.dumps({"budgetWindows": windows}))
+            rendered = [render(), render("-f", str(values))]
+        default, configured = (
+            next(doc["data"] for doc in docs if doc["kind"] == "ConfigMap")
+            for docs in rendered
+        )
+        self.assertNotIn("BUDGET_WINDOWS", default)
+        self.assertEqual(json.loads(configured["BUDGET_WINDOWS"]), windows)
+
     def test_null_settings_are_left_out_instead_of_sent_empty(self):
         with tempfile.TemporaryDirectory() as directory:
             values = Path(directory) / "values.json"

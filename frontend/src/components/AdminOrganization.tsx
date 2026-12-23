@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { BarChart3, Network } from "lucide-react";
 import { api } from "../api/client";
@@ -8,6 +8,7 @@ import Breadcrumb from "./organization/Breadcrumb";
 import GroupPanel from "./organization/GroupPanel";
 import OrgReport from "./organization/OrgReport";
 import PeopleTable from "./organization/PeopleTable";
+import WindowSplits from "./organization/WindowSplits";
 import { LoadingBlock } from "./LoadingBlock";
 import {
   groupInitials,
@@ -152,7 +153,20 @@ export default function AdminOrganization({
     queryFn: api.organizationBudgets,
     enabled,
     retry: false,
+    // An open window changes on its own: keep its spend and name current.
+    refetchInterval: (query) => (query.state.data?.windows ? 60000 : false),
   });
+  const windowed = !!budgets.data?.windows;
+  // Group and people reports show the open window: load them again when it changes.
+  const client = useQueryClient();
+  const openWindow = budgets.data?.windows?.open;
+  const shownWindow = useRef(openWindow);
+  useEffect(() => {
+    if (![undefined, openWindow].includes(shownWindow.current))
+      for (const name of ["overview", "children", "group", "users"])
+        void client.invalidateQueries({ queryKey: [`organization-${name}`] });
+    shownWindow.current = openWindow;
+  }, [client, openWindow]);
 
   const levels = rootsQuery.data?.levels ?? [];
   const roots = rootsQuery.data?.groups ?? [];
@@ -360,6 +374,7 @@ export default function AdminOrganization({
       onClick={() => {
         void rootsQuery.refetch();
         void totals.refetch();
+        void budgets.refetch();
         childQueries.forEach((query) => {
           void query.refetch();
         });
@@ -619,6 +634,7 @@ export default function AdminOrganization({
           ownSpendState={
             detail.isPending ? "loading" : detail.error ? "error" : "ready"
           }
+          windowed={windowed}
           budgetGroup={budgets.data?.groups.find(
             (group) => group.id === selected.id,
           )}
@@ -729,7 +745,7 @@ export default function AdminOrganization({
         {activeRoots.length > 0 && (
           <div className="divide-y divide-line-soft overflow-hidden rounded-xl border border-line-soft bg-card sm:grid sm:grid-cols-2 sm:gap-3.5 sm:divide-y-0 sm:overflow-visible sm:rounded-none sm:border-0 sm:bg-transparent xl:grid-cols-4">
             <Metric
-              caption="Spend this period"
+              caption={windowed ? "Spend this window" : "Spend this period"}
               sub={`of ${spendTarget == null ? "no target" : shortMoney(spendTarget)} · ${scopeName}${leafScope ? "" : " + all sub-groups"}`}
               bar={percent(combinedSpend, spendTarget)}
             >
@@ -788,14 +804,18 @@ export default function AdminOrganization({
                 caption="Team budget"
                 sub={
                   planned
-                    ? `${shortMoney(planned.allocated)} split out · ${
-                        planned.allocated > planned.assigned
-                          ? `${shortMoney(planned.allocated - planned.assigned)} over`
-                          : `${shortMoney(planned.assigned - planned.allocated)} left`
-                      }`
+                    ? windowed
+                      ? "in the open window"
+                      : `${shortMoney(planned.allocated)} split out · ${
+                          planned.allocated > planned.assigned
+                            ? `${shortMoney(planned.allocated - planned.assigned)} over`
+                            : `${shortMoney(planned.assigned - planned.allocated)} left`
+                        }`
                     : leafScope && root.per_user != null
                       ? `${shortMoney(root.per_user)} per person`
-                      : "No per-person limit"
+                      : windowed
+                        ? "No limit right now"
+                        : "No per-person limit"
                 }
               >
                 {planned
@@ -847,7 +867,11 @@ export default function AdminOrganization({
                     ))}
                 </div>
               ) : (
-                <p className="text-sm text-ink-4">No spend this period yet.</p>
+                <p className="text-sm text-ink-4">
+                  {windowed
+                    ? "No spend in this window yet."
+                    : "No spend this period yet."}
+                </p>
               )}
               <div className="flex flex-wrap gap-x-[18px] gap-y-2 text-[13px] text-ink-2">
                 {directChildren.map((group) => (
@@ -966,6 +990,14 @@ export default function AdminOrganization({
           </DismissibleMessage>
         )}
 
+        {budgets.data?.windows && (
+          <WindowSplits
+            key={`windows:${selected?.id ?? activeIds.join(",")}`}
+            view={budgets.data}
+            groupIds={selected ? [selected.id] : activeIds}
+          />
+        )}
+
         {leafScope && (
           // A team of people starts on its people, for quick budget edits.
           <PeopleTable
@@ -1072,7 +1104,7 @@ export default function AdminOrganization({
                 <span>Group</span>
                 <span>People</span>
                 <span>Spend · incl. sub-groups</span>
-                <span>Per person</span>
+                <span>{windowed ? "Personal limits" : "Per person"}</span>
               </div>
               <div role="list" aria-label="Organization groups">
                 {rows.map((group) => {
@@ -1187,10 +1219,24 @@ export default function AdminOrganization({
                         )}
                       </span>
                       <span className="pointer-events-none relative text-[13px] text-ink-3">
-                        {group.per_user == null
-                          ? "No limit"
-                          : shortMoney(group.per_user)}{" "}
-                        <span className="text-xs text-ink-4">{tag}</span>
+                        {windowed ? (
+                          group.has_children ? (
+                            "—"
+                          ) : budgets.data?.groups.find(
+                              (item) => item.id === group.id,
+                            )?.split ? (
+                            "Split saved"
+                          ) : (
+                            "None"
+                          )
+                        ) : (
+                          <>
+                            {group.per_user == null
+                              ? "No limit"
+                              : shortMoney(group.per_user)}{" "}
+                            <span className="text-xs text-ink-4">{tag}</span>
+                          </>
+                        )}
                       </span>
                     </div>
                   );

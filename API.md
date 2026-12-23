@@ -166,6 +166,10 @@ Personal `/api/keys` responses can add `organization_managed`, `user_budget`,
 `user_spend`, `user_budget_available`, `organization_path`, and `policy_error`.
 With or without an organization, a blocked key beside the person's working key
 carries `blocked_extra: true`.
+While budget windows are on, `user_budget` and `user_spend` are the person's share
+of and spend in the open window, and `budget_window` is `{name, until,
+team_budget}`: the open window (null between windows), when it closes or the next
+one opens, and the team's budget in it (null when unlimited).
 The compatibility-named budget/spend fields come from actual key metadata,
 not a separate user or member allowance. Missing budget metadata still returns
 healthy key metadata with `user_budget_available: false`, null budget/spend, and
@@ -660,6 +664,26 @@ These routes require a configured `organizationHierarchy` and Organization scope
   only and currently returns 503. Enforcement is enabled by configuration.
 - Each group also reports `per_user`: its own configured `perUser`, or null.
   Groups do not inherit it from the group above.
+
+While [budget windows](docs/configuration.md#budget-windows-nightly) are on, the view
+describes the open window and adds:
+
+- `windows`: `{timezone, open, until, items: [{name, days, hours, next_start}]}`;
+  null while they are off.
+- Per group, `windows: [{name, budget, source}]` (`source` is `own`, `default` or
+  null; a null budget is unlimited) and `split: {default, windows}` with people's
+  percentages, or null before one is saved.
+- Per user, `windows`: their amount in each window, null without a personal limit.
+
+People's overrides then return 409, and splits are edited instead:
+
+- `PUT /api/v1/organization/budgets/groups/{id}/window-split`:
+  `{revision, window, unit, shares}`. `window` null saves the split for every window
+  without its own; `unit` is `percent` or `dollars`; `shares` maps user IDs to
+  amounts, and people left out get an equal share. `shares` null makes a window
+  follow the split for every window again.
+- `POST /api/v1/organization/budgets/groups/{id}/window-split/reset`: `{revision}`
+  gives everyone an equal share of every window.
 
 Per-user limits come only from configuration as well:
 `PATCH /api/v1/organization/groups/{id}/per-user` was removed in v3.2.0. Team

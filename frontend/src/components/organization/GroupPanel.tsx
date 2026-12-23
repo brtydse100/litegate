@@ -33,6 +33,7 @@ export default function GroupPanel({
   ownSpend,
   ownSpendState,
   budgetGroup,
+  windowed = false,
   onClose,
   onSelect,
 }: {
@@ -47,6 +48,8 @@ export default function GroupPanel({
   ownSpend: number | null | undefined;
   ownSpendState: "loading" | "error" | "ready";
   budgetGroup?: BudgetGroup;
+  /** Budget windows are on: the budget and spend are the open window's. */
+  windowed?: boolean;
   onClose: () => void;
   onSelect: (id: string) => void;
 }) {
@@ -196,38 +199,48 @@ export default function GroupPanel({
 
       {/* Team budgets come only from configuration: nobody edits them here. */}
       <div className={label}>
-        Group budget
+        {windowed ? "Budget in this window" : "Group budget"}
         <span className="text-sm font-normal text-ink-3">
-          {total == null ? "No budget" : shortMoney(total)}
+          {total == null
+            ? windowed
+              ? "Unlimited"
+              : "No budget"
+            : shortMoney(total)}
         </span>
         {budgetGroup && (
           <span className="text-xs font-normal text-ink-4">
             {total == null
-              ? "Not set in configuration. Budgets of teams above, if any, still stop spend."
-              : "Set in configuration. Owners set people's amounts within it."}
+              ? windowed
+                ? "No limit now. Budgets of teams above, if any, still stop spend."
+                : "Not set in configuration. Budgets of teams above, if any, still stop spend."
+              : windowed
+                ? "Set in configuration. Owners split it among people."
+                : "Set in configuration. Owners set people's amounts within it."}
           </span>
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
-        <div className={label}>
-          Resets every
-          <span className="text-sm font-normal text-ink-3">
-            {durationLabel(group.duration) ?? "No automatic reset"}
-          </span>
+      {!windowed && (
+        <div className="grid grid-cols-2 gap-3">
+          <div className={label}>
+            Resets every
+            <span className="text-sm font-normal text-ink-3">
+              {durationLabel(group.duration) ?? "No automatic reset"}
+            </span>
+          </div>
+          <div className={label}>
+            Per-person limit
+            <span className="text-sm font-normal text-ink-3">
+              {(budgetGroup?.per_user ?? group.per_user) == null
+                ? "No limit"
+                : shortMoney(budgetGroup?.per_user ?? group.per_user)}
+            </span>
+          </div>
+          <p className="col-span-2 -mt-1 text-xs text-ink-4">
+            {limitOrigin(group, subGroups.length > 0).description}
+          </p>
         </div>
-        <div className={label}>
-          Per-person limit
-          <span className="text-sm font-normal text-ink-3">
-            {(budgetGroup?.per_user ?? group.per_user) == null
-              ? "No limit"
-              : shortMoney(budgetGroup?.per_user ?? group.per_user)}
-          </span>
-        </div>
-        <p className="col-span-2 -mt-1 text-xs text-ink-4">
-          {limitOrigin(group, subGroups.length > 0).description}
-        </p>
-      </div>
+      )}
 
       {subGroups.length > 0 && (
         <div className="flex flex-col gap-1.5">
@@ -252,7 +265,7 @@ export default function GroupPanel({
         </div>
       )}
 
-      {budgetGroup?.overcommitted && subGroups.length > 0 && (
+      {!windowed && budgetGroup?.overcommitted && subGroups.length > 0 && (
         <p role="status" className="text-sm text-orange-ink">
           {overcommitWarning}
         </p>

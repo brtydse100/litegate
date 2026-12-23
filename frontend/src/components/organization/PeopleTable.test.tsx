@@ -124,6 +124,27 @@ beforeEach(() => {
   });
 });
 
+it("shows window splits instead of per-person amounts while windows are on", async () => {
+  const data = view();
+  data.windows = {
+    timezone: "UTC",
+    open: "morning",
+    until: "2027-01-04T13:00:00Z",
+    items: [],
+  };
+  data.groups[0].users[0].windows = { morning: 7.5 };
+  data.groups[0].users[0].override = 20;
+  data.groups[0].users[1].windows = { morning: null };
+  setup(data);
+  expect(await screen.findByText("Window split: $7.50")).toBeVisible();
+  expect(
+    screen.getByText("$20.00 set earlier. Replaced by window split"),
+  ).toBeVisible();
+  expect(screen.getByText("No personal limit")).toBeVisible();
+  expect(screen.getByText("Spend this window")).toBeVisible();
+  expect(screen.queryByRole("spinbutton")).toBeNull();
+});
+
 it("shows each member's allowance and keeps the viewer's own read-only", async () => {
   setup();
   expect(await screen.findAllByText("Automatic: $10.00")).toHaveLength(2);

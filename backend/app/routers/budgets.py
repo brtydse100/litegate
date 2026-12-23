@@ -3,6 +3,7 @@
 import asyncio
 import math
 from functools import partial
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictStr
@@ -11,6 +12,7 @@ from app.config import settings
 from app.routers.api_actor import ApiActor, get_api_actor, record_audit
 from app.services import budget_allocations as allocation, budget_native as native, budget_store as store
 from app.services import budget_enforcement as enforcement, organization_access as access, organization_sync
+from app.services import window_runtime as windows, window_splits, window_views
 
 router = APIRouter(prefix="/v1/organization/budgets", tags=["organization budgets"])
 
@@ -22,6 +24,15 @@ class Activation(BaseModel):
 
 class UserEdit(Activation):
     amount: StrictFloat | StrictStr | None
+
+
+Share = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
+class SplitEdit(Activation):
+    window: str | None = Field(default=None, max_length=64)  # Without one: every window.
+    unit: Literal["percent", "dollars"]
+    shares: dict[str, Share] | None = Field(max_length=5000)  # None: a window follows "every window" again.
 
 
 async def _scope(actor):
@@ -72,7 +83,8 @@ def _view(state, scope, actor):
             }
         )
     applied = enforcement.enforced()
-    return {"revision": state["revision"], "mode": "enforced" if applied else "preview", "applied": applied, "pending": False, "groups": groups}
+    result = {"revision": state["revision"], "mode": "enforced" if applied else "preview", "applied": applied, "pending": False, "groups": groups}
+    return window_views.add(result, state, members, allocated) if windows.on() else {**result, "windows": None}
 
 
 def _displayed(node, value):
@@ -119,10 +131,13 @@ def _edit(revision, actor, scope, change, check=None):
         # People's splits may add up to more than a budget (overcommit); key caps
         # stop spend at every budgeted group on their path instead.
         before = enforcement.allocations(state, members)
+        before_splits = {**state, "splits": dict(state.get("splits", {}))}
         change(state, members)
         after = enforcement.allocations(state, members)
+        if windows.on() and not scope.global_admin:
+            window_views.refuse_own_increase(before_splits, state, members, actor.user.user_id)
         owner_group = members.get(actor.user.user_id)
-        if not scope.global_admin and owner_group:
+        if not scope.global_admin and owner_group and not windows.on():
             user, node = actor.user.user_id, settings.organization_hierarchy.nodes[owner_group]
             own_before, own_after = before[owner_group]["users"].get(user), after[owner_group]["users"].get(user)
             # Without a share perUser applies, or no limit: neither naming an amount there
@@ -142,6 +157,8 @@ def _edit(revision, actor, scope, change, check=None):
 async def edit_override(node_id: str, user_id: str, body: UserEdit, actor: ApiActor = Depends(get_api_actor)):
     scope = await _scope(actor)
     node = _node(node_id, scope)
+    if windows.on():
+        raise HTTPException(409, "Budget windows are on, so people's amounts come from the team's window split")
     amount = allocation.units(body.amount) if body.amount is not None else None
 
     def change(state, members):
@@ -153,6 +170,52 @@ async def edit_override(node_id: str, user_id: str, body: UserEdit, actor: ApiAc
     await record_audit(actor, "organization.budget_preview", user_id, details={"revision": state["revision"], "kind": "override"})
     organization_sync.request_reconciliation()
     return await _response(state, scope, actor)
+
+
+def _split_node(node_id, scope):
+    node = _node(node_id, scope)
+    if not windows.on():
+        raise HTTPException(409, "Budget windows are not on")
+    if node.id in settings.organization_hierarchy.parent_ids:
+        raise HTTPException(422, f"{node.member.name} has sub-teams; split the budget of a team that has people")
+    return node
+
+
+async def _save_split(node, revision, actor, scope, change, details):
+    def validate(state, members):
+        splits = dict(state.get("splits", {}))
+        splits[node.id] = change(splits.get(node.id), {user for user, group in members.items() if group == node.id})
+        state["splits"] = splits
+
+    state = await asyncio.to_thread(_edit, revision, actor, scope, validate)
+    await record_audit(actor, "organization.window_split", node.id, details={"path": list(node.path), "revision": state["revision"], **details})
+    organization_sync.request_reconciliation()
+    return await _response(state, scope, actor)
+
+
+@router.put("/groups/{node_id}/window-split")
+async def save_split(node_id: str, body: SplitEdit, actor: ApiActor = Depends(get_api_actor)):
+    """Save people's shares of one window's budget, or of every window without its own split."""
+    scope = await _scope(actor)
+    node = _split_node(node_id, scope)
+    return await _save_split(
+        node,
+        body.revision,
+        actor,
+        scope,
+        lambda split, members: window_splits.change(split, node, body.window, body.unit, body.shares, members),
+        {"window": body.window or "every window", "unit": body.unit},
+    )
+
+
+@router.post("/groups/{node_id}/window-split/reset")
+async def reset_split(node_id: str, body: Activation, actor: ApiActor = Depends(get_api_actor)):
+    """Give everyone an equal share of every window."""
+    scope = await _scope(actor)
+    node = _split_node(node_id, scope)
+    return await _save_split(
+        node, body.revision, actor, scope, lambda split, members: {"default": {}, "windows": {}}, {"window": "every window", "unit": "equal"}
+    )
 
 
 @router.post("/activate")

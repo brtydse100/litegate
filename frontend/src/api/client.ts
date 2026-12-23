@@ -125,6 +125,26 @@ export const api = {
       `/v1/organization/budgets/groups/${encodeURIComponent(group)}/users/${encodeURIComponent(user)}`,
       { method: "PATCH", body: JSON.stringify({ revision, amount }) },
     ),
+  saveWindowSplit: (
+    group: string,
+    body: {
+      revision: number;
+      /** null saves the split for every window without its own. */
+      window: string | null;
+      unit: "percent" | "dollars";
+      /** null makes the window follow the split for every window again. */
+      shares: Record<string, number> | null;
+    },
+  ) =>
+    request<import("../types/budgets").BudgetView>(
+      `/v1/organization/budgets/groups/${encodeURIComponent(group)}/window-split`,
+      { method: "PUT", body: JSON.stringify(body) },
+    ),
+  resetWindowSplit: (group: string, revision: number) =>
+    request<import("../types/budgets").BudgetView>(
+      `/v1/organization/budgets/groups/${encodeURIComponent(group)}/window-split/reset`,
+      { method: "POST", body: JSON.stringify({ revision }) },
+    ),
   organizationAccess: () =>
     request<{ organization: boolean; global_admin: boolean; roots: string[] }>(
       "/v1/organization/access",

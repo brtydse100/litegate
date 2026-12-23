@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Budget windows (nightly): one weekly schedule in `budgetWindows` gives every
+  organization team a budget per window, and owners split it among people. It
+  needs a LiteLLM with scheduled team budgets; without it the setting is ignored
+  and `groupTotal` applies.
+
 ### Changed
 
 - The bundled Helm `values.yaml` and Docker `config.yaml` list only the settings

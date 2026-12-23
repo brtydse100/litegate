@@ -39,6 +39,9 @@ data:
   {{- else }}
   ORGANIZATION_HIERARCHY: {{ .Values.organizationHierarchy | default (dict "levels" (list)) | toJson | quote }}
   {{- end }}
+  {{- if .Values.budgetWindows }}
+  BUDGET_WINDOWS: {{ .Values.budgetWindows | toJson | quote }}
+  {{- end }}
   {{- /* Settings left out are not sent, so the backend's own defaults apply. */}}
   {{- range $name := list "litellmUrl" "litellmEnterpriseEnabled" "litellmUiUrl" "sslVerify" "rootUrl" "logoUrl" "loginText" "myKeyText" "setupGuideUrl" "supportTicketUrl" "localUsersEnabled" "saveApiKeysInDb" "organizationSyncIntervalSeconds" "analyticsEnabled" "analyticsRetentionDays" "analyticsBatchConcurrency" "keyRotationSettleSeconds" "auditRetentionDays" "auditCleanupBatchSize" "adminEmails" "inheritLitellmAdmin" "ssoDefaultTeamId" }}
   {{- $value := index $.Values.config $name }}

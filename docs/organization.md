@@ -401,6 +401,9 @@ does not add SCIM, LDAP, or identity-provider polling.
 
 ## Budgets
 
+With [budget windows](configuration.md#budget-windows-nightly) on, a team's window
+budgets and splits replace `groupTotal`, `perUser` and `duration` described here.
+
 ### Moving an existing installation into the hierarchy
 
 1. Retain the existing SQLite data volume and LiteLLM database. Add

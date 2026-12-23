@@ -34,7 +34,9 @@ def dollars(value: int) -> float:
     return float(Decimal(value) / SCALE)
 
 
-def allocate(tree: OrganizationHierarchy, envelopes: dict, overrides: dict, memberships: dict, spent: dict | None = None) -> dict:
+def allocate(
+    tree: OrganizationHierarchy, envelopes: dict, overrides: dict, memberships: dict, spent: dict | None = None, *, shared: set = frozenset()
+) -> dict:
     """Split budgeted groups among child groups or, in a leaf, among its people.
 
     ``envelopes`` holds only groups that have a budget; a child without one counts
@@ -44,7 +46,8 @@ def allocate(tree: OrganizationHierarchy, envelopes: dict, overrides: dict, memb
     configuration, which may overcommit a parent team. In a leaf with a budget,
     a manual override is that person's amount and everyone else gets ``envelope // participants``; no amount falls below consumed
     spend. In a leaf without one, people without an override keep ``perUser``
-    (``None`` here). ``spent`` sums current-period spend over each subtree.
+    (``None`` here), and so do people in a ``shared`` leaf, whose budget is not
+    divided. ``spent`` sums current-period spend over each subtree.
     """
     spent = spent or {}
     people: dict[str, list[str]] = {}
@@ -67,7 +70,7 @@ def allocate(tree: OrganizationHierarchy, envelopes: dict, overrides: dict, memb
             allocated = children[node.id]
         else:
             direct = people.get(node.id, [])
-            share = assigned // len(direct) if assigned is not None and direct else None
+            share = assigned // len(direct) if assigned is not None and direct and node.id not in shared else None
             for user in direct:
                 amount = overrides.get(user)
                 amount = share if amount is None else amount

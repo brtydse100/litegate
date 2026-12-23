@@ -53,6 +53,7 @@ export default function PeopleTable({
       previousQuery?.queryKey[1] === nodeKey ? previous : undefined,
   });
   // Each member's planned allowance and the group it is planned in.
+  const windows = budgets?.windows;
   const planned = new Map<string, { group: BudgetGroup; user: BudgetUser }>();
   budgets?.groups.forEach((group) =>
     group.users.forEach((user) => planned.set(user.user_id, { group, user })),
@@ -110,7 +111,9 @@ export default function PeopleTable({
                   ? ` ${budgets.capability.reasons.join(" ")}`
                   : ""
               }`}{" "}
-          Leave an allowance empty for an equal share of the team's budget.
+          {windows
+            ? "Split each team's budget under Budget windows."
+            : "Leave an allowance empty for an equal share of the team's budget."}
         </p>
       )}
       {save.error && (
@@ -140,8 +143,12 @@ export default function PeopleTable({
               <tr>
                 <th className="px-4 py-3">User</th>
                 <th className="px-4 py-3">Team</th>
-                <th className="px-4 py-3">Budget-period spend</th>
-                <th className="px-4 py-3">Per-key allowance</th>
+                <th className="px-4 py-3">
+                  {windows ? "Spend this window" : "Budget-period spend"}
+                </th>
+                <th className="px-4 py-3">
+                  {windows ? "Limit this window" : "Per-key allowance"}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line-soft">
@@ -182,7 +189,21 @@ export default function PeopleTable({
                         </p>
                       </td>
                       <td className="min-w-[15rem] px-4 py-3">
-                        {plan ? (
+                        {plan && windows ? (
+                          <>
+                            <p className="text-ink-2">
+                              {plan.user.windows?.[windows.open ?? ""] == null
+                                ? "No personal limit"
+                                : `Window split: ${metricValue(plan.user.windows[windows.open!]!, "spend")}`}
+                            </p>
+                            {plan.user.override != null && (
+                              <p className="mt-1 text-ink-4">
+                                {metricValue(plan.user.override, "spend")} set
+                                earlier. Replaced by window split
+                              </p>
+                            )}
+                          </>
+                        ) : plan ? (
                           <>
                             <p className="text-ink-2">
                               {plan.user.allocation === null

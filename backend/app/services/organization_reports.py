@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from app.config import settings
 from app.services import extra_keys, litellm, litellm_snapshot, organization_client as upstream, organization_discovery as discovery
 from app.services import organization_bindings, organization_members as members, organization_messages as messages
-from app.services import organization_retirement as retirement, person_keys
+from app.services import organization_retirement as retirement, person_keys, window_runtime, window_views
 from app.services.organization_access import GLOBAL_SCOPE, OrganizationScope
 
 _usage_cache: dict[tuple, tuple[float, list[dict]]] = {}
@@ -74,7 +74,7 @@ def node_metadata(node, counts, scope: OrganizationScope = GLOBAL_SCOPE) -> dict
         "per_user": node.per_user,
         "duration": node.duration,
         "budget_source": node.budget_source,
-        "group_total": node.member.budget.groupTotal,
+        "group_total": window_runtime.open_budget(node) if window_runtime.on() else node.member.budget.groupTotal,
         "has_children": node.id in settings.organization_hierarchy.parent_ids,
         **scope.metadata(node),
     }
@@ -114,7 +114,7 @@ async def group_detail(node_id: str, scope: OrganizationScope = GLOBAL_SCOPE) ->
         if await retirement.missing(node.team_id):
             return {**result, "group_spend": NOT_CREATED["spend"]}
         result["sync_error"] = str(exc.detail) if scope.global_admin else "Could not read group status"
-    return result
+    return window_views.with_spend([result])[0]
 
 
 async def overview(scope: OrganizationScope = GLOBAL_SCOPE) -> dict:
@@ -172,12 +172,19 @@ async def overview(scope: OrganizationScope = GLOBAL_SCOPE) -> dict:
     return {
         "enabled": bool(tree.levels),
         "levels": scope.levels(),
-        "groups": groups,
+        "groups": window_views.with_spend(groups),
         "total_users": len(records),
         "issues": errors,
         "team_issues": organization_bindings.issues() if scope.global_admin else [],
         "blocked_extra_keys": extra_keys.blocked_people() if scope.global_admin else [],
     }
+
+
+def _budget_spend(user_id: str, keys: list[dict]) -> float:
+    """Spend in the current budget period, or in the open budget window."""
+    if window_runtime.on():
+        return window_runtime.personal_spend(user_id, person_keys.period_spend(keys))
+    return litellm.total_key_spend(keys)
 
 
 async def users(node_id: str | list[str] | None, page: int, size: int, scope: OrganizationScope = GLOBAL_SCOPE) -> dict:
@@ -214,7 +221,7 @@ async def users(node_id: str | list[str] | None, page: int, size: int, scope: Or
                 "per_user": node.per_user,
                 "duration": node.duration,
                 "blocked_extra_keys": [person_keys.label(key) for key in person_keys.blocked_extras(keys or [])] if scope.global_admin else [],
-                "budget_spend": litellm.total_key_spend(keys) if keys is not None else None,
+                "budget_spend": _budget_spend(identity["user_id"], keys) if keys is not None else None,
                 # Owners see the cause too, without teams outside their scope.
                 "sync_error": (messages.scoped(identity["sync_error"], scope) if identity.get("sync_error") else None)
                 or ("Could not read the user's key metadata" if keys is None else None),

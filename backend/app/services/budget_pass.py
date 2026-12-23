@@ -45,6 +45,12 @@ def mark_clean(verified: int) -> None:
     _clean = max(_clean, verified)
 
 
+def mark_unverified() -> None:
+    """Budgets changed everywhere: read everyone again and apply every decrease first."""
+    global _generation
+    _generation += 1
+
+
 def cross_group_pending() -> bool:
     return _clean < _generation
 

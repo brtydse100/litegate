@@ -28,7 +28,8 @@ need; add any other setting from this page when you need it.
 Every setting on this page goes under `config` in camelCase: `logo_url` becomes
 `config.logoUrl`. The exception is `oidc_require_team_mapping`, which is
 `config.ssoRequireTeamMapping`. `organizationHierarchy` and
-`organizationHierarchyFile` stay at the top level. A setting you leave out uses
+`organizationHierarchyFile` stay at the top level, as does
+[`budgetWindows`](#budget-windows-nightly). A setting you leave out uses
 the default listed here. Sync, analytics and key-rotation timing settings are in
 [governance and analytics](governance-and-analytics.md#configuration-parity).
 
@@ -250,6 +251,83 @@ See [YAML example](examples/organization-hierarchy.yaml) and
 [JSON hierarchy value](examples/organization-hierarchy.json). JSON is the value
 of `ORGANIZATION_HIERARCHY` or the contents of `organization_hierarchy_file`;
 it uses the existing hierarchy schema, not the removed standalone mapping schema.
+
+## Budget windows (nightly)
+
+One weekly schedule for every team in `organizationHierarchy`. Each window has
+its own budget, and spend starts at $0 when a window opens. Set it as the
+top-level Helm value `budgetWindows`, as the same block in `config.yaml`, or as
+JSON in `BUDGET_WINDOWS`. It is empty (off) by default.
+
+```yaml
+budgetWindows:
+  timezone: Europe/Berlin
+  windows:
+    morning:   {days: mon-fri, hours: "08:00-13:00", budget: 40}
+    afternoon: {days: mon-fri, hours: "13:00-18:00", budget: 40}
+    weekend:   {days: sat-sun, budget: 10}   # no hours = all day
+```
+
+- `timezone` is an IANA name such as `Europe/Berlin` or `UTC`.
+- `days` are weekdays, ranges or a comma-separated mix; without it, every day.
+  `hours` that end at or before their start end on the next day. Windows may not
+  overlap.
+- `budget` is each team's default in dollars. A window without one is unlimited.
+  Times that no window covers have no limit.
+
+A team can set its own amounts in `organizationHierarchy`. A window it does not
+name keeps the default:
+
+```yaml
+budget: {groupTotal: 200, windows: {morning: 15, weekend: unlimited}}
+```
+
+The default applies to teams that hold people. A team with sub-teams has a window
+budget only if it sets one, and it then covers everyone below it.
+
+### LiteLLM support
+
+Windows need a LiteLLM with scheduled team budgets
+([BerriAI/litellm#56337](https://github.com/BerriAI/litellm/pull/56337), not yet in
+a release). At startup LiteGate tests the feature itself, not the version: it
+creates a temporary team `litegate-window-probe-…`, reads it back and deletes it.
+Patched images therefore work.
+
+| LiteLLM | What applies |
+| --- | --- |
+| Supports windows | Windows replace `groupTotal`, `perUser` and `duration` |
+| Does not support them | LiteGate starts normally, logs a warning, ignores the windows and uses `groupTotal`, `perUser` and `duration`. The warning names teams that have no budget limit then |
+| Cannot be reached | LiteGate starts with the last known answer and tests again every minute |
+
+Keep `groupTotal` configured as the fallback. After upgrading LiteLLM, restart
+LiteGate so that it tests again.
+
+### How limits apply
+
+- LiteLLM stops each team at its window budget. LiteGate enforces parent teams'
+  windows and people's shares through key caps about once a minute, so spend can
+  go slightly over those. Run a single replica.
+- An amount changed in configuration applies at once. A changed schedule applies
+  when the open window ends.
+- LiteLLM teams outside `organizationHierarchy` are not touched, and
+  `budgetWindows` without a hierarchy only logs a warning.
+
+### Splitting a window among people
+
+Until someone saves a split, a team's people share its window budget without
+personal limits. Administrators and team owners split it on the Organization page,
+in percent or dollars, for every window or for one:
+
+- Someone without a share gets an equal one (the budget divided by the number of
+  people). **Reset to equal split** gives everyone that.
+- Shares may add up to more than 100%; the team still stops at its own budget.
+- Dollars are saved as a share of the window they were entered for. For every
+  window, that is the open window or the next one with a limit.
+- An unlimited window has no personal limits.
+- Owners cannot change the team's window budget or raise their own share.
+
+While windows are on, splits replace the amounts set per person. Those amounts are
+kept and apply again when windows are off.
 
 ## Key defaults
 

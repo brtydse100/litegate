@@ -42,6 +42,7 @@ from fastapi import HTTPException
 from app.config import settings
 from app.organization import MembershipConflict, OrganizationNode
 from app.services import budget_allocations as allocation, budget_store, database, litellm, organization_store, person_keys
+from app.services import window_runtime as windows, window_splits, window_usage
 
 # Latest verified current-period spend per user, in micro-dollars. A snapshot
 # copies it when built; shares never fall below that consumed spend.
@@ -96,6 +97,8 @@ def observe_spend(user_id: str, spend: float) -> None:
     _observed_at[user_id] = _observations
     # Rounded down: a cap at this floor must never exceed real spend, or an exhausted key reopens.
     _spent[user_id] = _units(spend) if math.isfinite(spend) and spend > 0 else 0
+    if windows.on():
+        window_usage.record(user_id, _spent[user_id], windows.occurrence_key())
 
 
 async def observe(user_id: str, keys: list[dict]) -> None:
@@ -149,7 +152,16 @@ async def observe_unplaced(user_id: str, keys: list[dict]) -> None:
 
 
 def spent() -> dict[str, int]:
+    """Everyone's observed spend in the current budget period, or in the open budget window."""
+    if windows.on():
+        return window_usage.floors(windows.occurrence_key())[0]
     return dict(_spent) if enforced() else {}
+
+
+def forget_snapshot() -> None:
+    global _snapshot
+    with _lock:
+        _snapshot = None
 
 
 def members() -> tuple[dict, dict]:
@@ -212,15 +224,33 @@ def warn_unused_limits() -> None:
 
 
 def budgeted_nodes(state: dict, memberships: dict) -> set[str]:
-    """Groups with a configured total or a member override."""
+    """Groups with a configured total or a member override, or with a budget in the open window."""
     tree = settings.organization_hierarchy
+    if windows.on():
+        return set(windows.envelopes(_open_window()))
     result = {node.id for node in tree.nodes.values() if node.member.budget.groupTotal is not None}
     result.update(group for user, group in memberships.items() if state["overrides"].get(user) is not None)
     return result
 
 
+def _open_window() -> str | None:
+    current = windows.occurrence()
+    return current.window if current else None
+
+
+def window_allocations(state: dict, memberships: dict, name: str | None, floors: dict) -> dict:
+    """Shares in one budget window; people have none until their team saves a split."""
+    envelopes, splits = windows.envelopes(name), state.get("splits", {})
+    amounts = window_splits.amounts(splits, envelopes, memberships, name)
+    return allocation.allocate(
+        settings.organization_hierarchy, envelopes, amounts, memberships, spent=floors, shared=envelopes.keys() - splits.keys()
+    )
+
+
 def allocations(state: dict, memberships: dict, *, floors: dict | None = None) -> dict:
     tree = settings.organization_hierarchy
+    if windows.on():
+        return window_allocations(state, memberships, _open_window(), spent() if floors is None else floors)
     envelopes = {
         node.id: allocation.units(node.member.budget.groupTotal) for node in tree.nodes.values() if node.member.budget.groupTotal is not None
     }
@@ -240,7 +270,10 @@ def refresh() -> dict:
     ticket = next(_tickets)
     state = budget_store.read()
     memberships, _ = members()
-    floors = spent()
+    floors, bases = spent(), {}
+    if windows.on():
+        window_usage.flush()
+        floors, bases = window_usage.floors(windows.occurrence_key())
     budgeted = budgeted_nodes(state, memberships)
     rows = allocations(state, memberships, floors=floors)
     active = participants()
@@ -248,24 +281,11 @@ def refresh() -> dict:
         current = _snapshot
         if current is not None and current["ticket"] > ticket:
             return current
-        if current is not None and (current["rows"], current["budgeted"], current["memberships"], current["participants"], current["floors"]) == (
-            rows,
-            budgeted,
-            memberships,
-            active,
-            floors,
-        ):
+        built = {"rows": rows, "budgeted": budgeted, "memberships": memberships, "participants": active, "floors": floors, "bases": bases}
+        if current is not None and all(current.get(name, {}) == value for name, value in built.items()):
             current["ticket"] = ticket
             return current
-        _snapshot = {
-            "ticket": ticket,
-            "state": state,
-            "memberships": memberships,
-            "participants": active,
-            "floors": floors,
-            "budgeted": budgeted,
-            "rows": rows,
-        }
+        _snapshot = {"ticket": ticket, "state": state, **built}
         return _snapshot
 
 
@@ -340,11 +360,14 @@ def allowance(node: OrganizationNode, user_id: str) -> OrganizationNode:
             raise HTTPException(409, "Organization membership changed during synchronization; retrying next pass")
     if value is None and node.per_user is not None:
         value = _units(node.per_user)
-    unspent = [rows[group]["unspent"] for group in path if rows[group]["unspent"] is not None]
+    # In a budget window LiteLLM itself stops the person's own team; key caps are for the teams above.
+    capping = path[1:] if windows.on() else path
+    unspent = [rows[group]["unspent"] for group in capping if rows[group]["unspent"] is not None]
     if unspent and value != 0:
         # Stop at the tightest budgeted group on the path; never below spend.
         stop = floor + min(unspent)
         value = max(floor, stop if value is None else min(value, stop))
     if value is None:
         return node
-    return replace(node, per_user=allocation.dollars(value))
+    # A key's total also holds the spend of earlier budget windows.
+    return replace(node, per_user=allocation.dollars(max(0, value + snapshot.get("bases", {}).get(user_id, 0))))

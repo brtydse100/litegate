@@ -131,8 +131,19 @@ function Stat({ value, label }: { value: ReactNode; label: string }) {
 export function BudgetCard({ keyInfo }: { keyInfo: KeyInfo }) {
   const summary = budgetSummary(keyInfo);
   const unlimited = summary.available && summary.budget == null;
-  const refill =
-    summary.budget != null && summary.periodLabel
+  const window = keyInfo.budget_window;
+  const until = window?.until
+    ? new Date(window.until).toLocaleString(undefined, {
+        weekday: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : null;
+  const refill = window
+    ? window.name
+      ? `${window.name} window${until ? `, until ${until}` : ""}`
+      : `No budget window is open${until ? `. The next one opens ${until}` : ""}`
+    : summary.budget != null && summary.periodLabel
       ? summary.resetAt && summary.daysUntilReset != null
         ? `Refills to ${formatUsd(summary.budget)} in ${summary.daysUntilReset} day${
             summary.daysUntilReset === 1 ? "" : "s"
@@ -146,11 +157,17 @@ export function BudgetCard({ keyInfo }: { keyInfo: KeyInfo }) {
     >
       {unlimited ? (
         <div className="flex flex-col items-center gap-1 py-6 text-center">
-          <span className="text-[13px] text-ink-4">spent so far</span>
+          <span className="text-[13px] text-ink-4">
+            {window?.name ? "spent this window" : "spent so far"}
+          </span>
           <span className="text-[38px] font-semibold tabular-nums tracking-[-0.02em] text-ink">
             {formatUsd(summary.spent)}
           </span>
-          <span className="text-[13px] text-ink-4">No budget limit</span>
+          <span className="text-[13px] text-ink-4">
+            {window?.team_budget != null
+              ? `No personal limit. Your team shares ${formatUsd(window.team_budget)}`
+              : "No budget limit"}
+          </span>
         </div>
       ) : (
         <BudgetRing summary={summary} />
@@ -161,32 +178,49 @@ export function BudgetCard({ keyInfo }: { keyInfo: KeyInfo }) {
           {refill}
         </p>
       )}
-      <div className="grid w-full max-w-[480px] grid-cols-3 text-center text-[13px] text-ink-4">
-        <Stat
-          value={summary.available ? formatUsd(summary.spent) : "Unavailable"}
-          label="spent"
-        />
-        <Stat
-          value={
-            summary.available && summary.perDay != null
-              ? `~${formatUsd(summary.perDay)}`
-              : "—"
-          }
-          label="per day"
-        />
-        <Stat
-          value={
-            !summary.available || summary.onTrack == null ? (
-              "—"
-            ) : summary.onTrack ? (
-              "On track"
-            ) : (
-              <span className="text-orange-ink">Over pace</span>
-            )
-          }
-          label="at this pace"
-        />
-      </div>
+      {window ? (
+        <div className="grid w-full max-w-[480px] grid-cols-2 text-center text-[13px] text-ink-4">
+          <Stat
+            value={summary.available ? formatUsd(summary.spent) : "Unavailable"}
+            label="spent"
+          />
+          <Stat
+            value={
+              window.team_budget == null
+                ? "Unlimited"
+                : formatUsd(window.team_budget)
+            }
+            label="team budget now"
+          />
+        </div>
+      ) : (
+        <div className="grid w-full max-w-[480px] grid-cols-3 text-center text-[13px] text-ink-4">
+          <Stat
+            value={summary.available ? formatUsd(summary.spent) : "Unavailable"}
+            label="spent"
+          />
+          <Stat
+            value={
+              summary.available && summary.perDay != null
+                ? `~${formatUsd(summary.perDay)}`
+                : "—"
+            }
+            label="per day"
+          />
+          <Stat
+            value={
+              !summary.available || summary.onTrack == null ? (
+                "—"
+              ) : summary.onTrack ? (
+                "On track"
+              ) : (
+                <span className="text-orange-ink">Over pace</span>
+              )
+            }
+            label="at this pace"
+          />
+        </div>
+      )}
     </section>
   );
 }

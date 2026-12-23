@@ -4,9 +4,10 @@ from pathlib import Path
 from typing import List, Optional
 from urllib.parse import urlparse
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
+from app.budget_windows import BudgetWindows
 from app.organization import OrganizationHierarchy
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent  # …/backend/
@@ -46,6 +47,8 @@ class YamlConfigSettingsSource(PydanticBaseSettingsSource):
             data["key_models"] = json.dumps(data["key_models"])
         if "organizationHierarchy" in data:
             data["organization_hierarchy"] = data.pop("organizationHierarchy")
+        if "budgetWindows" in data:
+            data["budget_windows"] = data.pop("budgetWindows")
         return data
 
 
@@ -108,6 +111,8 @@ class Settings(BaseSettings):
     sso_default_team_id: str = ""
     organization_hierarchy: OrganizationHierarchy = Field(default_factory=OrganizationHierarchy)
     organization_hierarchy_file: str = ""
+    # One schedule for every organization team; ignored when LiteLLM has no scheduled team budgets.
+    budget_windows: Optional[BudgetWindows] = None
     inherit_litellm_admin: bool = False
 
     jwt_secret: str
@@ -174,6 +179,20 @@ class Settings(BaseSettings):
             self.organization_hierarchy = OrganizationHierarchy.model_validate(value)
         except (OSError, ValueError) as exc:
             raise ValueError(f"Invalid organization_hierarchy_file {path}: {exc}") from exc
+        return self
+
+    @field_validator("budget_windows", mode="before")
+    @classmethod
+    def empty_budget_windows(cls, value):
+        return value or None
+
+    @model_validator(mode="after")
+    def validate_window_names(self):
+        if self.budget_windows is not None:
+            for node in self.organization_hierarchy.nodes.values():
+                unknown = sorted(node.member.budget.windows.keys() - self.budget_windows.windows.keys())
+                if unknown:
+                    raise ValueError(f"{'/'.join(node.path)} sets budgets for windows that budgetWindows does not define: {', '.join(unknown)}")
         return self
 
     @classmethod

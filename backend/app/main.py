@@ -13,6 +13,7 @@ from app.routers import api_v1, auth, keys, logs, organization, users
 from app.routers import people
 from app.routers import budgets
 from app.services import analytics, budget_enforcement, extra_keys, litellm, local_users, organization_bindings, organization_sync
+from app.services import window_runtime
 from app.version import VERSION
 
 
@@ -23,6 +24,7 @@ async def lifespan(_: FastAPI):
         organization_bindings.load()
         budget_enforcement.drop_portal_budgets()
         budget_enforcement.warn_unused_limits()
+    window_runtime.load()
     await litellm.start_client()
     organization_task = None
     analytics_task = None

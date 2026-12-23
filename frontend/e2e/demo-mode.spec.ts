@@ -413,3 +413,48 @@ test("the usage report ranks groups by tokens", async ({ page }) => {
   );
   await expect(tokens).toContainText("Top department");
 });
+
+test("budget windows: a team's split, its people and its owner's key", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await page.clock.setFixedTime(new Date("2027-01-04T09:30:00Z"));
+  await page.goto("./my-key?windows=on");
+  const budget = page.getByRole("region", { name: "Budget" });
+  await expect(budget.getByText(/^morning window, until /)).toBeVisible();
+  await expect(budget.getByText("of $15.00")).toBeVisible();
+
+  await page.getByRole("link", { name: "Organization", exact: true }).click();
+  const windows = page.getByRole("region", { name: "Budget windows" });
+  await expect(
+    windows.getByText("morning is open until Mon 13:00 (UTC)."),
+  ).toBeVisible();
+  // Closed on every visit.
+  await expect(windows.getByRole("spinbutton")).toHaveCount(0);
+  await page
+    .getByRole("button", {
+      name: "Expand Engineering → Infrastructure",
+      exact: true,
+    })
+    .click();
+  await page
+    .getByRole("list", { name: "Organization groups" })
+    .getByRole("button", { name: /^Platform,/ })
+    .click();
+  await expect(windows).toHaveCount(1);
+  const lee = windows.getByLabel("Share for lee@example.com");
+  await lee.fill("20");
+  await windows.getByRole("button", { name: "$", exact: true }).click();
+  await expect(lee).toHaveValue("6");
+  await windows.getByRole("button", { name: "Save split" }).click();
+  await expect(
+    page.getByRole("row", { name: /lee@example.com/ }),
+  ).toContainText("Window split: $6");
+  await windows.getByRole("button", { name: "Reset to equal split" }).click();
+  await expect(lee).toHaveValue("");
+  await expect(windows.getByText("$10 in morning")).toHaveCount(3);
+  expect(errors).toEqual([]);
+});

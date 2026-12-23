@@ -13,7 +13,7 @@ from app.organization import MembershipConflict, OrganizationNode
 from app.services import audit, budget_enforcement, key_cleanup, key_spend, litellm, organization_key_policy as key_policy
 from app.services import budget_key_guards, budget_pass, extra_keys, key_rotation_freeze
 from app.services import organization_client as upstream, organization_messages as messages, organization_store as store
-from app.services import organization_teams
+from app.services import organization_teams, window_runtime
 from app.services import organization_discovery as discovery  # noqa: F401 - used by organization_reconcile and tests
 
 _logger = logging.getLogger(__name__)
@@ -307,6 +307,7 @@ async def reconcile() -> None:
 
 async def reconciliation_attempt() -> bool:
     try:
+        await window_runtime.check()
         await reconcile()
         from app.services import organization_retirement
 
@@ -342,15 +343,20 @@ async def run_reconciliation(*, first: bool = False) -> None:
         failed = await reconciliation_attempt() is False
         extra_keys.start_people_pass()
     while True:
-        await asyncio.sleep(MIN_PASS_SPACING)
-        interval = settings.organization_sync_interval_seconds
+        edge = window_runtime.seconds_to_edge()
+        spacing = min(MIN_PASS_SPACING, edge)
+        await asyncio.sleep(spacing)
+        # Budget windows need everyone's spend about once a minute.
+        interval = MIN_PASS_SPACING if window_runtime.on() else settings.organization_sync_interval_seconds
         # Until a pass verifies budget state, every sign-in reads the whole installation.
         unverified = bool(settings.organization_hierarchy.levels) and budget_pass.cross_group_pending()
         if failed or unverified:
             wait, retry = retry, min(retry * 2, interval)
         else:
             wait, retry = interval, MIN_PASS_SPACING
-        remaining = max(0, wait - MIN_PASS_SPACING)
+        if window_runtime.pending():
+            wait = MIN_PASS_SPACING
+        remaining = max(0, min(wait, edge) - spacing)
         try:
             await asyncio.wait_for(_wake.wait(), timeout=remaining)
         except TimeoutError:
