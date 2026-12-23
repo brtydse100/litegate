@@ -1,41 +1,13 @@
-# Complete reference and chart defaults. Copy this file to your own values.yaml,
-# then remove optional settings you do not need to override. Every SSO and admin
-# setting can be deleted when unused, here or in your copy.
-# Pass your copy with --values; Helm fills omitted settings from this file.
-# Keep this bundled file intact so the chart retains its defaults.
-# Empty strings and false are explicit overrides; omit a key to use its default.
-# Replace credential placeholders and choose a login method before deploying.
-
-# Optional overrides for the application name and full Kubernetes resource name.
-nameOverride: ""
-fullnameOverride: ""
-
-# LiteGate uses SQLite and process-local operation limits, so one replica is required.
-replicaCount: 1
-
-podSecurityContext:
-  fsGroup: 10001
-  fsGroupChangePolicy: OnRootMismatch
-
-securityContext:
-  allowPrivilegeEscalation: false
-  capabilities:
-    drop:
-      - ALL
-  runAsNonRoot: true
-  runAsUser: 10001
-  runAsGroup: 10001
-  seccompProfile:
-    type: RuntimeDefault
+# The settings most installations need. Every other setting still works when you
+# add it: see docs/configuration.md. Pass your own file with --values; anything
+# you leave out keeps its default.
 
 image:
   repository: ghcr.io/brtydse100/litegate
   tag: "3.2.1"  # Pin a specific tag in production.
   pullPolicy: IfNotPresent
 
-service:
-  type: ClusterIP
-  port: 80
+service: {type: ClusterIP, port: 80}
 
 ingress:
   enabled: false
@@ -43,203 +15,44 @@ ingress:
   annotations: {}
   hosts:
     - host: litegate.example.com
-      paths:
-        - path: /
-          pathType: Prefix
+      paths: [{path: /, pathType: Prefix}]
   tls: []
-
-# Optional organization structure. See docs/organization.md for a complete example.
-# People belong only on teams without sub-teams, each with a real LiteLLM team, and
-# owners: grants Organization access. groupTotal is shared by the group's
-# signed-in members as enforced key caps. perUser is the per-key allowance of
-# people without their own amount or share, only in the group that sets it.
-# Team budgets and per-user limits are set only here; the portal cannot change
-# them. Labels are chosen by you.
-# Recommended: write the hierarchy here as YAML. A team may list SSO groups and
-# user IDs together, and owners: names its team admins:
-# organizationHierarchy:
-#   levels:
-#     - name: Department
-#       groups:
-#         - members:
-#             - name: Engineering
-#               litellmTeamId: team-engineering
-#     - name: Team
-#       groups:
-#         - parent: Engineering
-#           members:
-#             - name: Platform
-#               ssoGroups: ["platform-users"]
-#               userIds: ["alice@example.com", "bob@example.com"]
-#               owners: ["alice@example.com"]
-organizationHierarchy:
-  levels: []
-
-# Only for a hierarchy that another tool generates: the same structure as JSON,
-# read from a ConfigMap you create yourself. It can do nothing the YAML above
-# cannot. Use one or the other; setting both is refused.
-organizationHierarchyFile: {}
-# organizationHierarchyFile:
-#   configMap: litegate-hierarchy
-#   key: organization.json
-#   mountPath: /etc/litegate/organization.json
-
-config:
-  # -- Required credentials ---------------------------------------------------
-  litellmMasterKey: "sk-your-litellm-master-key"
-  jwtSecret: "change-me-min-32-chars-random-string"
-  # Verification-only prior secrets for zero-downtime session-secret rotation.
-  jwtPreviousSecrets: ""
-
-  # -- LiteLLM connection -----------------------------------------------------
-  # Backend URL reachable from inside the LiteGate pod.
-  litellmUrl: "http://litellm:4000"
-  # Manual opt-in for per-model key budgets; requires a LiteLLM Enterprise license.
-  litellmEnterpriseEnabled: false
-  # Full browser-facing "Open LiteLLM Hub" URL; used as-is, blank hides it.
-  # Example: "https://litellm.example.com/ui/model_hub"
-  litellmUiUrl: ""
-
-  # Verify certificates for outgoing LiteLLM and SSO HTTPS connections.
-  # False skips certificate verification; prefer customCA for private CAs.
-  sslVerify: true
-
-  # -- Portal URL and appearance ---------------------------------------------
-  rootUrl: "http://litegate.example.com"
-  # Shared logo for the login page and portal; use HTTPS or a served image path.
-  logoUrl: ""
-  # Plain text below the login title. Blank keeps the default sign-in text.
-  loginText: ""
-  # Plain text beneath the My key actions. Blank hides the message.
-  myKeyText: ""
-  # Your own key usage guide; adds "Setup guide" to My key. Blank hides it.
-  setupGuideUrl: ""
-  supportTicketUrl: ""
-
-  # -- SSO: simple discovery mode --------------------------------------------
-  # Leave oidcIssuerUrl blank when using generic SSO or disabling SSO.
-  oidcIssuerUrl: ""
-  oidcClientId: ""
-  oidcClientSecret: ""
-  oidcRedirectUri: ""
-  oidcScopes: "openid email profile"
-
-  # -- SSO: advanced manual mode ---------------------------------------------
-  # Leave blank for discovery. Otherwise, all three endpoints are required.
-  oidcAuthorizationEndpoint: ""
-  oidcTokenEndpoint: ""
-  oidcJwksUri: ""
-
-  # -- SSO: generic OAuth with UserInfo (alternative to OIDC) ------------------
-  # Set the client credentials and all three endpoints together.
-  genericClientId: ""
-  genericClientSecret: ""
-  genericAuthorizationEndpoint: ""
-  genericTokenEndpoint: ""
-  genericUserinfoEndpoint: ""
-  # Blank uses rootUrl + /api/auth/callback.
-  genericRedirectUri: ""
-  genericScope: "openid profile email"
-  genericUserIdAttribute: "sub"
-  genericUserEmailAttribute: "email"
-  genericClientUsePkce: false
-  # False uses HTTP Basic client authentication at the token endpoint.
-  genericIncludeClientId: true
-  # Reject a provided email when UserInfo explicitly reports email_verified: false.
-  # False allows that email; missing email/verification claims remain accepted.
-  genericRequireVerifiedEmail: true
-
-  # -- SSO roles and LiteLLM teams -------------------------------------------
-  # Group claim supports dotted paths such as realm_access.roles.
-  oidcGroupsClaim: "groups"
-  # Map SSO groups to existing LiteLLM team IDs. Every match is added at login.
-  oidcGroupTeamMapping: {}
-  # oidcGroupTeamMapping:
-  #   Engineering: "team-engineering"
-  #   AI-Platform:
-  #     - "team-platform"
-  #     - "team-shared-services"
-
-  # True requires an SSO group or organization email mapping match, or a
-  # default team (ssoDefaultTeamId).
-  ssoRequireTeamMapping: false
-  # Deprecated compatibility option; prefer ssoRequireTeamMapping.
-  # If either option is true, team mapping remains required.
-  # oidcRequireTeamMapping: false
-  # Existing team added to every SSO user in addition to group-mapped teams.
-  # An SSO/email-mapped team is primary; otherwise this team is primary.
-  ssoDefaultTeamId: ""
-
-  # LiteGate admin access is separate from LiteLLM team membership.
-  adminEmails: ""
-  # SSO groups whose members are LiteGate administrators, comma-separated.
-  # Earlier versions called this adminGroups; that name still works.
-  ssoAdminGroups: ""
-  # Inherit only LiteLLM's full proxy_admin role, never scoped/read-only roles.
-  inheritLitellmAdmin: false
-
-  # -- Local authentication ---------------------------------------------------
-  # Bootstrap administrator. Leave both blank to disable this login.
-  localAuthUsername: "admin"
-  localAuthPassword: "changeme"
-  localUsersEnabled: true
-
-  # -- Management API ---------------------------------------------------------
-  # Optional administrator credential for /api/v1; blank disables this credential.
-  managementApiKey: ""
-
-  # -- Local database and audit history --------------------------------------
-  localUsersDbPath: "/app/backend/data/litegate.db"
-  auditRetentionDays: 90
-  auditCleanupBatchSize: 1000
-
-  # -- Generated-key defaults ------------------------------------------------
-  # Store full keys in SQLite so owners and administrators can reveal them.
-  saveApiKeysInDb: false
-  # Seconds between full organization sweeps (60-86400); budget edits wake it sooner.
-  organizationSyncIntervalSeconds: 900
-  analyticsEnabled: true
-  analyticsRetentionDays: 90
-  analyticsBatchConcurrency: 5
-  # Seconds an enforced key is paused during regeneration so LiteLLM records
-  # its spend; keep above LiteLLM's proxy_batch_write_at (default 10).
-  keyRotationSettleSeconds: 12
-  # Uncomment only the limits LiteGate should apply.
-  # keyMaxBudget: "10.0"
-  # keyBudgetDuration: "30d"
-  # keyModels: '["gpt-4","gpt-3.5-turbo"]'
-  # keyDuration: "90d"
-  # keyTpmLimit: "100000"
-  # keyRpmLimit: "1000"
-  # Positive integer; omit to keep LiteLLM's concurrency default.
-  # keyMaxParallelRequests: "10"
-  # Fallback for local users or SSO users without a mapped/default team.
-  # keyTeamId: "team-default"
-
-resources: {}
 
 persistence:
   enabled: true
   existingClaim: ""
-  accessMode: ReadWriteOnce
   size: 1Gi
 
-# Mount a complete CA bundle from exactly one existing ConfigMap or Secret.
-# mountPath is the destination inside the pod, not a local certificate file.
-# A nonempty customCA requires configMap or secret; key/mountPath alone fail.
-customCA: {}
-# Example (replace customCA: {} above; choose only one source):
-# customCA:
-#   configMap: corporate-ca  # Or secret: corporate-ca
-#   key: ca-bundle.crt
-#   mountPath: /etc/ssl/certs/litegate-custom-ca.pem
+podSecurityContext: {fsGroup: 10001, fsGroupChangePolicy: OnRootMismatch}
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities: {drop: [ALL]}
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  seccompProfile: {type: RuntimeDefault}
 
-extraVolumeMounts: []
-extraVolumes: []
+config:
+  # Required: replace all four.
+  litellmUrl: "http://litellm:4000"
+  litellmMasterKey: "sk-your-litellm-master-key"
+  jwtSecret: "change-me-min-32-chars-random-string"
+  rootUrl: "http://litegate.example.com"
 
-# Arbitrary Kubernetes resources rendered with tpl, including OpenShift Routes.
-extraObjects: []
+  # Single sign-on; a blank issuer turns it off.
+  oidcIssuerUrl: ""
+  oidcClientId: ""
+  oidcClientSecret: ""
+  oidcRedirectUri: ""  # <rootUrl>/api/auth/callback
 
-nodeSelector: {}
-tolerations: []
-affinity: {}
+  # LiteGate administrators, comma-separated.
+  adminEmails: ""
+  ssoAdminGroups: ""
+
+  # First administrator; blank both to turn this login off.
+  localAuthUsername: "admin"
+  localAuthPassword: "changeme"
+
+# Teams, people, owners and budgets; example in docs/organization.md.
+organizationHierarchy:
+  levels: []

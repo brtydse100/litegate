@@ -57,15 +57,27 @@ def render(*args, chart=ROOT / "deploy/helm/litegate"):
 
 
 class FeatureConfiguration(unittest.TestCase):
-    def test_defaults_and_docker_yaml_have_matching_typed_values(self):
+    def test_unlisted_settings_are_left_to_the_backend_defaults(self):
         docs = render()
         env = next(doc["data"] for doc in docs if doc["kind"] == "ConfigMap")
         docker = yaml.safe_load(
             (ROOT / "deploy/docker-compose/config.yaml").read_text()
         )
+        backend = (ROOT / "backend/app/config.py").read_text(encoding="utf-8")
         for name, variable, default in FIELDS.values():
-            self.assertEqual(docker[name], default)
-            self.assertEqual(json.loads(env[variable]), default)
+            self.assertNotIn(name, docker)
+            self.assertNotIn(variable, env)
+            self.assertRegex(
+                backend, rf"(?m)^    {name}: \w+ = (Field\(default=)?{default}\b"
+            )
+
+    def test_null_settings_are_left_out_instead_of_sent_empty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            values = Path(directory) / "values.json"
+            values.write_text(json.dumps({"config": {"rootUrl": None}}))
+            docs = render("-f", str(values))
+        env = next(doc["data"] for doc in docs if doc["kind"] == "ConfigMap")
+        self.assertNotIn("ROOT_URL", env)
 
     def test_explicit_mappings_and_limits_survive_helm_rendering(self):
         config = {

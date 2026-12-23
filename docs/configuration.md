@@ -20,6 +20,29 @@ becomes `MANAGEMENT_API_KEY`.
 
 Start from [`deploy/docker-compose/config.yaml`](../deploy/docker-compose/config.yaml)
 for Docker Compose or [`.env.example`](../.env.example) for local development.
+The bundled Docker and Helm files list only the settings most installations
+need; add any other setting from this page when you need it.
+
+## Helm values
+
+Every setting on this page goes under `config` in camelCase: `logo_url` becomes
+`config.logoUrl`. The exception is `oidc_require_team_mapping`, which is
+`config.ssoRequireTeamMapping`. `organizationHierarchy` and
+`organizationHierarchyFile` stay at the top level. A setting you leave out uses
+the default listed here. Sync, analytics and key-rotation timing settings are in
+[governance and analytics](governance-and-analytics.md#configuration-parity).
+
+The chart also accepts these top-level values, which its `values.yaml` does not list:
+
+| Value | Default | Purpose |
+| --- | --- | --- |
+| `nameOverride`, `fullnameOverride` | empty | Kubernetes resource names |
+| `resources`, `nodeSelector`, `tolerations`, `affinity` | empty | Pod resources and scheduling |
+| `extraVolumes`, `extraVolumeMounts` | empty | Additional pod volumes |
+| `extraObjects` | empty | Additional Kubernetes resources, such as an OpenShift Route |
+| `customCA` | empty | [CA bundle](../DEPLOYMENT.md#custom-cas-and-additional-resources) from a ConfigMap or Secret |
+| `organizationHierarchyFile` | empty | [Hierarchy JSON](organization.md#json-file-input) from a ConfigMap |
+| `persistence.accessMode` | `ReadWriteOnce` | Access mode of the created volume claim |
 
 ## Core and authentication settings
 

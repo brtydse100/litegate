@@ -1,134 +1,28 @@
-# LiteGate - local configuration
-# Edit this file then run: docker compose up --build
-# Environment variables always take precedence over values here.
+# The settings most installations need; docs/configuration.md lists the rest.
+# Environment variables take precedence over this file.
 
 # Required
+litellm_url: "http://host.docker.internal:4000"
 litellm_master_key: "sk-your-litellm-master-key"
 jwt_secret: "change-me-min-32-chars-random-string"
-# Verification-only secrets retained temporarily during a session-key rotation.
-jwt_previous_secrets: ""
+root_url: "http://localhost"
+# "Open LiteLLM Hub" button; blank hides it.
+litellm_ui_url: "http://localhost:4000/ui/model_hub"
 
-# LiteLLM location
-litellm_url: "http://host.docker.internal:4000"
-# Manual opt-in for per-model key budgets; requires a LiteLLM Enterprise license.
-litellm_enterprise_enabled: false
-# Verify outgoing LiteLLM and SSO HTTPS certificates; prefer a trusted CA bundle.
-ssl_verify: true
-
-# SSO (OIDC) - leave blank to disable
+# Single sign-on; a blank issuer turns it off.
 oidc_issuer_url: ""
 oidc_client_id: ""
 oidc_client_secret: ""
 oidc_redirect_uri: "http://localhost/api/auth/callback"
-# Add provider-specific scopes when needed, for example: "openid email profile groups"
-oidc_scopes: "openid email profile"
-# Optional manual mode. Set all three endpoints or leave all three blank.
-oidc_authorization_endpoint: ""
-oidc_token_endpoint: ""
-oidc_jwks_uri: ""
 
-# Alternative: generic OAuth SSO with UserInfo. Leave OIDC settings blank.
-# Set client credentials and all three endpoints together to enable this mode.
-generic_client_id: ""
-generic_client_secret: ""
-generic_authorization_endpoint: ""
-generic_token_endpoint: ""
-generic_userinfo_endpoint: ""
-# Blank uses root_url + /api/auth/callback.
-generic_redirect_uri: ""
-generic_scope: "openid profile email"
-generic_user_id_attribute: "sub"
-generic_user_email_attribute: "email"
-generic_client_use_pkce: false
-# False uses HTTP Basic client authentication instead of credentials in the body.
-generic_include_client_id: true
-# Reject email_verified: false; false permits explicitly unverified email.
-generic_require_verified_email: true
-# ID-token claim containing group names; dot notation supports nested claims.
-oidc_groups_claim: "groups"
-# Add matched SSO users to existing LiteLLM teams. A group may map to one team
-# ID or a list. The first matched team is used for newly created/regenerated keys.
-oidc_group_team_mapping: {}
-# Example:
-# oidc_group_team_mapping:
-#   Engineering: "team-engineering"
-#   AI-Platform:
-#     - "team-platform"
-#     - "team-shared-services"
-# Deny SSO login without an SSO-group or organization-email mapping match.
-oidc_require_team_mapping: false
-# Existing team added to every SSO user in addition to mapped teams.
-sso_default_team_id: ""
-# Inherit only the matching LiteLLM proxy_admin role.
-inherit_litellm_admin: false
+# LiteGate administrators, comma-separated.
+admin_emails: ""
+sso_admin_groups: ""
 
-# Local admin login - remove in production
+# First administrator; blank both to turn this login off.
 local_auth_username: "admin"
 local_auth_password: "changeme"
 
-# Admin-created local accounts and their administration page
-# (accounts are stored in /app/backend/data/litegate.db)
-local_users_enabled: true
-# Retain audit history for this many days; expired rows are pruned in bounded batches on audit writes.
-audit_retention_days: 90
-audit_cleanup_batch_size: 1000
-
-# Comma-separated SSO email addresses that receive LiteGate admin access
-admin_emails: ""
-# Comma-separated SSO group names that receive admin access
-sso_admin_groups: ""
-
-# Optional admin credential for /api/v1 automation (send as X-API-Key)
-# management_api_key: "generate-a-long-random-secret"
-
-# Root URL of the portal (used for SSO redirect after login)
-root_url: "http://localhost"
-
-# Logo shared by the login page and portal.
-# Use an HTTPS image URL or a path served by nginx (e.g. /logo.svg).
-# To bundle a local file: place it in frontend/public/ and rebuild the image.
-logo_url: ""
-# Plain text below the login title. Blank keeps the default sign-in text.
-# Multiline text is supported with YAML's | block syntax; HTML is not rendered.
-login_text: ""
-# Independent plain text beneath the My key actions, before and after creation.
-# Blank hides the message; multiline YAML is supported and HTML is not rendered.
-my_key_text: ""
-# Your own guide for using a LiteGate key; adds "Setup guide" to the My key top
-# bar. Used exactly as configured; blank hides the link.
-setup_guide_url: ""
-
-# Full browser-facing destination for the "Open LiteLLM Hub" button.
-# Used exactly as configured; blank hides the button.
-litellm_ui_url: "http://localhost:4000/ui/model_hub"
-
-# Key defaults (applied to every generated key)
-# Store full keys in SQLite so owners and administrators can reveal them.
-save_api_keys_in_db: false
-# Seconds between full organization sweeps; budget edits wake it sooner.
-organization_sync_interval_seconds: 900
-analytics_enabled: true
-analytics_retention_days: 90
-analytics_batch_concurrency: 5
-# Seconds an enforced key is paused during regeneration so LiteLLM records its spend.
-key_rotation_settle_seconds: 12
-# key_max_budget: 10.0
-# key_budget_duration: "30d"
-# key_models:
-#   - gpt-4
-#   - gpt-3.5-turbo
-# key_duration: "90d"
-# key_tpm_limit: 100000
-# key_rpm_limit: 1000
-# key_max_parallel_requests: 10
-# Fallback for local or unmapped users; an SSO-mapped primary team takes precedence.
-# key_team_id: "team-default"
-
-# URL for the Open Support Ticket button (leave blank to hide)
-support_ticket_url: ""
-# Optional organization hierarchy; see docs/organization.md for examples.
+# Teams, people, owners and budgets; example in docs/organization.md.
 organizationHierarchy:
   levels: []
-
-# Optional alternative to nonempty inline levels: mount a UTF-8 JSON hierarchy.
-# organization_hierarchy_file: /app/backend/organization.json

@@ -253,11 +253,12 @@ docker push your-registry.io/litegate:2.6.1
 
 ### Step 2 — Install
 
-The bundled [`values.yaml`](deploy/helm/litegate/values.yaml) is the complete
-reference and contains the chart defaults. Copy it to your own `values.yaml`
-outside the chart directory, replace the deployment-specific values, and delete
-any optional settings you do not need to override. Keep the bundled file intact.
-Helm merges your file with the chart defaults, including nested settings.
+The bundled [`values.yaml`](deploy/helm/litegate/values.yaml) lists only the
+settings most installations need. Every setting in the
+[configuration reference](docs/configuration.md#helm-values) works in your own
+file too. Keep the bundled file intact, and put only what you change in your own
+`values.yaml` outside the chart directory. Helm merges the two, including nested
+settings.
 
 For example, this small file uses mock credentials and local administrator login:
 
@@ -370,15 +371,13 @@ LiteGate local admin account. Set `inheritLitellmAdmin: true` to additionally
 promote a matching full LiteLLM `proxy_admin`; read-only, organization, and team
 administrator roles are deliberately not promoted.
 
-Every SSO and administrator setting can be deleted from your values, or from the
-chart's own `values.yaml`, when you do not use it.
+Every SSO and administrator setting can be left out when you do not use it.
 
 `ssoAdminGroups` was called `adminGroups` up to 3.0. The earlier name still works;
 using both with different groups is refused.
 
 For upgrade compatibility, the chart still accepts the deprecated
-`config.oidcRequireTeamMapping` field, shown as a commented option in the
-reference values file. The optional `config.managementApiKey` field supplies
+`config.oidcRequireTeamMapping` field. The optional `config.managementApiKey` field supplies
 an administrator credential for `/api/v1` and defaults to empty. If either the
 old or new team-mapping field is `true`, mapping remains required so conflicting upgrade
 values cannot weaken login restrictions. Migrate to
@@ -598,7 +597,7 @@ key_tpm_limit: 100000         # tokens per minute
 key_rpm_limit: 1000           # requests per minute
 ```
 
-Leave any line commented out to use LiteLLM's defaults.
+Leave a setting out to use LiteLLM's default.
 
 When a user regenerates a key, LiteGate transfers the old key's accumulated
 spend to the replacement. The configured per-key budget therefore cannot be
