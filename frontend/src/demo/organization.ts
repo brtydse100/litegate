@@ -1,4 +1,3 @@
-import { demoHasSplit } from "./windowSplit";
 import type {
   OrganizationGroup,
   OrganizationChildren,
@@ -18,9 +17,9 @@ const groups: OrganizationGroup[] = [
     path: ["Engineering"],
     parent_id: null,
     team_id: "demo-engineering",
-    per_user: 50,
+    per_user: null,
     duration: "30d",
-    budget_source: "engineering",
+    budget_source: null,
     group_total: 1000,
     group_spend: 92.13,
     members: 3,
@@ -33,9 +32,9 @@ const groups: OrganizationGroup[] = [
     path: ["Marketing"],
     parent_id: null,
     team_id: "demo-marketing",
-    per_user: 50,
+    per_user: null,
     duration: "30d",
-    budget_source: "marketing",
+    budget_source: null,
     group_total: 500,
     group_spend: 31.09,
     members: 1,
@@ -48,10 +47,10 @@ const groups: OrganizationGroup[] = [
     path: ["Engineering", "Infrastructure"],
     parent_id: "engineering",
     team_id: "demo-engineering",
-    per_user: 50,
+    per_user: null,
     duration: "30d",
-    budget_source: "engineering",
-    group_total: 1000,
+    budget_source: null,
+    group_total: 400,
     group_spend: 92.13,
     members: 2,
     sync_error: null,
@@ -63,10 +62,10 @@ const groups: OrganizationGroup[] = [
     path: ["Engineering", "Applications"],
     parent_id: "engineering",
     team_id: "demo-engineering",
-    per_user: 50,
+    per_user: null,
     duration: "30d",
-    budget_source: "engineering",
-    group_total: 1000,
+    budget_source: null,
+    group_total: 300,
     group_spend: 92.13,
     members: 1,
     sync_error: null,
@@ -78,10 +77,10 @@ const groups: OrganizationGroup[] = [
     path: ["Marketing", "Digital"],
     parent_id: "marketing",
     team_id: "demo-marketing",
-    per_user: 50,
+    per_user: null,
     duration: "30d",
-    budget_source: "marketing",
-    group_total: 500,
+    budget_source: null,
+    group_total: 200,
     group_spend: 31.09,
     members: 1,
     sync_error: null,
@@ -96,7 +95,7 @@ const groups: OrganizationGroup[] = [
     per_user: 100,
     duration: "30d",
     budget_source: "platform",
-    group_total: 1000,
+    group_total: 250,
     group_spend: 92.13,
     members: 1,
     sync_error: null,
@@ -108,10 +107,10 @@ const groups: OrganizationGroup[] = [
     path: ["Engineering", "Infrastructure", "Cloud"],
     parent_id: "infrastructure",
     team_id: "demo-engineering",
-    per_user: 50,
+    per_user: null,
     duration: "30d",
-    budget_source: "engineering",
-    group_total: 1000,
+    budget_source: null,
+    group_total: 120,
     group_spend: 92.13,
     members: 1,
     sync_error: null,
@@ -123,10 +122,10 @@ const groups: OrganizationGroup[] = [
     path: ["Engineering", "Applications", "Backend"],
     parent_id: "applications",
     team_id: "demo-engineering",
-    per_user: 50,
+    per_user: null,
     duration: "30d",
-    budget_source: "engineering",
-    group_total: 1000,
+    budget_source: null,
+    group_total: 200,
     group_spend: 92.13,
     members: 1,
     sync_error: null,
@@ -138,10 +137,10 @@ const groups: OrganizationGroup[] = [
     path: ["Marketing", "Digital", "Social Media"],
     parent_id: "digital",
     team_id: "demo-marketing",
-    per_user: 50,
+    per_user: null,
     duration: "30d",
-    budget_source: "marketing",
-    group_total: 500,
+    budget_source: null,
+    group_total: 150,
     group_spend: 31.09,
     members: 1,
     sync_error: null,
@@ -179,12 +178,17 @@ const members = [
     email: "maya@example.com",
     node: "backend",
     budget_spend: 43.78,
+    // Synthetic example of keys made in LiteLLM before LiteGate.
+    blocked_extra_keys: ["maya-notebook"],
   },
   {
     user_id: "sam",
     email: "sam@example.com",
     node: "social",
     budget_spend: 31.09,
+    // Synthetic example of a key move that needs an administrator.
+    sync_error:
+      'Your key could not move to Marketing / Digital / Social Media: its current LiteLLM team "Campaigns" (demo-campaigns) is not managed by LiteGate and sets models, rpm_limit, which would stop applying after the move. An administrator should remove these settings from team "Campaigns" (demo-campaigns) in LiteLLM; the move then finishes on the next synchronization',
   },
 ];
 
@@ -199,7 +203,6 @@ export function organizationOverview(): OrganizationOverview {
     groups: groups.map((group) => ({
       ...group,
       team_id: `demo-${group.id}`,
-      group_total: group.parent_id ? null : group.group_total,
       // Everyone in the group and its sub-groups.
       members: selectedMembers(group.id).length,
       group_spend: selectedMembers(group.id).reduce(
@@ -209,6 +212,19 @@ export function organizationOverview(): OrganizationOverview {
     })),
     total_users: members.length,
     issues: [],
+    // Synthetic example of an old team LiteGate cannot delete by itself.
+    team_issues: [
+      {
+        team_id: "litegate-engineering-legacy-tools",
+        name: "Legacy Tools",
+        error:
+          'This LiteLLM team is no longer in organizationHierarchy, but it still has people ("build-bot"). Add them to organizationHierarchy, or remove them from the team in LiteLLM. First move or delete their keys in this team: LiteLLM deletes a removed member\'s keys there. LiteGate deletes the team once it is empty',
+      },
+    ],
+    blocked_extra_keys: members.flatMap(
+      ({ user_id, blocked_extra_keys: keys }) =>
+        keys ? [{ user_id, keys }] : [],
+    ),
   };
 }
 
@@ -227,7 +243,7 @@ export function organizationKeyPolicy(userId: string) {
 
 export function organizationTeams(): TeamInfo[] {
   return organizationOverview().groups.map((group) => ({
-    team_id: group.team_id,
+    team_id: `demo-${group.id}`,
     team_alias: group.path.join(" / "),
     max_budget: null,
     budget_duration: group.duration,
@@ -237,14 +253,11 @@ export function organizationTeams(): TeamInfo[] {
     models: [],
     blocked: false,
     organization_managed: true,
-    // A team's roster is its direct members, as in LiteLLM.
-    members_with_roles: members
-      .filter((member) => member.node === group.id)
-      .map((member) => ({
-        user_id: member.user_id,
-        user_email: member.email,
-        role: "user",
-      })),
+    members_with_roles: selectedMembers(group.id).map((member) => ({
+      user_id: member.user_id,
+      user_email: member.email,
+      role: "user",
+    })),
     mapped_groups: [],
     default_key_team: false,
   }));
@@ -283,9 +296,8 @@ export function organizationUsers(
         ...member,
         path: group.path,
         per_user: group.per_user,
-        window_split: demoHasSplit(`demo-${group.id}`),
         duration: group.duration,
-        sync_error: null,
+        sync_error: member.sync_error ?? null,
       };
     }),
     page,

@@ -36,7 +36,6 @@ from app.services import (
     organization_sync,
     policy_schemas,
     policy_team_update,
-    team_budget_windows,
 )
 from app.routers.api_v1_policy_schemas import router as policy_schemas_router
 from app.routers.team_policy_context import decorate_team as _decorate_team, team_config_references as _team_config_references
@@ -209,8 +208,8 @@ async def bulk_update_keys(
     async def update_one(key: str) -> dict:
         async with semaphore:
             try:
-                await organization_sync.guard_key(key, changes, use_key_budget_only=payload.use_key_budget_only)
-                await key_budgets.update_key(key, changes, use_key_budget_only=payload.use_key_budget_only)
+                await organization_sync.guard_key(key, changes)
+                await key_budgets.update_key(key, changes)
                 return {"key": key, "updated": True}
             except HTTPException as exc:
                 return {"key": key, "updated": False, "error": str(exc.detail)}
@@ -218,6 +217,8 @@ async def bulk_update_keys(
                 return {"key": key, "updated": False, "error": "Unexpected update failure"}
 
     results = await asyncio.gather(*(update_one(key) for key in payload.keys))
+    if "blocked" in changes:
+        organization_sync.request_reconciliation()  # One working key per person applies within about a minute.
     updated = sum(1 for result in results if result["updated"])
     failed = len(results) - updated
     await _record_audit(
@@ -228,7 +229,6 @@ async def bulk_update_keys(
         details={
             "keys": payload.keys,
             "setting_fields": sorted(changes),
-            "use_key_budget_only": payload.use_key_budget_only,
             "updated": updated,
             "failed": failed,
         },
@@ -256,7 +256,6 @@ async def api_create_team(payload: TeamCreateRequest, actor: ApiActor = Depends(
     _require_api_admin(actor)
     check_key_rate_limit(actor.user.user_id)
     changes = await policy_schemas.merge_settings("team_create", payload)
-    changes = await team_budget_windows.apply(None, changes, changes.pop("window_budgets", None))
     created = await llm.create_team(changes)
     await _record_audit(
         actor,
@@ -276,12 +275,9 @@ async def api_update_team(
     """Update a LiteLLM team's validated budget and access policy."""
     _require_api_admin(actor)
     changes = await policy_schemas.merge_settings("team_update", payload)
-    window_budgets = changes.pop("window_budgets", None)
     organization_sync.guard_team(team_id, changes)
     check_key_rate_limit(actor.user.user_id)
-    async with team_budget_windows.team_lock(team_id):
-        changes = await team_budget_windows.apply(team_id, changes, window_budgets)
-        updated = await (policy_team_update.update(team_id, changes) if payload.advanced_settings else llm.update_team(team_id, changes))
+    updated = await policy_team_update.update(team_id, changes) if payload.advanced_settings else await llm.update_team(team_id, changes)
     await _record_audit(actor, "team.update", team_id, details={"setting_fields": sorted(changes)})
     return _decorate_team(updated)
 

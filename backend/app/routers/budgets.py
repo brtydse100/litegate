@@ -1,6 +1,9 @@
-"""Scoped, durable allocation proposals; native enforcement remains gated."""
+"""People's budget amounts within configured team budgets; native enforcement remains gated."""
 
 import asyncio
+import math
+from functools import partial
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictStr
@@ -8,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictStr
 from app.config import settings
 from app.routers.api_actor import ApiActor, get_api_actor, record_audit
 from app.services import budget_allocations as allocation, budget_native as native, budget_store as store
-from app.services import budget_enforcement as enforcement, budget_pass, organization_access as access, organization_limits, organization_sync
+from app.services import budget_enforcement as enforcement, organization_access as access, organization_sync
+from app.services import window_runtime as windows, window_splits, window_views
 
 router = APIRouter(prefix="/v1/organization/budgets", tags=["organization budgets"])
 
@@ -18,17 +22,20 @@ class Activation(BaseModel):
     revision: int = Field(ge=0, strict=True)
 
 
-class EnvelopeEdit(Activation):
-    amount: StrictFloat | StrictStr
-
-
 class UserEdit(Activation):
     amount: StrictFloat | StrictStr | None
 
 
+Share = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
+class SplitEdit(Activation):
+    window: str | None = Field(default=None, max_length=64)  # Without one: every window.
+    unit: Literal["percent", "dollars"]
+    shares: dict[str, Share] | None = Field(max_length=5000)  # None: a window follows "every window" again.
+
+
 async def _scope(actor):
-    if not settings.hierarchical_budgets_enabled:
-        raise HTTPException(404, "Hierarchical budget previews are disabled")
     return await access.resolve_scope(actor)
 
 
@@ -39,21 +46,9 @@ def _node(node_id, scope):
     return node
 
 
-def _can_edit_envelope(node, scope):
-    return scope.global_admin or bool(node.parent_id and scope.allows(settings.organization_hierarchy.nodes[node.parent_id]))
-
-
-def _split_page(scope) -> str | None:
-    """``window-split`` while budget windows are on: members' budgets are then
-    set per window in each team's split, not as overrides here."""
-    return None if settings.team_budget_windows is None else "window-split"
-
-
 def _view(state, scope, actor):
-    split_page = _split_page(scope)
     members, emails = enforcement.members()
-    allocated = enforcement.allocations(state, members, strict=False)
-    budgeted = enforcement.budgeted_nodes(state, members)
+    allocated = enforcement.allocations(state, members)
     groups = []
     for node in settings.organization_hierarchy.nodes.values():
         if not scope.allows(node):
@@ -63,12 +58,12 @@ def _view(state, scope, actor):
             {
                 "user_id": user,
                 "email": emails.get(user, ""),
-                "allocation": _displayed(node, node.id in budgeted, value),
+                "allocation": _displayed(node, value),
                 "override": allocation.dollars(state["overrides"][user]) if state["overrides"].get(user) is not None else None,
-                "mode": ("manual" if state["overrides"].get(user) is not None else "automatic" if node.id in budgeted else "fixed"),
+                "mode": ("manual" if state["overrides"].get(user) is not None else "automatic" if row["remainder"] is not None else "fixed"),
                 "used": None,
                 "remaining": None,
-                "can_edit": split_page is None and (scope.global_admin or user != actor.user.user_id),
+                "can_edit": scope.global_admin or user != actor.user.user_id,
             }
             for user, value in row["users"].items()
         ]
@@ -79,31 +74,22 @@ def _view(state, scope, actor):
                 "path": scope.path(node),
                 "parent_id": scope.metadata(node)["parent_id"],
                 "duration": node.duration,
-                **{key: allocation.dollars(row[key]) if row[key] is not None else None for key in ("assigned", "allocated", "reserved", "remainder")},
-                "allocation_error": row["allocation_error"],
+                **{key: allocation.dollars(row[key]) if row[key] is not None else None for key in ("assigned", "allocated", "remainder")},
+                "overcommitted": row["overcommitted"],
                 "used": None,
                 "remaining": None,
-                "can_edit_envelope": _can_edit_envelope(node, scope),
                 "per_user": node.per_user,
-                "per_user_config": organization_limits.configured_per_user(node.id),
-                "per_user_override": organization_limits.override(node.id),
-                "can_edit_per_user": scope.global_admin,
-                "member_budgets_in": split_page,
-                "team_id": node.team_id,
                 "users": users,
             }
         )
     applied = enforcement.enforced()
-    return {"revision": state["revision"], "mode": "enforced" if applied else "preview", "applied": applied, "pending": False, "groups": groups}
+    result = {"revision": state["revision"], "mode": "enforced" if applied else "preview", "applied": applied, "pending": False, "groups": groups}
+    return window_views.add(result, state, members, allocated) if windows.on() else {**result, "windows": None}
 
 
-def _displayed(node, budgeted, value):
-    """The allowance enforcement applies: the share capped by perUser, or perUser."""
-    if not budgeted:
-        return node.per_user
-    if value is not None and node.per_user is not None:
-        return min(allocation.dollars(value), node.per_user)
-    return allocation.dollars(value) if value is not None else None
+def _displayed(node, value):
+    """The person's share or manual amount, or perUser without either; perUser never limits them."""
+    return node.per_user if value is None else allocation.dollars(value)
 
 
 async def _response(state, scope, actor):
@@ -118,24 +104,48 @@ async def budget_view(actor: ApiActor = Depends(get_api_actor)):
     return await _response(await asyncio.to_thread(store.read), scope, actor)
 
 
-def _edit(revision, actor, scope, change):
+def _limit(node, value) -> float:
+    shown = _displayed(node, value)
+    return math.inf if shown is None else shown
+
+
+def _money(*amounts) -> list[str]:
+    places = 2 if all(amount % 10_000 == 0 for amount in amounts) else 6
+    return [f"${allocation.dollars(amount):,.{places}f}" for amount in amounts]
+
+
+def _refuse_above_team(node, user, before, after) -> None:
+    """One person's amount may not exceed the whole team's budget; amounts already above it may stay or shrink."""
+    row = after[node.id]
+    amount, limit = row["users"].get(user), row["assigned"]
+    # Without a budget of its own (no remainder) the team sets no limit; spend already made is no new amount.
+    if row["remainder"] is None or amount is None or amount <= max(limit, before[node.id]["users"].get(user) or 0):
+        return
+    shown, total = _money(amount, limit)
+    raise HTTPException(422, f"{shown} is more than the whole budget of {node.member.name}, which is {total}. Enter {total} or less")
+
+
+def _edit(revision, actor, scope, change, check=None):
     def validate(state):
         members, _ = enforcement.members()
-        # Read invalid proposals without inventing allocations. Any editor may
-        # leave an independent (possibly out-of-scope) deficit in place or repair
-        # it incrementally, but no edit may create or worsen a deficit.
-        before = enforcement.allocations(state, members, strict=False)
+        # People's splits may add up to more than a budget (overcommit); key caps
+        # stop spend at every budgeted group on their path instead.
+        before = enforcement.allocations(state, members)
+        before_splits = {**state, "splits": dict(state.get("splits", {}))}
         change(state, members)
-        after = enforcement.allocations(state, members, strict=False)
-        if any(row["shortfall"] > before[node_id]["shortfall"] for node_id, row in after.items()):
-            raise HTTPException(409, allocation.ALLOCATION_ERROR)
+        after = enforcement.allocations(state, members)
+        if windows.on() and not scope.global_admin:
+            window_views.refuse_own_increase(before_splits, state, members, actor.user.user_id)
         owner_group = members.get(actor.user.user_id)
-        if not scope.global_admin and owner_group:
-            # A group in deficit reports no automatic share; treat it as zero.
-            own_before = before[owner_group]["users"].get(actor.user.user_id) or 0
-            own_after = after[owner_group]["users"].get(actor.user.user_id) or 0
-            if own_after > own_before:
+        if not scope.global_admin and owner_group and not windows.on():
+            user, node = actor.user.user_id, settings.organization_hierarchy.nodes[owner_group]
+            own_before, own_after = before[owner_group]["users"].get(user), after[owner_group]["users"].get(user)
+            # Without a share perUser applies, or no limit: neither naming an amount there
+            # nor removing a lower one may give them more.
+            if (own_after or 0) > (own_before or 0) or _limit(node, own_after) > _limit(node, own_before):
                 raise HTTPException(403, "A parent or system administrator must increase your personal allowance")
+        if check:
+            check(before, after)
 
     state = store.edit(revision, validate)
     if enforcement.enforced():
@@ -143,30 +153,12 @@ def _edit(revision, actor, scope, change):
     return state
 
 
-@router.patch("/groups/{node_id}")
-async def edit_envelope(node_id: str, body: EnvelopeEdit, actor: ApiActor = Depends(get_api_actor)):
-    scope = await _scope(actor)
-    node = _node(node_id, scope)
-    if not _can_edit_envelope(node, scope):
-        raise HTTPException(
-            403, "Only a parent or system administrator can change this team's assigned budget; redistribute it among members or child teams"
-        )
-    amount = allocation.units(body.amount)
-    state = await asyncio.to_thread(_edit, body.revision, actor, scope, lambda state, members: state["envelopes"].update({node_id: amount}))
-    # Money may have moved between groups: apply every decrease before any raise.
-    budget_pass.mark_cross_group_edit()
-    budget_pass.settle_soon()
-    await record_audit(actor, "organization.budget_preview", node_id, details={"revision": state["revision"], "kind": "envelope"})
-    organization_sync.request_reconciliation()
-    return await _response(state, scope, actor)
-
-
 @router.patch("/groups/{node_id}/users/{user_id}")
 async def edit_override(node_id: str, user_id: str, body: UserEdit, actor: ApiActor = Depends(get_api_actor)):
     scope = await _scope(actor)
-    _node(node_id, scope)
-    if _split_page(scope) is not None:
-        raise HTTPException(409, "Budget windows are on: set this member's budget per window in the team's split")
+    node = _node(node_id, scope)
+    if windows.on():
+        raise HTTPException(409, "Budget windows are on, so people's amounts come from the team's window split")
     amount = allocation.units(body.amount) if body.amount is not None else None
 
     def change(state, members):
@@ -174,10 +166,56 @@ async def edit_override(node_id: str, user_id: str, body: UserEdit, actor: ApiAc
             raise HTTPException(404, "Direct organization member not found")
         state["overrides"][user_id] = amount
 
-    state = await asyncio.to_thread(_edit, body.revision, actor, scope, change)
+    state = await asyncio.to_thread(_edit, body.revision, actor, scope, change, partial(_refuse_above_team, node, user_id))
     await record_audit(actor, "organization.budget_preview", user_id, details={"revision": state["revision"], "kind": "override"})
     organization_sync.request_reconciliation()
     return await _response(state, scope, actor)
+
+
+def _split_node(node_id, scope):
+    node = _node(node_id, scope)
+    if not windows.on():
+        raise HTTPException(409, "Budget windows are not on")
+    if node.id in settings.organization_hierarchy.parent_ids:
+        raise HTTPException(422, f"{node.member.name} has sub-teams; split the budget of a team that has people")
+    return node
+
+
+async def _save_split(node, revision, actor, scope, change, details):
+    def validate(state, members):
+        splits = dict(state.get("splits", {}))
+        splits[node.id] = change(splits.get(node.id), {user for user, group in members.items() if group == node.id})
+        state["splits"] = splits
+
+    state = await asyncio.to_thread(_edit, revision, actor, scope, validate)
+    await record_audit(actor, "organization.window_split", node.id, details={"path": list(node.path), "revision": state["revision"], **details})
+    organization_sync.request_reconciliation()
+    return await _response(state, scope, actor)
+
+
+@router.put("/groups/{node_id}/window-split")
+async def save_split(node_id: str, body: SplitEdit, actor: ApiActor = Depends(get_api_actor)):
+    """Save people's shares of one window's budget, or of every window without its own split."""
+    scope = await _scope(actor)
+    node = _split_node(node_id, scope)
+    return await _save_split(
+        node,
+        body.revision,
+        actor,
+        scope,
+        lambda split, members: window_splits.change(split, node, body.window, body.unit, body.shares, members),
+        {"window": body.window or "every window", "unit": body.unit},
+    )
+
+
+@router.post("/groups/{node_id}/window-split/reset")
+async def reset_split(node_id: str, body: Activation, actor: ApiActor = Depends(get_api_actor)):
+    """Give everyone an equal share of every window."""
+    scope = await _scope(actor)
+    node = _split_node(node_id, scope)
+    return await _save_split(
+        node, body.revision, actor, scope, lambda split, members: {"default": {}, "windows": {}}, {"window": "every window", "unit": "equal"}
+    )
 
 
 @router.post("/activate")

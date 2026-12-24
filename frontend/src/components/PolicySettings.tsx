@@ -183,24 +183,17 @@ function limit(value: number | null | undefined, money = false) {
 
 export function CurrentPolicySettings({
   settings,
-  hideBudget = false,
 }: {
   settings: KeyInfo | TeamInfo;
-  /** Scheduled budget windows replace the team's own budget and reset period. */
-  hideBudget?: boolean;
 }) {
   const entries = [
-    ...(hideBudget
-      ? []
-      : [
-          ["Maximum budget", limit(settings.max_budget, true)],
-          [
-            "Budget reset",
-            settings.budget_duration === undefined
-              ? "Not provided"
-              : settings.budget_duration || "No reset",
-          ],
-        ]),
+    ["Maximum budget", limit(settings.max_budget, true)],
+    [
+      "Budget reset",
+      settings.budget_duration === undefined
+        ? "Not provided"
+        : settings.budget_duration || "No reset",
+    ],
     [
       "Allowed models",
       Array.isArray(settings.models)

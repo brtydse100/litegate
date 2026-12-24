@@ -1,0 +1,72 @@
+{
+  "levels": [
+    {
+      "name": "Department",
+      "groups": [
+        {
+          "members": [
+            {
+              "name": "Engineering",
+              "litellmTeamId": "sso-test-engineering",
+              "owners": [
+                "10000000-0000-4000-8000-000000000002"
+              ],
+              "budget": {
+                "groupTotal": 100,
+                "perUser": 25
+              }
+            },
+            {
+              "name": "Marketing",
+              "litellmTeamId": "sso-test-marketing",
+              "ssoGroups": [
+                "marketing"
+              ],
+              "budget": {
+                "groupTotal": 50
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Team",
+      "groups": [
+        {
+          "parent": "Engineering",
+          "members": [
+            {
+              "name": "Core",
+              "ssoGroups": [
+                "engineering"
+              ],
+              "userIds": [
+                "10000000-0000-4000-8000-000000000002"
+              ],
+              "budget": {
+                "groupTotal": 60
+              }
+            },
+            {
+              "name": "Platform",
+              "litellmTeamId": "sso-test-platform",
+              "ssoGroups": [
+                "platform"
+              ],
+              "userIds": [
+                "10000000-0000-4000-8000-000000000003"
+              ],
+              "owners": [
+                "10000000-0000-4000-8000-000000000003"
+              ],
+              "budget": {
+                "groupTotal": 40
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

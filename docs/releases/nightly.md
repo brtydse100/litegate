@@ -7,29 +7,28 @@
 
 ## Highlights
 
-- **Scheduled team budget windows.** One schedule of windows (for example
-  weekday mornings or weekends), each with its own budget, that every team
-  shares. Spend starts at $0 when a window opens. LiteGate enforces the windows
-  itself, on any LiteLLM version, by moving each team's budget at the window
-  edges. A short
-  `team_budget_overrides` block overrides caps for the teams that differ, and admins can set a custom cap or
-  unlimited per team.
-- The Teams page shows the open window on every team: spend of its cap, what
-  is left and when it resets. See
-  [Scheduled team budget windows](../configuration.md#scheduled-team-budget-windows-nightly).
-- **Member splits.** Split each window's team budget among the team's members
-  on the Organization page, as percentages or dollar amounts, for every window
-  or per window; a group's sub-teams appear as collapsed sections. Team owners
-  and team admins split their teams; splits may add up to more than the window:
-  the team still stops at its cap. **Reset to equal split** shares it equally
-  again. See [Member splits](../configuration.md#member-splits).
+- **Budget windows.** One weekly schedule (for example weekday mornings or
+  weekends) for every organization team, with a budget for each window. Spend
+  starts at $0 when a window opens. Teams can set their own amounts, and LiteLLM
+  enforces them.
+- **Safe on any LiteLLM.** At startup LiteGate tests whether LiteLLM supports
+  scheduled team budgets. If not, it starts normally, ignores the windows and uses
+  `groupTotal`.
+- **Splits among people.** Administrators and team owners split a team's windows on
+  the Organization page, in percent or dollars, for every window or for one.
+- **My key** shows the open window, when it ends and what is left. See
+  [Budget windows](../configuration.md#budget-windows-nightly).
 
 ## Upgrade Notes
 
-- Budget windows work on stock LiteLLM. While they are on, every team's own
-  budget and reset period are replaced by the windows (organization group spend
-  becomes all-time spend). Run a single replica. They are off unless `team_budget_windows` (`TEAM_BUDGET_WINDOWS`, Helm
-  `config.teamBudgetWindows`) is set.
+- Budget windows need a LiteLLM with
+  [BerriAI/litellm#56337](https://github.com/BerriAI/litellm/pull/56337). Earlier
+  nightlies enforced windows on any LiteLLM; this one does not.
+- The new `budgetWindows` setting replaces `team_budget_windows`
+  (`TEAM_BUDGET_WINDOWS`, `config.teamBudgetWindows`) and `team_budget_overrides`.
+  Move a team's amounts to `budget.windows` in `organizationHierarchy`. Caps and
+  splits saved in the portal of an earlier nightly are not carried over.
+- Windows apply only to teams in `organizationHierarchy`. Run a single replica.
 - Nightly images otherwise use the same configuration as the stable release
   they are based on.
 - Each nightly is an immutable `nightly-YYYYMMDD-<sha>` image and git tag; the

@@ -36,8 +36,11 @@ async def test_rotation_preserves_nonbudget_policy_and_absolute_expiry(native, m
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("expires", ["2030-01-01T00:00:00+00:00", None])
-async def test_rotation_uses_supported_duration_without_extending_expiry(native, monkeypatch, expires):
+@pytest.mark.parametrize(
+    ("expires", "ahead"), [("2030-01-01T00:00:00+00:00", 0), ("2030-01-01T00:00:00+00:00", 25), ("2030-01-01T00:00:00+00:00", -25), (None, 0)]
+)
+async def test_rotation_uses_supported_duration_without_extending_expiry(native, monkeypatch, expires, ahead):
+    """``ahead``: seconds LiteLLM's clock is ahead of LiteGate's."""
     from app.services import litellm
 
     _, state = native
@@ -59,7 +62,9 @@ async def test_rotation_uses_supported_duration_without_extending_expiry(native,
         if "duration" in changes:
             changes = dict(changes)
             duration = changes.pop("duration")
-            state["keys"][key]["expires"] = (datetime.now(timezone.utc) + timedelta(seconds=int(duration[:-1]))).isoformat() if duration else None
+            state["keys"][key]["expires"] = (
+                (datetime.now(timezone.utc) + timedelta(seconds=int(duration[:-1]) + ahead)).isoformat() if duration else None
+            )
         return await update(key, changes)
 
     monkeypatch.setattr(litellm, "update_key", supported_update)
@@ -69,7 +74,7 @@ async def test_rotation_uses_supported_duration_without_extending_expiry(native,
     assert result.get("expires") == actual
     if expires:
         assert actual is not None
-        assert 0 <= (datetime.fromisoformat(expires) - datetime.fromisoformat(actual)).total_seconds() < 2
+        assert 0 <= (datetime.fromisoformat(expires) - datetime.fromisoformat(actual)).total_seconds() <= 60
     else:
         assert actual is None
 

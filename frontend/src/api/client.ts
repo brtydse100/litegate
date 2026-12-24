@@ -115,11 +115,6 @@ function peoplePage(data: unknown, page: number, size: number): PeoplePage {
 export const api = {
   organizationBudgets: () =>
     request<import("../types/budgets").BudgetView>("/v1/organization/budgets"),
-  setGroupBudget: (group: string, revision: number, amount: string) =>
-    request<import("../types/budgets").BudgetView>(
-      `/v1/organization/budgets/groups/${encodeURIComponent(group)}`,
-      { method: "PATCH", body: JSON.stringify({ revision, amount }) },
-    ),
   setUserBudget: (
     group: string,
     user: string,
@@ -130,10 +125,25 @@ export const api = {
       `/v1/organization/budgets/groups/${encodeURIComponent(group)}/users/${encodeURIComponent(user)}`,
       { method: "PATCH", body: JSON.stringify({ revision, amount }) },
     ),
-  setGroupPerUser: (group: string, amount: string | null) =>
-    request<import("../types/budgets").PerUserLimit>(
-      `/v1/organization/groups/${encodeURIComponent(group)}/per-user`,
-      { method: "PATCH", body: JSON.stringify({ amount }) },
+  saveWindowSplit: (
+    group: string,
+    body: {
+      revision: number;
+      /** null saves the split for every window without its own. */
+      window: string | null;
+      unit: "percent" | "dollars";
+      /** null makes the window follow the split for every window again. */
+      shares: Record<string, number> | null;
+    },
+  ) =>
+    request<import("../types/budgets").BudgetView>(
+      `/v1/organization/budgets/groups/${encodeURIComponent(group)}/window-split`,
+      { method: "PUT", body: JSON.stringify(body) },
+    ),
+  resetWindowSplit: (group: string, revision: number) =>
+    request<import("../types/budgets").BudgetView>(
+      `/v1/organization/budgets/groups/${encodeURIComponent(group)}/window-split/reset`,
+      { method: "POST", body: JSON.stringify({ revision }) },
     ),
   organizationAccess: () =>
     request<{ organization: boolean; global_admin: boolean; roots: string[] }>(
@@ -242,15 +252,10 @@ export const api = {
   bulkUpdateKeys: (
     keys: string[],
     settings: import("../types").KeySettingsUpdate,
-    useKeyBudgetOnly = false,
   ) =>
     request<import("../types").BulkKeyUpdateResponse>("/v1/keys/bulk", {
       method: "PATCH",
-      body: JSON.stringify({
-        keys,
-        ...(Object.keys(settings).length ? { settings } : {}),
-        ...(useKeyBudgetOnly ? { use_key_budget_only: true } : {}),
-      }),
+      body: JSON.stringify({ keys, settings }),
     }),
 
   resetKeySpend: (keys: string[]) =>
@@ -325,31 +330,6 @@ export const api = {
         method: "PATCH",
         body: JSON.stringify(payload),
       },
-    ),
-
-  budgetWindows: () =>
-    request<import("../types").BudgetWindowSchedule>("/v1/budget-windows"),
-
-  teamBudgetWindows: (teamId: string) =>
-    request<import("../types").TeamBudgetWindowUsage>(
-      `/v1/teams/${encodeURIComponent(teamId)}/budget-windows`,
-    ),
-
-  teamWindowSplit: (teamId: string) =>
-    request<import("../types").TeamWindowSplitView>(
-      `/v1/teams/${encodeURIComponent(teamId)}/window-split`,
-    ),
-
-  saveWindowSplit: (teamId: string, split: import("../types").WindowSplit) =>
-    request<import("../types").TeamWindowSplitView>(
-      `/v1/teams/${encodeURIComponent(teamId)}/window-split`,
-      { method: "PUT", body: JSON.stringify(split) },
-    ),
-
-  resetWindowSplit: (teamId: string) =>
-    request<import("../types").TeamWindowSplitView>(
-      `/v1/teams/${encodeURIComponent(teamId)}/window-split/reset`,
-      { method: "POST" },
     ),
 
   deleteTeam: (teamId: string) =>

@@ -1,6 +1,6 @@
 apiVersion: apps/v1
 kind: Deployment
-{{- if ne (int .Values.replicaCount) 1 }}
+{{- if and (not (kindIs "invalid" .Values.replicaCount)) (ne (int .Values.replicaCount) 1) }}
 {{- fail "LiteGate currently requires replicaCount: 1 because local users, audit events, and operation limits use single-instance state" }}
 {{- end }}
 {{- $customCA := .Values.customCA | default dict }}
@@ -36,7 +36,7 @@ metadata:
   labels:
     {{- include "litegate.labels" . | nindent 4 }}
 spec:
-  replicas: {{ .Values.replicaCount }}
+  replicas: 1
   strategy:
     type: Recreate
   selector:
@@ -94,7 +94,7 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 10
           resources:
-            {{- toYaml .Values.resources | nindent 12 }}
+            {{- toYaml (.Values.resources | default dict) | nindent 12 }}
           {{- if or .Values.persistence.enabled .Values.extraVolumeMounts $hasCustomCA $hasHierarchyFile }}
           volumeMounts:
             {{- if $hasHierarchyFile }}

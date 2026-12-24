@@ -1,14 +1,6 @@
 import type { AuditEvent, KeyInfo, LocalUser, TeamInfo, User } from "../types";
 import { demoAdvancedSettings, demoPolicySchemas } from "./policySchemas";
 import {
-  applyWindowBudgets,
-  demoAdminBudgetWindows,
-  demoOverrides,
-  demoBudgetWindows,
-  demoWindowUsage,
-} from "./budgetWindows";
-import { demoResetSplit, demoSaveSplit, demoSplitView } from "./windowSplit";
-import {
   organizationOverview,
   organizationChildren,
   organizationGroup,
@@ -17,13 +9,15 @@ import {
   organizationKeyPolicy,
   organizationTeams,
 } from "./organization";
+import { budgetView, setOverride, type BudgetActor } from "./budgets";
 import {
-  budgetView,
-  setEnvelope,
-  setOverride,
-  setPerUser,
-  type BudgetActor,
-} from "./budgets";
+  changeSplit,
+  demoWindowsOn,
+  windowGroup,
+  windowKey,
+  windowUser,
+  withWindows,
+} from "./budgetWindows";
 
 let demoUser: User = {
   user_id: "demo-admin",
@@ -93,13 +87,36 @@ let installationKeys: KeyInfo[] = [
     user_id: "priya",
     user_email: "priya@example.com",
   },
+  {
+    token: "key-maya-notebook",
+    key_alias: "maya-notebook",
+    spend: 4.1,
+    models: ["gpt-5"],
+    user_id: "maya",
+    user_email: "maya@example.com",
+    blocked: true,
+  },
 ];
 
+/** Shown to the demo's ordinary user; administrators' keys are never blocked. */
+const demoExtraKey: KeyInfo = {
+  token: "key-alex-laptop",
+  key_alias: "alex-laptop",
+  spend: 2.35,
+  models: [],
+  user_id: "demo-admin",
+  blocked: true,
+  blocked_extra: true,
+};
+
 for (const key of installationKeys)
-  Object.assign(key, organizationKeyPolicy(key.user_id ?? ""));
+  if (!key.blocked)
+    Object.assign(key, organizationKeyPolicy(key.user_id ?? ""));
 demoUser.team_ids = [organizationKeyPolicy(demoUser.user_id)!.team_id];
 
-// Demo team owners: one owns a team of people, one a team of teams.
+// Demo team owners: one owns a team of people, one a team of teams. Like
+// `owners:` in organizationHierarchy, the owner (alex, demo-admin) is one of
+// the people of a team without sub-teams (Platform).
 const demoOwners: Record<string, string> = {
   "platform-owner": "platform",
   "infrastructure-owner": "infrastructure",
@@ -135,18 +152,6 @@ function scoped<T extends ScopedGroup>(group: T): T {
     parent_id: group.id === owned.id ? null : group.parent_id,
     budget_source: source && inOwnedScope(source) ? source.id : null,
   };
-}
-
-/** The demo user for member splits: owners manage every team in their scope. */
-function splitActor() {
-  const admin = demoUser.role === "admin";
-  const owned =
-    !admin && demoOwnerOf
-      ? organizationOverview()
-          .groups.filter((group) => inOwnedScope(group))
-          .map((group) => group.team_id)
-      : [];
-  return { userId: demoUser.user_id, admin, owned };
 }
 
 let users: LocalUser[] = [
@@ -186,7 +191,7 @@ let teams: TeamInfo[] = [
     team_alias: "Platform Engineering",
     spend: 182.6,
     max_budget: 600,
-    window_budgets: demoOverrides([]),
+    budget_duration: "monthly",
     tpm_limit: 300000,
     rpm_limit: 500,
     models: ["gpt-5", "claude-sonnet-4", "gemini-2.5-pro"],
@@ -196,8 +201,6 @@ let teams: TeamInfo[] = [
     members_with_roles: [
       { user_id: "demo-admin", user_email: "alex@example.com", role: "admin" },
       { user_id: "priya", user_email: "priya@example.com", role: "user" },
-      { user_id: "noa", user_email: "noa@example.com", role: "user" },
-      { user_id: "lee", user_email: "lee@example.com", role: "user" },
     ],
     mapped_groups: ["engineering-platform"],
     default_key_team: true,
@@ -207,7 +210,7 @@ let teams: TeamInfo[] = [
     team_alias: "Product",
     spend: 96.4,
     max_budget: 300,
-    window_budgets: demoOverrides([15, 15, 5]),
+    budget_duration: "monthly",
     tpm_limit: 180000,
     rpm_limit: 300,
     models: ["gpt-5", "claude-sonnet-4"],
@@ -225,8 +228,6 @@ let teams: TeamInfo[] = [
     team_alias: "Customer Support",
     spend: 44.15,
     max_budget: 120,
-    // As if team_budget_overrides in TEAM_BUDGET_WINDOWS overrode these two windows.
-    window_config: demoOverrides([10, 10]),
     budget_duration: "monthly",
     tpm_limit: 90000,
     rpm_limit: 150,
@@ -290,19 +291,25 @@ async function body(request: Request): Promise<Record<string, unknown>> {
   }
 }
 
-function matchesKey(key: KeyInfo, search: string, teamId: string) {
+function matchesKey(
+  key: KeyInfo,
+  search: string,
+  teamId: string,
+  blocked: string | null,
+) {
   const haystack = [key.key_alias, key.user_email, key.user_id, key.team_id]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
   return (
     (!search || haystack.includes(search.toLowerCase())) &&
-    (!teamId || key.team_id === teamId)
+    (!teamId || key.team_id === teamId) &&
+    (blocked === null || Boolean(key.blocked) === (blocked === "true"))
   );
 }
 
-async function bodyIfPatch(request: Request) {
-  return request.method === "PATCH" ? body(request) : {};
+async function bodyIfEdit(request: Request) {
+  return request.method === "GET" ? {} : body(request);
 }
 
 /** Budget planning, scoped like the rest of the organization API. */
@@ -315,13 +322,11 @@ function budgetRoute(
     admin: demoUser.role === "admin",
     userId: demoUser.user_id,
     allows: (id) => inOwnedScope(groupById(id)),
-    // The demo always has budget windows (demoBudgetWindows).
-    windows: true,
   };
   const view = (data: ReturnType<typeof budgetView>) => ({
-    ...data,
+    ...withWindows(data),
     // Owners see paths from their own team, like every organization view.
-    groups: data.groups.map((group) => {
+    groups: withWindows(data).groups.map((group) => {
       const shown = scoped({ ...group, level: groupById(group.id)!.level });
       return { ...group, path: shown.path, parent_id: shown.parent_id };
     }),
@@ -338,15 +343,26 @@ function budgetRoute(
   if (parts[4] === "budgets") {
     if (parts.length === 5 && method === "GET")
       return json(view(budgetView(actor)));
+    // …/groups/{id}/window-split[/reset]
+    if (
+      parts[7] === "window-split" &&
+      method === (parts.length === 9 ? "POST" : "PUT")
+    ) {
+      const saved = changeSplit(actor, parts[6], payload, parts.length === 9);
+      return saved.status === 200
+        ? json(view(budgetView(actor)))
+        : reply(saved);
+    }
     if (method !== "PATCH") return json({ detail: "Method not allowed" }, 405);
-    if (parts.length === 7) return reply(setEnvelope(actor, parts[6], payload));
+    if (demoWindowsOn())
+      return json(
+        { detail: "Budget windows are on: split the team's budget instead" },
+        409,
+      );
     if (parts.length === 9)
       return reply(setOverride(actor, parts[6], parts[8], payload));
     return json({ detail: "Not found" }, 404);
   }
-  // /api/v1/organization/groups/{id}/per-user
-  if (parts[4] === "groups" && parts[6] === "per-user" && method === "PATCH")
-    return reply(setPerUser(actor, parts[5], payload));
   return null;
 }
 
@@ -397,14 +413,15 @@ async function mockResponse(request: Request): Promise<Response> {
     if (!signedIn) return json({ detail: "Not signed in" }, 401);
     if (demoUser.role !== "admin" && !demoOwnerOf)
       return json({ detail: "Administrator access required" }, 403);
-    const budgets = budgetRoute(path, method, await bodyIfPatch(request));
+    const budgets = budgetRoute(path, method, await bodyIfEdit(request));
     if (budgets) return budgets;
     if (method !== "GET") return json({ detail: "Method not allowed" }, 405);
     const owned = ownedGroup();
     const notFound = () =>
       json({ detail: "Organization group not found" }, 404);
     if (path === "/api/v1/organization") {
-      const overview = organizationOverview();
+      const shown = organizationOverview();
+      const overview = { ...shown, groups: shown.groups.map(windowGroup) };
       return json(
         owned
           ? {
@@ -412,13 +429,18 @@ async function mockResponse(request: Request): Promise<Response> {
               levels: overview.levels.slice(owned.level),
               groups: overview.groups.filter(inOwnedScope).map(scoped),
               total_users: organizationUsers([owned.id], 1).total,
+              team_issues: [],
+              blocked_extra_keys: [],
             }
           : overview,
       );
     }
     if (path === "/api/v1/organization/children") {
       const parent = url.searchParams.get("parent");
-      if (!owned) return json(organizationChildren(parent));
+      if (!owned) {
+        const top = organizationChildren(parent);
+        return json({ ...top, groups: top.groups.map(windowGroup) });
+      }
       if (parent && !inOwnedScope(groupById(parent))) return notFound();
       // An owner's top level is the team they own.
       const children = organizationChildren(parent ?? owned.parent_id);
@@ -427,15 +449,20 @@ async function mockResponse(request: Request): Promise<Response> {
         levels: children.levels.slice(owned.level),
         groups: children.groups
           .filter((group) => (parent ? true : group.id === owned.id))
+          .map(windowGroup)
           .map(scoped),
         total_users: organizationUsers([owned.id], 1).total,
+        team_issues: [],
+        blocked_extra_keys: [],
       });
     }
     if (path.startsWith("/api/v1/organization/groups/")) {
       const group = organizationGroup(
         decodeURIComponent(path.split("/").pop() ?? ""),
       );
-      return group && inOwnedScope(group) ? json(scoped(group)) : notFound();
+      return group && inOwnedScope(group)
+        ? json(scoped(windowGroup(group)))
+        : notFound();
     }
     // Owners report on their own team unless they pick groups inside it.
     const nodes = url.searchParams.getAll("node");
@@ -450,9 +477,10 @@ async function mockResponse(request: Request): Promise<Response> {
       // Owners see paths from their own team, like every organization view.
       return json({
         ...page,
-        users: page.users.map((user) => ({
+        users: page.users.map(windowUser).map((user) => ({
           ...user,
           path: owned ? user.path.slice(owned.level) : user.path,
+          blocked_extra_keys: owned ? [] : user.blocked_extra_keys,
         })),
       });
     }
@@ -516,15 +544,18 @@ async function mockResponse(request: Request): Promise<Response> {
       local_users_enabled: true,
       analytics_enabled: true,
       organization_delegation_enabled: true,
-      hierarchical_budgets_enabled: true,
       // Synthetic budgets only; demo mode never connects to a LiteLLM proxy.
       litellm_enterprise_enabled: true,
-      team_budget_windows: demoBudgetWindows,
     });
   if (path === "/api/keys/operation-limit")
     return json({ limit: 10, remaining: 10, retry_after: 0 });
   if (path === "/api/keys" && method === "GET")
-    return json({ keys: personalKeys });
+    return json({
+      keys:
+        demoUser.role === "admin"
+          ? personalKeys.map(windowKey)
+          : [...personalKeys.map(windowKey), demoExtraKey],
+    });
   if (path === "/api/keys" && method === "POST") {
     const key = "sk-litegate-demo-created-9b2c";
     const created: KeyInfo = {
@@ -579,6 +610,7 @@ async function mockResponse(request: Request): Promise<Response> {
         key,
         url.searchParams.get("search") ?? "",
         url.searchParams.get("team_id") ?? "",
+        url.searchParams.get("blocked"),
       ),
     );
     return json({
@@ -595,6 +627,7 @@ async function mockResponse(request: Request): Promise<Response> {
         key,
         url.searchParams.get("search") ?? "",
         url.searchParams.get("team_id") ?? "",
+        url.searchParams.get("blocked"),
       ),
     );
     return json({
@@ -759,10 +792,6 @@ async function mockResponse(request: Request): Promise<Response> {
       members_count: 0,
       keys_count: 0,
     };
-    created.window_budgets = applyWindowBudgets(
-      created,
-      payload.window_budgets,
-    );
     teams = [...teams, created];
     return json(created, 201);
   }
@@ -782,39 +811,14 @@ async function mockResponse(request: Request): Promise<Response> {
       destination_membership_existed: false,
     });
   }
-  if (path.startsWith("/api/v1/teams/") && path.includes("/window-split")) {
-    const team = teams.find(
-      (item) => item.team_id === decodeURIComponent(path.split("/")[4]),
-    );
-    const result = path.endsWith("/reset")
-      ? demoResetSplit(team, splitActor())
-      : method === "PUT"
-        ? demoSaveSplit(team, splitActor(), await body(request))
-        : demoSplitView(team, splitActor());
-    return json(result.body, result.status);
-  }
-  if (path === "/api/v1/budget-windows") return json(demoAdminBudgetWindows);
-  if (path.startsWith("/api/v1/teams/") && path.endsWith("/budget-windows")) {
-    const team = teams.find(
-      (item) => item.team_id === decodeURIComponent(path.split("/")[4]),
-    );
-    return team
-      ? json(demoWindowUsage(team))
-      : json({ detail: "Team not found" }, 404);
-  }
   if (path.startsWith("/api/v1/teams/")) {
     const teamId = decodeURIComponent(path.split("/").pop() ?? "");
     if (method === "PATCH") {
-      const { window_budgets: windowBudgets, ...payload } =
-        demoAdvancedSettings(await body(request));
+      const payload = demoAdvancedSettings(await body(request));
       let updated = teams.find((team) => team.team_id === teamId);
       teams = teams.map((team) => {
         if (team.team_id !== teamId) return team;
-        updated = {
-          ...team,
-          ...payload,
-          window_budgets: applyWindowBudgets(team, windowBudgets),
-        } as TeamInfo;
+        updated = { ...team, ...payload } as TeamInfo;
         return updated;
       });
       return updated ? json(updated) : json({ detail: "Team not found" }, 404);

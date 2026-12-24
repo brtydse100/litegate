@@ -20,7 +20,6 @@ def example():
                             {
                                 "name": "Engineering",
                                 "litellmTeamId": "engineering",
-                                "ssoGroups": ["engineers"],
                                 "budget": {"duration": "30d", "groupTotal": 5000, "perUser": 200},
                             },
                             {"name": "Marketing", "litellmTeamId": "marketing", "budget": {"perUser": 25}},
@@ -34,7 +33,7 @@ def example():
                     {
                         "parent": "Engineering",
                         "members": [
-                            {"name": "Digital", "ssoGroups": ["digital"], "budget": {"perUser": 50}},
+                            {"name": "Digital", "budget": {"perUser": 50}},
                         ],
                     },
                     {"parent": "Marketing", "members": [{"name": "Campaigns"}]},
@@ -47,7 +46,7 @@ def example():
                         "parent": "Digital",
                         "members": [
                             {"name": "squad1", "ssoGroups": ["squad1", "external-squad1"], "budget": {"perUser": 100}},
-                            {"name": "squad2", "ssoGroups": ["squad2"], "userIds": ["local:alice"]},
+                            {"name": "squad2", "ssoGroups": ["squad2"], "userIds": ["local:alice"], "budget": {"perUser": 50}},
                             {"name": "unlimited", "ssoGroups": ["unlimited"], "budget": {"perUser": None}},
                             {"name": "blocked", "ssoGroups": ["blocked"], "budget": {"perUser": 0}},
                         ],
@@ -64,9 +63,20 @@ def test_closest_budget_wins_and_multiple_matches_resolve_one_path():
     assert node.path == ("Engineering", "Digital", "squad1")
     assert node.per_user == 100
     assert node.duration == "30d"
-    assert node.team_id == f"litegate-org-{node.id}"
+    assert node.team_id == "litegate-engineering-digital-squad1"
     assert tree.roots[0].member.budget.groupTotal == 5000
     assert tree.resolve("local:alice", []).per_user == 50
+
+
+def test_per_user_is_not_inherited_from_the_group_above():
+    data = example()
+    squad2 = data["levels"][2]["groups"][0]["members"][1]
+    del squad2["budget"]
+    tree = OrganizationHierarchy.model_validate(data)
+    digital = tree.nodes[tree.resolve("local:alice", []).parent_id]
+    assert digital.per_user == 50
+    assert tree.resolve("local:alice", []).per_user is None
+    assert tree.resolve("local:alice", []).budget_source is None
 
 
 def test_explicit_null_disables_cap_and_zero_is_not_unlimited():
@@ -80,6 +90,19 @@ def test_incompatible_group_matches_are_rejected():
     tree = OrganizationHierarchy.model_validate(example())
     with pytest.raises(MembershipConflict, match="one organizational path"):
         tree.resolve("user", ["squad1", "squad2"])
+
+
+def test_a_conflict_names_the_colliding_entries_and_teams():
+    tree = OrganizationHierarchy.model_validate(example())
+    with pytest.raises(MembershipConflict) as error:
+        tree.resolve("local:alice", ["external-squad1"])
+    conflict = error.value
+    assert conflict.paths == [["Engineering", "Digital", "squad1"], ["Engineering", "Digital", "squad2"]]
+    assert conflict.entries == ['ssoGroups "external-squad1"', 'userIds "local:alice"']
+    message = str(conflict)
+    assert 'ssoGroups "external-squad1", userIds "local:alice"' in message
+    assert "Engineering / Digital / squad1 and Engineering / Digital / squad2" in message
+    assert "should remove one of these entries" in message
 
 
 @pytest.mark.parametrize(

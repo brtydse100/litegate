@@ -154,6 +154,27 @@ signatures and claims; generic mode authenticates identity through UserInfo.
 ID-token times (`iat`, `exp`) tolerate up to 10 seconds of clock difference
 between the identity provider and LiteGate; keep both synchronized (NTP).
 
+## Sign-in error codes
+
+When an SSO sign-in fails, LiteGate issues no session, clears the sign-in state
+cookie and sends the browser to `/login?error=<code>`. The URL carries only the
+code, never names, emails or team details; the login page explains it in plain
+language. Organization errors keep their detailed cause (entries, teams and
+settings) in the person's synchronization status, which administrators see on
+the Organization page.
+
+| Code | Meaning |
+| --- | --- |
+| `organization_mapping_conflict` | The person's `userIds`/`ssoGroups` matches point to more than one team path. |
+| `organization_mapping_removed` | No team in `organizationHierarchy` lists the person any more. |
+| `organization_identity_mismatch` | The sign-in would join an existing account placed in a different team. |
+| `organization_key_move_blocked` | The key's current team is not managed by LiteGate and has settings that would stop applying. |
+| `organization_team_not_ready` | The settings of the person's LiteLLM team could not be copied to its new team ID yet. Administrators are signed in anyway; the Organization page and the log name the reason. |
+| `organization_multiple_keys` | The person still has several working keys and LiteGate could not block the extra ones; an organization budget allows one. Administrators are signed in anyway: their keys and caps stay as they are, and the Organization page reports it. |
+| `team_not_mapped` | `ssoRequireTeamMapping` is on, nothing maps the person to a team, and no default team applies. |
+| `sign_in_expired` | Invalid or expired sign-in state, or the SSO mode changed; sign in again. |
+| `sign_in_failed` | Any other failure, such as the identity provider or LiteLLM being unavailable. |
+
 ## Assigning administrators
 
 SSO users receive administrator access when their email or group matches the
@@ -161,14 +182,14 @@ configured comma-separated values. Matching is case-insensitive.
 
 ```yaml
 admin_emails: "owner@example.com,platform@example.com"
-admin_groups: "Platform Admins,AI Operations"
+sso_admin_groups: "Platform Admins,AI Operations"
 oidc_groups_claim: "groups"
 ```
 
 Nested token claims are supported with dot notation:
 
 ```yaml
-admin_groups: "litegate-admins"
+sso_admin_groups: "litegate-admins"
 oidc_groups_claim: "realm_access.roles"
 ```
 
@@ -208,7 +229,7 @@ owned keys also move to that primary team at login, including keys already in
 another team. Their secrets, spend, names, and other key settings are preserved.
 Keys already in the primary team are skipped; old memberships are retained.
 For hierarchy-managed users, the deepest configured team takes priority and
-the verified inherited key allowance applies instead. See
+that team's verified key allowance applies instead. See
 [organization migration](organization.md#budgets).
 
 Flat SSO migration applies to OIDC and generic OAuth, including
@@ -224,14 +245,17 @@ keys. A mapping or membership error fails the login instead of allowing a user
 to continue without the intended team controls.
 
 Set `oidc_require_team_mapping: true` to deny SSO login when none of the user's
-groups or configured organization email assignments has a team. Leave it `false` while rolling the feature out or
+groups or configured organization email assignments has a team and no default
+team is set. Leave it `false` while rolling the feature out or
 when unmapped SSO users should retain the global key defaults.
 
 Set `sso_default_team_id` to add every SSO user to one existing LiteLLM team.
 This membership is added alongside all group-mapped teams. The first mapped
 team is primary for generated keys; when no group matches, the default team is
-primary. The default team does not satisfy `oidc_require_team_mapping: true`,
-which requires an explicit SSO-group or organization-email mapping.
+primary. The default team satisfies `oidc_require_team_mapping: true`, so people
+your SSO provider admits without a mapped group join the default team instead of
+being refused. Leave `sso_default_team_id` empty to require an explicit mapping.
+A default team that is part of `organizationHierarchy` does not count.
 
 To reuse LiteLLM's platform-owner assignment, set `inherit_litellm_admin: true`.
 LiteGate then grants its admin role only when the matching LiteLLM user has the

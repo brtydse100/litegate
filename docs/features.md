@@ -200,14 +200,6 @@ use JSON. Discovery failures leave familiar controls available. See
 [discovered policy fields](dynamic-policy-editors.md) for MCP, member defaults,
 schema caching, validation and protected fields.
 
-Select **Use key budget as the individual allowance** to remove a duplicate
-personal user cap and the owner's team-member cap for the key's team. This
-requires one key per owner and a finite key budget; shared team budgets still
-apply. You can migrate an existing key with its saved budget, or enter a new
-key budget at the same time. LiteGate verifies the change and keeps failures
-selected for retry. This is an explicit administrator action, not a change
-performed during ordinary user login or key creation.
-
 The API accepts up to 5,000 keys in a request, updates them with bounded
 concurrency, and returns a result for each key so partial failures remain visible,
 selected, retryable, and downloadable as a failure report.
@@ -271,9 +263,9 @@ sees only their own team, with the same sidebar and Organization page as an
 administrator. A **Team budget** card replaces gateway status, and the usage
 report opens only on request. A team of people opens on its **People** list;
 choosing any team shows everyone in it, including sub-teams. With budget
-planning enabled, owners split their team's budget among its teams (in the edit
-panel) and members (in the People list), but cannot raise their own team's
-total, their own allowance or per-person limits. The sidebar has a theme
+planning enabled, owners set members' amounts within their team's budget (in
+the People list) but cannot raise their own allowance. Team budgets and
+per-person limits come only from configuration and are read-only for everyone. The sidebar has a theme
 switch. The live demo's **Owner** role
 shows a team of people and a team of teams (**People** and **Teams**), with
 synthetic budget planning. Full email

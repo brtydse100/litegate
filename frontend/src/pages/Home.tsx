@@ -14,7 +14,6 @@ import DismissibleMessage from "../components/DismissibleMessage";
 import PersonalKeySecret from "../components/PersonalKeySecret";
 import { keyToken } from "../components/BulkKeyEditor";
 import { LoadingBlock, LoadingPage } from "../components/LoadingBlock";
-import type { BudgetWindowSchedule } from "../types";
 
 // Each page loads its code on first visit, so My key does not wait for admin pages.
 const AdminKeys = lazy(() => import("../components/AdminKeys"));
@@ -40,6 +39,7 @@ import {
   BudgetCard,
   CreateKeyCard,
   DetailsCard,
+  ExtraKeysNotice,
   KeyCard,
   LinkCard,
   RegenerateButton,
@@ -59,9 +59,7 @@ interface PortalConfig {
   save_api_keys_in_db: boolean;
   analytics_enabled?: boolean;
   organization_delegation_enabled?: boolean;
-  hierarchical_budgets_enabled?: boolean;
   litellm_enterprise_enabled: boolean;
-  team_budget_windows?: BudgetWindowSchedule | null;
 }
 
 async function fetchPortalConfig(): Promise<PortalConfig> {
@@ -100,7 +98,8 @@ export default function Home() {
   const keys = useQuery({ queryKey: ["keys"], queryFn: api.listKeys });
   const { operationsBlocked, retryAfter, refreshOperationLimit } =
     useOperationLimit();
-  const keyList = keys.data?.keys ?? [];
+  const ownKeys = keys.data?.keys ?? [];
+  const keyList = ownKeys.filter((key) => !key.blocked_extra);
   const hasKey = keyList.length > 0;
   const newKeyIdentifier =
     newKey &&
@@ -344,6 +343,7 @@ export default function Home() {
       <div className="flex min-w-0 flex-[999_1_520px] flex-col gap-5">
         <h1 className="sr-only">My key</h1>
         {notices}
+        <ExtraKeysNotice keys={ownKeys.filter((key) => key.blocked_extra)} />
         {keys.isLoading ? (
           <div
             role="status"
@@ -533,11 +533,7 @@ export default function Home() {
             }
           >
             {section === "/organization" && canViewOrganization ? (
-              <AdminOrganization
-                budgetsEnabled={!!config?.hierarchical_budgets_enabled}
-                email={user?.email}
-                isAdmin={isAdmin}
-              />
+              <AdminOrganization email={user?.email} isAdmin={isAdmin} />
             ) : section === "/my-key" || section === "/analytics" ? (
               <div className="mx-auto max-w-[1080px] px-4 pb-14 pt-9 sm:px-8">
                 {section === "/analytics" ? <PersonalAnalytics /> : myKey}
@@ -547,7 +543,7 @@ export default function Home() {
                 {section === "/users" && isAdmin ? (
                   <AdminUsers localUsersEnabled={localUsersEnabled} />
                 ) : section === "/teams" && isAdmin ? (
-                  <AdminTeams budgetWindows={config?.team_budget_windows} />
+                  <AdminTeams />
                 ) : section === "/keys" && isAdmin ? (
                   <AdminKeys
                     saveApiKeysInDb={config?.save_api_keys_in_db}

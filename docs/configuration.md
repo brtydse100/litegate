@@ -20,6 +20,30 @@ becomes `MANAGEMENT_API_KEY`.
 
 Start from [`deploy/docker-compose/config.yaml`](../deploy/docker-compose/config.yaml)
 for Docker Compose or [`.env.example`](../.env.example) for local development.
+The bundled Docker and Helm files list only the settings most installations
+need; add any other setting from this page when you need it.
+
+## Helm values
+
+Every setting on this page goes under `config` in camelCase: `logo_url` becomes
+`config.logoUrl`. The exception is `oidc_require_team_mapping`, which is
+`config.ssoRequireTeamMapping`. `organizationHierarchy` and
+`organizationHierarchyFile` stay at the top level, as does
+[`budgetWindows`](#budget-windows-nightly). A setting you leave out uses
+the default listed here. Sync, analytics and key-rotation timing settings are in
+[governance and analytics](governance-and-analytics.md#configuration-parity).
+
+The chart also accepts these top-level values, which its `values.yaml` does not list:
+
+| Value | Default | Purpose |
+| --- | --- | --- |
+| `nameOverride`, `fullnameOverride` | empty | Kubernetes resource names |
+| `resources`, `nodeSelector`, `tolerations`, `affinity` | empty | Pod resources and scheduling |
+| `extraVolumes`, `extraVolumeMounts` | empty | Additional pod volumes |
+| `extraObjects` | empty | Additional Kubernetes resources, such as an OpenShift Route |
+| `customCA` | empty | [CA bundle](../DEPLOYMENT.md#custom-cas-and-additional-resources) from a ConfigMap or Secret |
+| `organizationHierarchyFile` | empty | [Hierarchy JSON](organization.md#json-file-input) from a ConfigMap |
+| `persistence.accessMode` | `ReadWriteOnce` | Access mode of the created volume claim |
 
 ## Core and authentication settings
 
@@ -45,11 +69,11 @@ for Docker Compose or [`.env.example`](../.env.example) for local development.
 | `oidc_jwks_uri` | empty | Manual signing-key endpoint; set with the authorization and token endpoints |
 | `oidc_groups_claim` | `groups` | Group path in the verified ID token or generic UserInfo; dot notation supported |
 | `oidc_group_team_mapping` | `{}` | SSO group to existing LiteLLM team ID or team-ID list |
-| `oidc_require_team_mapping` | `false` | Deny SSO login when no configured team matches |
+| `oidc_require_team_mapping` | `false` | Deny SSO login when no configured team matches and no default team is set |
 | `sso_default_team_id` | empty | Existing LiteLLM team added to every SSO user in addition to group-mapped teams |
 | `inherit_litellm_admin` | `false` | Grant LiteGate admin access to a matching full LiteLLM `proxy_admin` |
 | `admin_emails` | empty | Comma-separated SSO administrator emails |
-| `admin_groups` | empty | Comma-separated SSO administrator groups |
+| `sso_admin_groups` | empty | Comma-separated SSO administrator groups; `admin_groups`, its earlier name, still works |
 | `local_auth_username` | empty | Bootstrap administrator username |
 | `local_auth_password` | empty | Bootstrap administrator password |
 | `local_users_enabled` | `true` | Allow administrator-created local accounts and show their administration page |
@@ -64,7 +88,7 @@ bulk key editing. It is not a user credential or a scoped token.
 LiteLLM administrator status is used only when `inherit_litellm_admin` is
 enabled. It recognizes the full `proxy_admin` role; read-only, organization, and
 team administrator roles are not promoted to installation-wide LiteGate admin.
-Otherwise, SSO administrators come from `admin_emails` or `admin_groups`, and a
+Otherwise, SSO administrators come from `admin_emails` or `sso_admin_groups`, and a
 local account must have LiteGate's `admin` role. Team mapping never grants
 administrator access.
 
@@ -155,7 +179,7 @@ the first matched team in configuration order becomes the primary team for new
 or regenerated keys. Existing keys require regeneration or an administrator
 update. Teams and their budget/model policy must already exist in LiteLLM. A
 mapping error fails login; enabling `oidc_require_team_mapping` also rejects an
-SSO user with neither a group nor organization-email mapping. See
+SSO user with no group mapping, organization-email mapping or default team. See
 [Authentication and security](authentication.md#mapping-sso-groups-to-litellm-teams)
 for lifecycle and removal behavior.
 
@@ -168,13 +192,17 @@ whitespace and ignores case; existing ID matching remains exact. Authenticated S
 existing remote account as an operator assignment; local accounts require exact IDs.
 
 Email and `ssoGroups` matches use the same single-path resolver. Compatible
-ancestor matches select the deepest team and its inherited budget. Conflicting
-paths reject access rather than selecting one by order. Ancestor membership,
-key migration, and enforced allowances use the existing hierarchy lifecycle.
+ancestor matches select the deepest team and its budget policy. Conflicting
+paths reject access rather than selecting one by order. Team membership, key
+migration, and enforced allowances use the existing hierarchy lifecycle. A
+person with conflicting or removed mappings does not fail the organization sweep
+for everyone else; their key keeps its current cap until the mapping is fixed. To
+free their share of the budget, block or delete their key in LiteLLM.
 
-Startup awaits the first hierarchy reconciliation attempt before serving requests,
-then sweeps every `organization_sync_interval_seconds` (default `900`, allowed
-`60`–`86400`). Budget and per-user limit edits wake the sweep early. A failed or
+The first hierarchy synchronization runs beside startup: LiteGate loads its
+database and hierarchy, serves requests at once, and readiness does not wait for
+the pass. It then sweeps every `organization_sync_interval_seconds` (default `900`,
+allowed `60`–`86400`). Changes to people's amounts wake the sweep early. A failed or
 unverified pass retries after a minute, then backs off by doubling up to the
 interval while the problem persists; passes are always at least 60 seconds
 apart. Sign-in and key operations synchronize their own user immediately. Period
@@ -199,12 +227,13 @@ claims, remain authoritative. Subject-based login, email verification and existi
 bindings are unchanged; new SSO users are provisioned keylessly only at login.
 
 Existing keys keep their secrets, aliases, model access and spend during policy
-migration. Per-user errors remain visible; finishing the startup attempt does
+migration. Per-user errors remain visible; finishing the first attempt does
 not guarantee every remote write succeeded. Review synchronization errors and
 retry after correcting upstream availability or conflicting assignments.
-The Helm startup probe allows 30 minutes before liveness checks begin; installations
-with larger migrations must allow more startup time. No new backend setting is
-required.
+A large migration does not delay the health probes. Until the first pass has
+verified everyone's spend, people already synchronized sign in immediately, and a
+sign-in or key operation that changes a budget reads everyone's spend first; if
+that read fails, no cap changes. No new backend setting is required.
 
 In 2.15.1, `organization_mapping`, `organization_mapping_file`,
 `config.organizationMapping`, and `config.organizationMappingFile` are removed.
@@ -222,6 +251,83 @@ See [YAML example](examples/organization-hierarchy.yaml) and
 [JSON hierarchy value](examples/organization-hierarchy.json). JSON is the value
 of `ORGANIZATION_HIERARCHY` or the contents of `organization_hierarchy_file`;
 it uses the existing hierarchy schema, not the removed standalone mapping schema.
+
+## Budget windows (nightly)
+
+One weekly schedule for every team in `organizationHierarchy`. Each window has
+its own budget, and spend starts at $0 when a window opens. Set it as the
+top-level Helm value `budgetWindows`, as the same block in `config.yaml`, or as
+JSON in `BUDGET_WINDOWS`. It is empty (off) by default.
+
+```yaml
+budgetWindows:
+  timezone: Europe/Berlin
+  windows:
+    morning:   {days: mon-fri, hours: "08:00-13:00", budget: 40}
+    afternoon: {days: mon-fri, hours: "13:00-18:00", budget: 40}
+    weekend:   {days: sat-sun, budget: 10}   # no hours = all day
+```
+
+- `timezone` is an IANA name such as `Europe/Berlin` or `UTC`.
+- `days` are weekdays, ranges or a comma-separated mix; without it, every day.
+  `hours` that end at or before their start end on the next day. Windows may not
+  overlap.
+- `budget` is each team's default in dollars. A window without one is unlimited.
+  Times that no window covers have no limit.
+
+A team can set its own amounts in `organizationHierarchy`. A window it does not
+name keeps the default:
+
+```yaml
+budget: {groupTotal: 200, windows: {morning: 15, weekend: unlimited}}
+```
+
+The default applies to teams that hold people. A team with sub-teams has a window
+budget only if it sets one, and it then covers everyone below it.
+
+### LiteLLM support
+
+Windows need a LiteLLM with scheduled team budgets
+([BerriAI/litellm#56337](https://github.com/BerriAI/litellm/pull/56337), not yet in
+a release). At startup LiteGate tests the feature itself, not the version: it
+creates a temporary team `litegate-window-probe-…`, reads it back and deletes it.
+Patched images therefore work.
+
+| LiteLLM | What applies |
+| --- | --- |
+| Supports windows | Windows replace `groupTotal`, `perUser` and `duration` |
+| Does not support them | LiteGate starts normally, logs a warning, ignores the windows and uses `groupTotal`, `perUser` and `duration`. The warning names teams that have no budget limit then |
+| Cannot be reached | LiteGate starts with the last known answer and tests again every minute |
+
+Keep `groupTotal` configured as the fallback. After upgrading LiteLLM, restart
+LiteGate so that it tests again.
+
+### How limits apply
+
+- LiteLLM stops each team at its window budget. LiteGate enforces parent teams'
+  windows and people's shares through key caps about once a minute, so spend can
+  go slightly over those. Run a single replica.
+- An amount changed in configuration applies at once. A changed schedule applies
+  when the open window ends.
+- LiteLLM teams outside `organizationHierarchy` are not touched, and
+  `budgetWindows` without a hierarchy only logs a warning.
+
+### Splitting a window among people
+
+Until someone saves a split, a team's people share its window budget without
+personal limits. Administrators and team owners split it on the Organization page,
+in percent or dollars, for every window or for one:
+
+- Someone without a share gets an equal one (the budget divided by the number of
+  people). **Reset to equal split** gives everyone that.
+- Shares may add up to more than 100%; the team still stops at its own budget.
+- Dollars are saved as a share of the window they were entered for. For every
+  window, that is the open window or the next one with a limit.
+- An unlimited window has no personal limits.
+- Owners cannot change the team's window budget or raise their own share.
+
+While windows are on, splits replace the amounts set per person. Those amounts are
+kept and apply again when windows are off.
 
 ## Key defaults
 
@@ -288,8 +394,8 @@ copy. Owners can reveal their own keys, and administrators can reveal keys from
 the installation key list. Keys created before enabling storage, or outside
 LiteGate, have no recoverable copy; owners must regenerate them once to save a
 replacement. Revealing a key does not rotate it or reset its spend. While
-enforced organization budgets apply (`hierarchical_budgets_enforced`), a managed
-key cannot be replaced, so the page explains this instead of offering
+enforced organization budgets apply (whenever `organizationHierarchy` is
+configured), a managed key cannot be replaced, so the page explains this instead of offering
 **Regenerate key**; the existing key keeps working.
 
 Stored secrets are plaintext, so the database, its volume, and its backups contain
@@ -346,15 +452,6 @@ not copy the key budget onto the user, but upstream defaults can independently
 introduce user/member caps. Sending an unset budget during user creation does
 not reliably override those defaults.
 
-For existing keys with duplicate individual caps, administrators can explicitly
-select **Use key budget as the individual allowance** in the key editor. It
-requires exactly one key per owner and verifies removal of personal and
-team-member caps while preserving shared team budgets. This also works for
-newly generated keys that inherited an upstream cap. Later external policy or
-default changes may reintroduce those caps; align LiteLLM defaults with the
-per-key policy rather than relying on migration alone. See
-[administrator-only bulk editing](features.md#administrator-only-bulk-editing).
-
 Administrators can override supported settings later with the portal bulk editor
 or `PATCH /api/v1/keys/bulk`. Normal users cannot bulk-edit keys. See
 [Features and access model](features.md#administrator-only-bulk-editing).
@@ -363,173 +460,6 @@ Regeneration carries the accumulated spend from the old credential into its
 replacement. This prevents users from refreshing a per-key allowance by rotating
 the key. LiteLLM also tracks spend at user and team scope; configure those budgets
 as an additional shared ceiling when a person may own keys outside LiteGate.
-
-### Scheduled team budget windows (nightly)
-
-`team_budget_windows` (Helm `config.teamBudgetWindows`, or `TEAM_BUDGET_WINDOWS`
-as JSON) defines one schedule of budget windows that every team shares. When a
-window opens, the team's spend in it starts at $0 under that window's cap; when
-it ends, the next window's cap applies. Outside every window there is no cap.
-
-```yaml
-team_budget_windows:
-  timezone: UTC+2              # or an IANA name such as Europe/Berlin
-  windows:
-    - id: weekday-morning
-      days: [mon, tue, wed, thu, fri]
-      start: "08:00"
-      end: "13:00"
-      default_team_budget: 40  # every team's cap here; leave out for unlimited
-    - id: weekday-afternoon
-      days: [mon, tue, wed, thu, fri]
-      start: "13:00"
-      end: "18:00"
-      default_team_budget: 40
-    - id: weekend
-      days: [sat, sun]         # any days: weekends, one day, every day
-      start: "00:00"
-      end: "00:00"             # the same start and end is a whole day
-      default_team_budget: 10
-  team_budget_overrides:       # only teams whose caps differ
-    product:
-      weekday-morning: 15
-    research:
-      weekend: null            # unlimited
-```
-
-- `id` names the window. It is required, unique, and made of lowercase letters,
-  digits, `-` and `_`. The UI labels windows by their days and hours and shows
-  the id on hover.
-- `days` defaults to every day. An end at or before the start wraps past
-  midnight.
-- `default_team_budget` is the cap every team gets in that window. Without it,
-  the window is unlimited.
-- `team_budget_overrides` sets the cap for specific team IDs, listing only the
-  windows that differ; `null` is unlimited. Every other window keeps its
-  `default_team_budget`.
-
-A team's cap in a window comes from, in order:
-
-1. Its entry under `team_budget_overrides`. These are read-only in the admin UI, and API changes
-   to them return `409`.
-2. A custom cap or unlimited chosen in the team dialog or with the team API.
-3. The window's `default_team_budget`.
-
-`timezone` takes an IANA name (`Europe/Berlin`, `America/New_York`, `UTC`) or
-a whole-hour offset from `UTC-12` to `UTC+14` (`UTC+2`, `UTC-5`). An offset is a
-fixed clock that never changes for daylight saving; LiteGate uses the matching
-`Etc/GMT` zone (`UTC+2` becomes `Etc/GMT-2`, since `Etc/GMT` inverts the
-sign). Use an IANA name when windows should follow
-daylight saving. Half-hour offsets such as `UTC+5:30` are not supported.
-
-Startup validates the schedule (a known timezone, `HH:MM`
-times, no overlapping windows) and rejects duplicate ids and `team_budget_overrides`
-entries that name an unknown window.
-
-LiteGate enforces the windows on any LiteLLM version, through the team
-`max_budget` LiteLLM already enforces:
-
-- When a window opens, LiteGate records the team's spend and sets its
-  `max_budget` to that spend plus the window's cap, so the team can spend
-  exactly its cap in the window. An unlimited window, and the time outside every
-  window, clear `max_budget`. Spend left in one window does not carry over.
-- LiteGate stores the open window and the spend at its start in the team's
-  LiteLLM metadata (`litegate_window_state`); there is no extra database.
-  Restarting LiteGate never refills a window, and edges missed while it was
-  down are applied when it starts. Until then the previous cap stays in force.
-- Changing a team's cap while its window is open keeps the spend already used
-  in that window, including a change from or to Unlimited.
-- While windows are on they are the authority: every team's own reset period
-  is cleared (organization groups included, so a group's spend on the
-  Organization page becomes all-time spend), its own `max_budget` is hidden in
-  the team dialog, and `max_budget`, `budget_duration` or `budget_limits` in a
-  team create or update return `422`.
-- LiteLLM records spend in batches, so a team can go slightly over its cap
-  before it is blocked, as with any LiteLLM budget. A cap changed directly in
-  LiteLLM is corrected at the next window edge, team save or restart.
-- Windows never reset a team's or key's total spend, and they cap the team as a
-  whole. Per-person allowances keep their own budgets and reset periods; a
-  person is blocked by whichever limit they reach first.
-
-- In the team dialog, each window offers **Config** (the configured cap),
-  **Custom** (an amount) or **Unlimited**; windows that `team_budget_overrides`
-  sets for the team show "Set in config for this team" instead. The team API takes the same
-  choice as `window_budgets`, keyed by window id, for example
-  `{"weekday-morning": 15, "weekday-afternoon": "config", "weekend": null}`.
-  Custom choices are stored in the team's LiteLLM metadata under
-  `litegate_window_budgets`.
-- The Teams page lists every window with the one open now highlighted (or, outside
-  every window, when the next one opens), with each window's budget and the
-  time until the open one resets. Each team row shows only the open window:
-  spend of its cap, what is left, when it resets, and a `config` or `custom`
-  tag. Outside every window, the row says so and names the next window and the
-  team's cap in it. The team dialog shows the cap each choice gives the team.
-  While windows are on, a team's own budget and reset period are not shown.
-  Organization-managed teams get the same team-level window caps on top of their
-  per-user key budgets.
-- At startup and at every window edge, LiteGate puts every team on the open
-  window, writing only the teams that differ. This applies changed
-  `default_team_budget` and `team_budget_overrides` values and gives teams
-  created outside LiteGate (directly in LiteLLM or by the organization sync)
-  their caps. Failed writes are retried every minute until the next edge. Each
-  pass is audited once as `team.budget_windows_applied`. Team IDs under
-  `team_budget_overrides` that LiteLLM does not have are logged as a warning.
-- Scheduled `budget_limits` entries written by earlier nightly builds are
-  removed at startup; plain `budget_limits` entries are kept.
-- Removing `team_budget_windows` clears, at the next start, the `max_budget`
-  LiteGate set on each team and its window state. The team's earlier budget and
-  reset period are not restored.
-- LiteGate runs the window timer in its own process, so run one replica (as
-  production already requires).
-
-#### Member splits
-
-While windows are on, each team's window budget is split among its members on
-the **Organization** page, in the people card of the team you open. Opening a
-team of people shows its split editor directly. Opening a group with sub-teams
-lists its teams (and its own direct members, if any) as collapsed sections,
-nested down to the people; opening a section shows that team's editor, saved
-per team. For team owners an opened team's usage report opens only from its
-**Usage report** button, and closing it keeps the team and its editor open.
-Administrators can also open **Member split** on the Teams page, for teams
-outside the organization.
-
-- A team's split is edited by LiteGate administrators, by organization team
-  owners for their own team and every team below it, and by the team's LiteLLM
-  team admins, their own share included. They cannot change the team's budget
-  itself: window caps stay with administrators, and an organization group's
-  budget with a parent owner or administrator.
-- A split is in **percent of the window** or **dollar amounts**. A percent
-  follows each window's size (60% of a $100 window is $60, of a $50 window
-  $30). Switching between them clears the amounts.
-- One split applies to **every window**; a window can have **its own split**
-  that replaces it there. Members left empty get an equal share
-  (window budget ÷ members).
-- Splits may add up to more than the window budget. The team's window cap still
-  applies, so once the team reaches it nobody on the team can spend until the
-  next window. Unlimited windows and the time between windows have no member
-  limits. The editor sums it up in one warning line; its details open on
-  request, and that choice is remembered in the browser.
-- Until a split is saved, only the team's window cap applies. **Reset to equal
-  split** clears every amount, per-window splits included, so each member gets
-  an equal share.
-- Each member's limit is a LiteLLM team-member budget (`max_budget_in_team`),
-  shared by all their keys in that team. At every window edge LiteGate records
-  each member's team spend and sets their limit to that spend plus their
-  allowance, so a restart never refills a window. The split is stored in the
-  team's metadata as `litegate_window_split`, the per-window starts as
-  `litegate_window_members`. Saves and resets are audited as
-  `team.window_split_updated` and `team.window_split_reset`.
-- Organization member overrides are not used while windows are on: the
-  override endpoint returns `409`.
-- On a team with a split, the split replaces organization per-person key caps:
-  managed keys in that team are left without their own `max_budget`, and
-  LiteGate stops clearing team-member budgets there. People lists show those
-  allowances as "Replaced by window split".
-- Like team caps, a member limit can be passed by requests already in flight
-  when it is reached.
-
-This setting is in nightly `dev-*` images only.
 
 ## Portal integration settings
 
@@ -675,7 +605,7 @@ oidc_client_id: "litegate"
 oidc_client_secret: "replace-me"
 oidc_redirect_uri: "https://litegate.example.com/api/auth/callback"
 
-admin_groups: "litegate-admins"
+sso_admin_groups: "litegate-admins"
 oidc_group_team_mapping:
   Engineering: "team-engineering"
 oidc_require_team_mapping: true

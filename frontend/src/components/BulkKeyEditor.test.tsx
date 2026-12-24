@@ -549,7 +549,7 @@ describe("BulkKeyEditor", () => {
     );
   });
 
-  it("offers model choices and explicitly requests removal of separate user caps", async () => {
+  it("offers model choices", async () => {
     vi.mocked(api.bulkUpdateKeys).mockResolvedValue({
       updated: 1,
       failed: 0,
@@ -564,20 +564,15 @@ describe("BulkKeyEditor", () => {
     fireEvent.change(screen.getByLabelText("Maximum budget"), {
       target: { value: "150" },
     });
-    fireEvent.click(
-      screen.getByRole("checkbox", {
-        name: "Use key budget as the individual allowance",
-      }),
-    );
+    expect(screen.queryByText(/individual allowance/)).not.toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", { name: "Apply settings to 1 key" }),
     );
     await waitFor(() =>
-      expect(api.bulkUpdateKeys).toHaveBeenCalledWith(
-        ["key-1"],
-        { max_budget: 150, models: ["model-b"] },
-        true,
-      ),
+      expect(api.bulkUpdateKeys).toHaveBeenCalledWith(["key-1"], {
+        max_budget: 150,
+        models: ["model-b"],
+      }),
     );
   });
 
@@ -704,40 +699,6 @@ describe("BulkKeyEditor", () => {
     expect(
       screen.getByRole("checkbox", { name: "Select Alice" }),
     ).not.toBeChecked();
-  });
-
-  it("migrates an existing allowance without edits and preserves that choice on retry", async () => {
-    vi.mocked(api.bulkUpdateKeys)
-      .mockResolvedValueOnce({
-        updated: 0,
-        failed: 1,
-        results: [{ key: "key-1", updated: false, error: "Retry migration" }],
-      })
-      .mockResolvedValueOnce({
-        updated: 1,
-        failed: 0,
-        results: [{ key: "key-1", updated: true }],
-      });
-    renderEditor();
-    fireEvent.click(
-      await screen.findByRole("checkbox", { name: "Select Alice" }),
-    );
-    fireEvent.click(
-      screen.getByRole("checkbox", {
-        name: "Use key budget as the individual allowance",
-      }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Apply settings to 1 key" }),
-    );
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Retry failed" }),
-    );
-    await waitFor(() => expect(api.bulkUpdateKeys).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(api.bulkUpdateKeys).mock.calls.slice(-2)).toEqual([
-      [["key-1"], {}, true],
-      [["key-1"], {}, true],
-    ]);
   });
 
   it("selects every result, not only the visible page", async () => {

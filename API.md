@@ -95,9 +95,9 @@ audited, without submitted values. See [the focused guide](docs/dynamic-policy-e
 
 ## Organization reporting
 
-System administrators retain full access. Designated users who administer a
-configured root through LiteGate roles or a current native LiteLLM role can read
-that subtree. Every endpoint scopes groups, users, usage, totals, and metadata;
+System administrators retain full access. Users listed in `owners:` of a
+configured group can read that subtree; a native LiteLLM team-admin role does
+not grant access. Every endpoint scopes groups, users, usage, totals, and metadata;
 an omitted selector never widens a delegated user's access. LiteLLM key actors
 cannot use these capabilities. See [configuration](docs/governance-and-analytics.md).
 
@@ -107,18 +107,26 @@ cannot use these capabilities. See [configuration](docs/governance-and-analytics
 
 - `GET /api/v1/organization/children?parent=<id>`: lightweight direct-child
   metadata. Omit `parent` for roots. Returns `enabled`, `levels`, `groups`,
-  `total_users` and `issues`; groups include `has_children` and configured
+  `total_users`, `issues`, `team_issues` and `blocked_extra_keys`; groups include `has_children` and configured
   allowance/membership metadata, with no live spend or descendant LiteLLM reads.
+  `team_issues` lists LiteLLM teams an administrator must review as
+  `{team_id, name, error}` and is always empty for owners. A group's `team_id`
+  is `null` for owners of a group below the first level, because the ID spells
+  out the full path.
 - `GET /api/v1/organization/groups/{id}`: the selected group's metadata and
   current team spend/status. Reads only that team's live details; returns
   `has_children` and `spend_scope: "team"`. `group_spend` here is that team's own
   spend, not a descendant aggregate. Upstream failures appear as that group's
   `sync_error` and unavailable spend so other branches remain navigable.
 - `GET /api/v1/organization`: configured levels/groups, effective allowances,
-  aggregate team/descendant cycle spend, tracking targets, member counts, and synchronization issues. When disabled,
-  returns `enabled: false`.
+  aggregate team/descendant cycle spend, tracking targets, member counts, synchronization issues and
+  `team_issues`. A group whose LiteLLM team does not exist yet has zero spend and no `sync_error`. When disabled,
+  returns `enabled: false`. `blocked_extra_keys` here and on `children` lists
+  `user_id` and key names (`keys`) of people with blocked keys beside their
+  working one, as of the last synchronization. It is empty for group owners.
 - `GET /api/v1/organization/users?node=<id>&page=1&page_size=25`: paginated users,
-  current paths, per-key allowances, and key spend. Page size is at most 100.
+  current paths, per-key allowances, key spend, and `blocked_extra_keys` (key
+  names, empty for group owners). Page size is at most 100.
   Repeat `node` (up to 50 groups) to combine several groups; omit it for every
   group the caller may see. Each group is checked against the caller's scope.
 - `GET /api/v1/organization/usage?node=<id>&start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`:
@@ -153,55 +161,28 @@ The bucket for users assigned directly to the selected group has `id: null` and
 the label `Direct members`; a child with that name has its own non-null ID.
 
 Helm-managed team budget changes, deletion, and member moves receive `409`.
-When `TEAM_BUDGET_WINDOWS` is set (nightly), team create and update accept
-`window_budgets` (`{"weekday-morning": amount, null or "config"}`, keyed by
-window id; null = unlimited, `"config"` = follow the configuration). This also
-works on Helm-managed teams. LiteGate records custom choices in the team's
-LiteLLM metadata (`litegate_window_budgets`) and sets the team's `max_budget`
-for the open window (its spend when the window opened plus the cap; null when
-unlimited), with the window state in `litegate_window_state`; a created team
-gets every configured cap it does not override. Changing a window that the configuration's `team_budget_overrides` block sets for
-that team returns `409`. Unknown windows, `window_budgets` without a configured
-schedule, and `max_budget`, `budget_duration` or `budget_limits` while windows
-are configured return `422`. Team list responses
-include each team's custom choices as `window_budgets` and its
-configuration-set caps as `window_config`. `GET /api/v1/budget-windows`
-(administrators) returns the schedule with each window's `id` and
-`default_team_budget`.
-`GET /api/v1/teams/{team_id}/budget-windows` (administrators) returns each
-window's `max_budget`, `source` (`config` or `custom`), `locked` (set by
-`team_budget_overrides`), `current_spend` (spend since the open window opened;
-0 for other windows), `active` and `next_start` (when the window next opens). `GET /api/portal-config`
-returns the schedule without caps as `team_budget_windows`; its `timezone` is
-as configured (for example `UTC+2`) and `zone` is the IANA zone LiteGate uses
-(`Etc/GMT-2`).
-
-Member splits (nightly): `GET /api/v1/teams/{team_id}/window-split` is for
-LiteGate administrators, organization team owners of that team, and its
-LiteLLM team admins; LiteLLM-key identities other than administrators get
-`403`. It returns `split` (`{mode, default, windows}` or null), `members`, each
-window with its `cap`, `allowances` (per window and member; null is no limit),
-`open_window` and `actor_user_id`. The same people may edit: `PUT` with
-`{mode: "percent" | "dollars", default, windows}` saves a split and applies the
-open window at once; percentages above 100, negative amounts, unknown windows
-and non-members return `422`.
-While windows are on, `GET /api/v1/organization/budgets` reports each group's
-`member_budgets_in: "window-split"` and `team_id`, members get
-`can_edit: false`, the member override `PATCH` returns `409`, and organization
-user rows add `window_split: true` where a split replaces `per_user`.
-`POST /api/v1/teams/{team_id}/window-split/reset` clears every amount so each
-member gets an equal share (same `403` rule). Both are audited.
 Bulk-key budget or team changes report per-item failures for managed keys.
 Personal `/api/keys` responses can add `organization_managed`, `user_budget`,
 `user_spend`, `user_budget_available`, `organization_path`, and `policy_error`.
+With or without an organization, a blocked key beside the person's working key
+carries `blocked_extra: true`.
+While budget windows are on, `user_budget` and `user_spend` are the person's share
+of and spend in the open window, and `budget_window` is `{name, until,
+team_budget}`: the open window (null between windows), when it closes or the next
+one opens, and the team's budget in it (null when unlimited).
 The compatibility-named budget/spend fields come from actual key metadata,
 not a separate user or member allowance. Missing budget metadata still returns
 healthy key metadata with `user_budget_available: false`, null budget/spend, and
 a policy warning. Null budget means no individual cap only when
 `user_budget_available` is true. Removed or conflicting mappings retain managed
-status and report a warning. See [Organization hierarchy](docs/organization.md).
+status and report a warning. `policy_error` is the signed-in user's own
+synchronization error in plain language (for example a key move blocked by an
+unmanaged team's settings), naming only their own identifiers and the teams
+involved. Organization people listings show owners each person's `sync_error`
+with team paths and names outside the owner's scope replaced. See [Organization hierarchy](docs/organization.md).
 Managed keys belong to their owner's deepest mapped group. Each hierarchy group
-has a unique real LiteLLM team. `group_total` is that group's informational target;
+has a unique LiteLLM team ID; the team exists while someone is in the group, or when
+`litellmTeamId` names an existing one. `group_total` is that group's informational target;
 `group_spend` sums its team and descendant teams once each. Ancestor targets do
 not enforce request limits. Explicit per-key migrations are rejected for managed
 owners, including those awaiting provisioning; their inherited policy is synchronized automatically.
@@ -227,17 +208,20 @@ Portal SSO supports verified OIDC ID tokens or generic OAuth with authenticated
 UserInfo. Both use `GET /api/auth/login` and `GET /api/auth/callback`; the latter
 requires an authorization `code` and browser-bound signed `state` matching its
 HttpOnly state cookie. `GET /api/auth/config` reports `sso_enabled: true` for
-either configured mode. Generic provider failures or malformed identities return
-502, an explicitly unverified email returns 403 when
-`generic_require_verified_email` is enabled (the default), and invalid state
-returns 400. Set that option to `false` to permit unverified email in generic SSO.
+either configured mode. A failed callback (invalid state, provider failure,
+malformed identity, an explicitly unverified email when
+`generic_require_verified_email` is enabled (the default), or an organization
+mapping error) issues no session and redirects with `303` to
+`/login?error=<code>`; the URL carries only the code (see
+[sign-in error codes](docs/authentication.md#sign-in-error-codes)).
+Set that option to `false` to permit unverified email in generic SSO.
 Generic UserInfo role fields never grant administrator privileges. See
 [authentication setup](docs/authentication.md#generic-oauth-sso).
 
 Organization hierarchy members' `userIds` accept exact user IDs and normalized
 SSO emails. Email and group matches must share one organizational path.
-`oidc_require_team_mapping` accepts either assignment; a default team alone
-does not satisfy it. Local identities never inherit policy by SSO email.
+`oidc_require_team_mapping` accepts either assignment, or a default team
+outside the hierarchy. Local identities never inherit policy by SSO email.
 First SSO login provisions the actual subject without a key. Existing 2.15.0
 canonical bindings remain valid; no provisioning endpoints are added.
 Generic OAuth uses `generic_require_verified_email` consistently for every
@@ -412,36 +396,13 @@ Preservation includes MCP/tag rate limits, policies and prompts. Administrator
 key updates and deletions share rotation's owner lock and recheck live ownership;
 updates targeting an already replaced key return a conflict for that item.
 Rotation rejects detected changes to the source policy before revoking it and
-returns the verified replacement expiration. Keys with additional budget windows
+returns the verified replacement expiration, which is up to a minute earlier
+than the source key's and never later. Keys with additional budget windows
 also require administrator-assisted rotation to retain their usage counters.
 
-To use the key's budget as its owner's individual allowance, explicitly include
-`"use_key_budget_only": true` alongside `keys` and optional `settings`. For example:
+The request accepts only `keys` and `settings`; `settings` is required. The
+`use_key_budget_only` option was removed in 3.1.2 and is refused with 422.
 
-```json
-{
-  "keys": ["key-1"],
-  "settings": { "max_budget": 100, "budget_duration": "30d" },
-  "use_key_budget_only": true
-}
-```
-
-This administrator-only migration requires exactly one key for each owner and
-a finite key budget. LiteGate saves and verifies the key budget, then clears
-the owner's personal `max_budget` and the member's `max_budget_in_team` in
-that key's team. Shared team budgets, spend, roles, rate limits and model policy
-are preserved. Omit `settings` to migrate an already-budgeted key without
-changing its settings. Normal edits leave user budgets untouched.
-
-LiteGate verifies the upstream user and membership records rather than assuming
-that a successful HTTP response cleared a budget. Unsupported LiteLLM versions
-or incomplete verification produce a per-key failure. Key settings and some
-individual caps may already have changed; retry failed keys after resolving the
-reported error. The audit event records whether the migration was requested.
-Migration shares the owner's lifecycle lock with key regeneration and deletion,
-and rechecks ownership and managed-policy restrictions after acquiring it.
-Uncapped roster-only members are accepted only when LiteLLM confirms their
-membership without an unresolved budget record or inherited member cap.
 Regeneration preserves a known finite individual key budget and reset interval
 for unmanaged keys, along with recorded spend. An unverifiable replacement is
 revoked before the old key is deleted. Managed keys retain their hierarchy policy.
@@ -629,8 +590,8 @@ dependency diagnostics.
 
 ### Startup hierarchy reconciliation and stored keys
 
-When hierarchy policy is configured, startup awaits its first reconciliation
-attempt, then sweeps every `ORGANIZATION_SYNC_INTERVAL_SECONDS` (default 900)
+When hierarchy policy is configured, the first reconciliation attempt runs beside
+startup without delaying requests or either health probe, then sweeps run every `ORGANIZATION_SYNC_INTERVAL_SECONDS` (default 900)
 and sooner after budget edits. Existing accounts may be discovered by an
 unresolved configured email after complete paginated exact-match validation.
 This is an operator assignment, not proof of an SSO login identity; unknown users
@@ -677,52 +638,71 @@ LiteGate limits remain enforced.
 
 ## Scoped budget proposals
 
-These routes require `hierarchical_budgets_enabled` and Organization scope:
+These routes require a configured `organizationHierarchy` and Organization scope:
 
 - `GET /api/v1/organization/budgets`: revisioned scoped allocations and native
-  capability limitations. `mode` is `preview` with `applied: false`, or
-  `enforced` with `applied: true` when `hierarchical_budgets_enforced` is set.
-  Each user's `mode` is `automatic`, `manual`, or `fixed` (an unbudgeted group's
-  `perUser`); `allocation` is the cap enforcement applies. Only members who
-  signed in or hold a key are listed.
-- `PATCH /api/v1/organization/budgets/groups/{id}`: `{revision, amount}` assigns
-  a child allocation within its parent's existing budget. A team administrator
-  cannot change their own team's assigned total; only a parent-scope or system
-  administrator may assign that total. Direct requests to change it return 403.
+  capability limitations. With a configured hierarchy `mode` is `enforced` with
+  `applied: true`.
+  Users are listed only on teams without sub-teams; a parent group's `users` is
+  empty. Each user's `mode` is `automatic` (budget / participants), `manual`, or
+  `fixed` (a team without a budget: `perUser`); `allocation` is that share or
+  manual amount, which `perUser` never limits, or `perUser` for people with
+  neither. The key cap can be lower: spend also stops at every budgeted group
+  above. Only members who signed in or hold a key are listed. Each group
+  reports `assigned` (its budget, 0 without one), `allocated` (child teams'
+  budgets, counting the budgets below a child without one, or the sum of its people's shares), `remainder` (`assigned` minus
+  `allocated`, negative when overcommitted, null without a budget) and
+  `overcommitted` (boolean).
+- Team budgets come only from configuration (`groupTotal`); no endpoint changes
+  them. `PATCH /api/v1/organization/budgets/groups/{id}` was removed in v3.2.0.
 - `PATCH /api/v1/organization/budgets/groups/{id}/users/{user_id}`:
-  `{revision, amount}` sets a manual direct-user override. Null restores auto.
+  `{revision, amount}` sets a manual override for a person of a team without
+  sub-teams (404 otherwise). Null restores the equal share. Overrides may add up
+  to more than the team's budget, but one that is higher than the team's whole
+  budget is refused with 422 unless it lowers an amount already above it.
 - `POST /api/v1/organization/budgets/activate`: `{revision}` is system-admin
   only and currently returns 503. Enforcement is enabled by configuration.
-- Each group also reports `per_user` (the effective per-user limit),
-  `per_user_config` (the configured `perUser`), `per_user_override` (set in the
-  portal, or null) and `can_edit_per_user` (system administrators only).
+- Each group also reports `per_user`: its own configured `perUser`, or null.
+  Groups do not inherit it from the group above.
 
-`PATCH /api/v1/organization/groups/{id}/per-user` with `{"amount": "25"}` sets a
-group's per-user limit, overriding its configured `perUser`; `{"amount": null}`
-restores the configured value. Child groups inherit it like a configured value.
-It requires a system administrator (403 otherwise), works whether or not budget
-planning is enabled, is audited as `organization.per_user_limit`, and returns
-`{node_id, per_user, per_user_config, per_user_override}`. Keys follow within
-about a minute. Team listings add `organization_node_id`,
-`organization_per_user` and `organization_per_user_override` for
+While [budget windows](docs/configuration.md#budget-windows-nightly) are on, the view
+describes the open window and adds:
+
+- `windows`: `{timezone, open, until, items: [{name, days, hours, next_start}]}`;
+  null while they are off.
+- Per group, `windows: [{name, budget, source}]` (`source` is `own`, `default` or
+  null; a null budget is unlimited) and `split: {default, windows}` with people's
+  percentages, or null before one is saved.
+- Per user, `windows`: their amount in each window, null without a personal limit.
+
+People's overrides then return 409, and splits are edited instead:
+
+- `PUT /api/v1/organization/budgets/groups/{id}/window-split`:
+  `{revision, window, unit, shares}`. `window` null saves the split for every window
+  without its own; `unit` is `percent` or `dollars`; `shares` maps user IDs to
+  amounts, and people left out get an equal share. `shares` null makes a window
+  follow the split for every window again.
+- `POST /api/v1/organization/budgets/groups/{id}/window-split/reset`: `{revision}`
+  gives everyone an equal share of every window.
+
+Per-user limits come only from configuration as well:
+`PATCH /api/v1/organization/groups/{id}/per-user` was removed in v3.2.0. Team
+listings add `organization_node_id` and `organization_per_user` for
 configuration-managed teams.
 
-Amounts have at most six decimal places. Conflicting revisions/over-allocation
-return 409. A delegate cannot increase their own personal allocation indirectly.
-Inaccessible groups/direct users return 404. Qualified delegated portal users
-can use these scoped routes; other ordinary users and LiteLLM-key identities
-are denied. Activation requires a system administrator.
-Each group includes `allocation_error` (string or null). Invalid legacy groups
-remain readable with null `allocated`, `remainder`, and automatic user `allocation`;
-manual allocations remain numeric. System administrators and delegates may
-repair existing deficits incrementally without increasing any group's deficit;
-a deficit in another group does not block an unrelated edit. When hierarchical
-budgets are disabled, these routes return 404 before any access lookup.
+Amounts are nonnegative, finite and have at most six decimal places (422
+otherwise). Conflicting revisions return 409. People's amounts above their team's
+budget, and child budgets configured above the parent's, are reported with
+`overcommitted`; the portal warns only about child budgets. An owner cannot increase their own
+personal allocation, directly or indirectly (403). Inaccessible groups and
+people return 404. Qualified delegated portal users can use these scoped routes;
+other ordinary users and LiteLLM-key identities are denied. Activation requires
+a system administrator.
 See [current enforcement and retirement limitations](docs/governance-and-analytics.md).
 
 ### Enforced budget mutation guards
 
-When `hierarchical_budgets_enforced` is enabled, managed key deletion, manual
+While `organizationHierarchy` is configured, managed key deletion, manual
 spend reset and additional key creation return 409. `POST /api/keys/regenerate`
 blocks the managed key, waits `KEY_ROTATION_SETTLE_SECONDS` (12 by default) for
 spend to settle, then replaces
@@ -731,7 +711,9 @@ It returns 409 while another replacement for the same user is running, for
 several managed keys, or when the user must sign in again after a restart that
 lost their organization details. A key in a member's previous managed group is
 moved to the current group rather than blocking budget writes.
-Multiple-key owners block enforcement migration until aggregate accounting is
-reviewed. Existing controls remain in place. Budget writes collect current spend
+Only working keys count: blocked extra keys are not replaced, unblocked or
+deleted, and their spend lowers the working key's cap. A user whose several keys
+are all blocked or expired gets 409. Another person with several working keys is
+skipped with their controls unchanged. Budget writes collect current spend
 and verify decreases before permitting increases; failed verification prevents
 increases. Disabled deployments retain their existing behavior.

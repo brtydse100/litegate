@@ -48,7 +48,7 @@ def reserve_user(users, provider):
 async def rejected_callback(generic):
     state = auth.oidc_svc.generate_state("generic" if generic else "oidc")
     with pytest.raises(HTTPException) as error:
-        await auth.callback("code", state, state_cookie=state)
+        await auth._callback("code", state, state_cookie=state)
     return error.value
 
 

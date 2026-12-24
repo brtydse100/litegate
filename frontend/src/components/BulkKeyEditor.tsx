@@ -63,10 +63,13 @@ export function maskedToken(token: string): string {
 
 export default function BulkKeyEditor({
   expanded = false,
+  initialBlocked = false,
   saveApiKeysInDb = false,
   enterpriseEnabled = false,
 }: {
   expanded?: boolean;
+  /** Start on the Blocked filter, for links about blocked keys. */
+  initialBlocked?: boolean;
   saveApiKeysInDb?: boolean;
   enterpriseEnabled?: boolean;
 }) {
@@ -79,7 +82,9 @@ export default function BulkKeyEditor({
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [teamFilter, setTeamFilter] = useState("");
-  const [blockedFilter, setBlockedFilter] = useState("");
+  const [blockedFilter, setBlockedFilter] = useState(
+    initialBlocked ? "true" : "",
+  );
   const [selected, setSelected] = useState<string[]>([]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const selectionId = useMemo(() => JSON.stringify(selected), [selected]);
@@ -93,8 +98,6 @@ export default function BulkKeyEditor({
     modelBudgetDraft?.selection === selectionId
       ? modelBudgetDraft.rows
       : undefined;
-  const [useKeyBudgetOnly, setUseKeyBudgetOnly] = useState(false);
-  const [lastUseKeyBudgetOnly, setLastUseKeyBudgetOnly] = useState(false);
   const [localError, setLocalError] = useState("");
   const [resetTarget, setResetTarget] = useState<ResetTarget | null>(null);
   const [lastSettings, setLastSettings] = useState<KeySettingsUpdate | null>(
@@ -128,15 +131,10 @@ export default function BulkKeyEditor({
     mutationFn: ({
       targetKeys,
       settings,
-      keyBudgetOnly = false,
     }: {
       targetKeys: string[];
       settings: KeySettingsUpdate;
-      keyBudgetOnly?: boolean;
-    }) =>
-      keyBudgetOnly
-        ? api.bulkUpdateKeys(targetKeys, settings, true)
-        : api.bulkUpdateKeys(targetKeys, settings),
+    }) => api.bulkUpdateKeys(targetKeys, settings),
     onSuccess: (data) => {
       const failedKeys = data.results
         .filter((result) => !result.updated)
@@ -249,13 +247,12 @@ export default function BulkKeyEditor({
       setLocalError((error as Error).message);
       return;
     }
-    if (!Object.keys(settings).length && !useKeyBudgetOnly) {
+    if (!Object.keys(settings).length) {
       setLocalError("Choose at least one setting to change.");
       return;
     }
     setLastSettings(settings);
-    setLastUseKeyBudgetOnly(useKeyBudgetOnly);
-    update.mutate({ targetKeys, settings, keyBudgetOnly: useKeyBudgetOnly });
+    update.mutate({ targetKeys, settings });
   }
 
   function applySearch() {
@@ -312,7 +309,6 @@ export default function BulkKeyEditor({
     update.mutate({
       targetKeys: failedResults.map((result) => result.key),
       settings: lastSettings,
-      keyBudgetOnly: lastUseKeyBudgetOnly,
     });
   }
 
@@ -914,25 +910,6 @@ export default function BulkKeyEditor({
                 </select>
               </label>
 
-              <div className="space-y-1 sm:col-span-2">
-                <label className="flex items-center gap-2 text-xs text-ink-3">
-                  <input
-                    type="checkbox"
-                    checked={useKeyBudgetOnly}
-                    onChange={(event) =>
-                      setUseKeyBudgetOnly(event.target.checked)
-                    }
-                  />
-                  Use key budget as the individual allowance
-                </label>
-                <p className="text-xs text-ink-4">
-                  Requires one key per owner with a finite budget. Removes the
-                  owner's separate personal budget and member budget in this
-                  key's team. Shared team budgets remain in force. Key settings
-                  may be saved even if removing a user budget fails; failures
-                  can be retried.
-                </p>
-              </div>
               <AdvancedPolicySettings
                 key={selectionId}
                 ref={advanced}

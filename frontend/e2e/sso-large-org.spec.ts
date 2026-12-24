@@ -2,8 +2,8 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import { openGroup } from "./organizationPanel";
 
 // Real Keycloak, real LiteLLM and the real backend with enforced budgets:
-// administrators set per-user limits on both pages, and many members replace
-// their keys at the same time.
+// per-user limits come only from configuration and show read-only on both
+// pages, and many members replace their keys at the same time.
 const origin = "http://127.0.0.1:4176";
 const upstreamOrigin = process.env.LITELLM_URL ?? "http://127.0.0.1:4001";
 const master = { Authorization: "Bearer sk-litegate-integration-master" };
@@ -14,7 +14,6 @@ interface Group {
   id: string;
   name: string;
   per_user: number | null;
-  per_user_override: number | null;
 }
 
 async function login(page: Page, username: string) {
@@ -61,7 +60,7 @@ async function keyInfo(page: Page, secret: string) {
   return response.ok() ? (await response.json()).info : null;
 }
 
-test("a global administrator sets per-user limits on Organization and the Teams page", async ({
+test("configured per-user limits show read-only on Organization and the Teams page", async ({
   browser,
 }) => {
   test.setTimeout(240_000);
@@ -69,42 +68,32 @@ test("a global administrator sets per-user limits on Organization and the Teams 
   const teamAdmin = await signedIn(browser, "engineering-admin");
   const member = await signedIn(browser, "ordinary-user");
   let secret = "";
-  let engineering = "";
   try {
     secret = await freshKey(member.page);
-    engineering = (await groups(admin.page)).find(
-      (g) => g.name === "Engineering",
-    )!.id;
+    const all = await groups(admin.page);
+    const engineering = all.find((g) => g.name === "Engineering")!.id;
+    // organization-budgets.json sets Engineering's perUser to $25; Platform
+    // sets none and does not inherit it.
+    expect(all.find((g) => g.name === "Engineering")?.per_user).toBe(25);
+    expect(all.find((g) => g.name === "Platform")?.per_user).toBeNull();
 
-    // Organization: override the configured limit (none) with $25.
-    await admin.page.goto("/organization");
-    const panel = await openGroup(admin.page, "Engineering");
-    const input = panel.getByLabel("Engineering per-person limit");
-    await input.fill("25");
-    const saved = admin.page.waitForResponse(
-      (r) => r.request().method() === "PATCH" && r.url().endsWith("/per-user"),
-    );
-    await panel.getByRole("button", { name: "Save changes" }).click();
-    expect((await saved).status()).toBe(200);
-    const after = await groups(admin.page);
-    expect(after.find((g) => g.name === "Engineering")?.per_user).toBe(25);
-    // Platform has no limit of its own and inherits Engineering's.
-    expect(after.find((g) => g.name === "Platform")?.per_user).toBe(25);
+    // Organization: nobody edits it, also not a system administrator.
+    for (const page of [admin.page, teamAdmin.page]) {
+      await page.goto("/organization");
+      const panel = await openGroup(page, "Engineering");
+      await expect(panel.getByText("Per-person limit")).toContainText("$25");
+      await expect(panel.getByText(/^From configuration/)).toBeVisible();
+      await expect(page.getByLabel("Engineering per-person limit")).toHaveCount(
+        0,
+      );
+      const removed = await page.request.patch(
+        `/api/v1/organization/groups/${engineering}/per-user`,
+        { headers, data: { amount: "999" } },
+      );
+      expect(removed.status()).toBe(404);
+    }
 
-    // A team administrator sees the limit but cannot change it.
-    await teamAdmin.page.goto("/organization");
-    const teamPanel = await openGroup(teamAdmin.page, "Engineering");
-    await expect(teamPanel.getByText("Per-person limit")).toContainText("$25");
-    await expect(
-      teamAdmin.page.getByLabel("Engineering per-person limit"),
-    ).toHaveCount(0);
-    const denied = await teamAdmin.page.request.patch(
-      `/api/v1/organization/groups/${engineering}/per-user`,
-      { headers, data: { amount: "999" } },
-    );
-    expect(denied.status()).toBe(403);
-
-    // Teams page: the config-managed team edits the same limit.
+    // Teams page: the config-managed team shows the same limit, read-only.
     await admin.page.goto("/teams");
     await admin.page.getByLabel("Search teams").fill("sso-test-engineering");
     await admin.page
@@ -119,20 +108,11 @@ test("a global administrator sets per-user limits on Organization and the Teams 
       name: "Per-user limit (USD)",
     });
     await expect(limit).toHaveValue("25");
-    await limit.fill("30");
-    const teamSaved = admin.page.waitForResponse(
-      (r) => r.request().method() === "PATCH" && r.url().endsWith("/per-user"),
-    );
-    await dialog.getByRole("button", { name: "Save changes" }).click();
-    expect((await teamSaved).status()).toBe(200);
-    await expect(dialog).toHaveCount(0);
-    expect(
-      (await groups(admin.page)).find((g) => g.name === "Engineering")
-        ?.per_user_override,
-    ).toBe(30);
+    await expect(limit).toBeDisabled();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
 
-    // The next synchronization caps the member's key at their allowance:
-    // their share of any group total, never above the per-user limit.
+    // The next synchronization caps the member's key at their allowance: their
+    // share of Core's budget, limited by what is left of the teams above.
     const allowance = async () =>
       (
         (await (
@@ -144,9 +124,10 @@ test("a global administrator sets per-user limits on Organization and the Teams 
           }[];
         }
       ).groups
-        .find((g) => g.name === "Engineering")
-        ?.users.find((u) => u.email.startsWith("ordinary-user"))?.allocation;
-    await expect.poll(allowance).toBeLessThanOrEqual(30);
+        // People sit in teams without sub-teams, below Engineering.
+        .flatMap((g) => g.users)
+        .find((u) => u.email.startsWith("ordinary-user"))?.allocation;
+    await expect.poll(allowance).toBeLessThanOrEqual(60);
     await expect
       .poll(
         async () =>
@@ -156,11 +137,6 @@ test("a global administrator sets per-user limits on Organization and the Teams 
       )
       .toBe(true);
   } finally {
-    if (engineering)
-      await admin.page.request.patch(
-        `/api/v1/organization/groups/${engineering}/per-user`,
-        { headers, data: { amount: null } },
-      );
     if (secret)
       await member.page.request.post(`${upstreamOrigin}/key/delete`, {
         headers: master,

@@ -1,15 +1,16 @@
 """Serialize enforced policy writes with fresh spend and decreases first.
 
-Shares are computed per organization group: a group's members split its own
-amount, so writes for different groups cannot fund each other. Each operation
+Shares are computed per organization group: a leaf's members split its own
+amount, so writes for different groups cannot fund each other. Ancestor budgets
+only lower caps as spend grows, from the spend last observed for each member;
+spend elsewhere since then is applied by that group's next pass. Each operation
 therefore locks only the groups it can change (the member's current group, the
 group they came from and the groups their keys are in) and re-reads only those
 members' keys; operations on other groups run in parallel.
 
-Moving money between groups (an assigned-total edit) is the exception: until a
-full pass has applied the resulting decreases, operations take the exclusive
-lock and read every member, so no increase can precede another group's
-decrease.
+After a restart is the exception: until the first full pass has applied every
+decrease, operations take the exclusive lock and read every member, so no
+increase can precede another group's decrease.
 """
 
 import asyncio
@@ -24,23 +25,15 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.organization import MembershipConflict
-from app.services import budget_enforcement as enforcement, budget_key_guards, key_spend, litellm, organization_store as store
+from app.services import budget_enforcement as enforcement, budget_key_guards, key_listing, key_spend, litellm, litellm_client
+from app.services import organization_store as store, person_keys
 
 _logger = logging.getLogger(__name__)
 _gates = WeakKeyDictionary()
-# A background full pass started right after a cross-group edit, so sign-ins
-# briefly wait for it instead of each reading the whole installation.
-_settling: asyncio.Task | None = None
-SETTLE_WAIT = 10
 _observed = contextvars.ContextVar("budget_pass_keys", default=None)
-# Cross-group edits since the last full pass; a new process starts unverified.
+# A new process starts unverified until its first full pass, so operations read everyone until then.
 _generation = 1
 _clean = 0
-
-
-def mark_cross_group_edit() -> None:
-    global _generation
-    _generation += 1
 
 
 def generation() -> int:
@@ -52,35 +45,14 @@ def mark_clean(verified: int) -> None:
     _clean = max(_clean, verified)
 
 
+def mark_unverified() -> None:
+    """Budgets changed everywhere: read everyone again and apply every decrease first."""
+    global _generation
+    _generation += 1
+
+
 def cross_group_pending() -> bool:
     return _clean < _generation
-
-
-def settle_soon() -> None:
-    """Apply a cross-group edit now in one background pass (one at a time)."""
-    global _settling
-    if _settling is None or _settling.done():
-        _settling = asyncio.get_running_loop().create_task(_settle())
-
-
-async def _settle() -> None:
-    while enforcement.enforced() and cross_group_pending():
-        verified = _generation
-        try:
-            await full_pass()
-        except Exception:
-            _logger.exception("Background budget pass failed; operations fall back to their own full pass")
-            return
-        mark_clean(verified)
-
-
-async def _await_settled() -> None:
-    task = _settling
-    if task is not None and not task.done():
-        try:
-            await asyncio.wait_for(asyncio.shield(task), SETTLE_WAIT)
-        except TimeoutError:
-            pass
 
 
 async def keys(user_id: str) -> list[dict]:
@@ -169,24 +141,59 @@ def _groups_for(user_id: str, identities: list[dict], current_keys: list[dict]) 
     previous = enforcement.membership(user_id)
     if previous:
         groups.add(previous)
-    groups.update(item.id for item in tree.nodes.values() if item.team_id in teams)
+    groups.update(tree.team_nodes[team].id for team in teams if team in tree.team_nodes)
     return groups
 
 
-async def _collect(identities):
-    observations = {}
+async def _collect(identities, own: str | None = None):
+    """Observe every member's keys; return them and the people skipped, with why.
+
+    Another person with conflicting or removed mappings, or with several working
+    keys, is skipped (their caps stay as they are), so one person cannot fail
+    everyone's pass. The operation's ``own`` user still fails.
+    """
+    observations, skipped = {}, {}
+    # Read under this operation's locks, so it is as current as reading each person.
+    listing, holders = await key_listing.owned_keys(len(identities)), enforcement.spent()
     semaphore = asyncio.Semaphore(5)
 
+    async def read(user_id):
+        if listing is not None and (user_id in listing or user_id not in holders):
+            return [dict(key) for key in listing.get(user_id, ())]
+        return await litellm.list_user_keys(user_id)  # Also confirms that a known key is really gone.
+
     async def one(identity):
-        node = _node(identity)
-        if node is None:
-            if identity.get("team_id"):
+        try:
+            node = _node(identity)
+            if node is None and identity.get("team_id"):
                 raise HTTPException(409, "Resolve removed organization mappings before reallocating budgets")
+        except HTTPException as exc:
+            if identity["user_id"] == own:
+                raise
+            _logger.warning("Skipping %s in this budget pass: %s", identity["user_id"], exc.detail)
+            skipped[identity["user_id"]] = "Organization membership could not be verified; keeping the current key budget until the next pass"
+            if identity.get("team_id"):
+                async with semaphore:
+                    current = await read(identity["user_id"])
+                for key in current:
+                    key_spend.counter(key)  # Unknown spend must never become zero.
+                await enforcement.observe_unplaced(identity["user_id"], current)
+            return
+        if node is None:
             return
         async with semaphore:
             user_id = identity["user_id"]
-            current = await litellm.list_user_keys(user_id)
-            budget_key_guards.guard_single_key(current)
+            current = await read(user_id)
+            try:
+                budget_key_guards.guard_single_key(current)
+            except HTTPException as exc:
+                if user_id == own:
+                    raise
+                _logger.warning("Skipping %s in this budget pass: %s", user_id, exc.detail)
+                skipped[user_id] = str(exc.detail)
+                # What they spent still counts against their team.
+                await enforcement.observe(user_id, current)
+                return
             verified_keys = []
             for key in current:
                 if "team_id" not in key or "user_id" not in key:
@@ -204,34 +211,67 @@ async def _collect(identities):
             observations[user_id] = verified_keys
 
     # A failed read aborts before any cap is raised. Do not swallow failures.
-    results = await asyncio.gather(*(one(identity) for identity in identities), return_exceptions=True)
-    for result in results:
+    await _all(one(identity) for identity in identities)
+    return observations, skipped
+
+
+async def observe_unplaced(identities: list[dict]) -> None:
+    """Keep the spend of people without a valid group current; no group's own pass reads them."""
+    unplaced = [identity for identity in identities if identity.get("team_id") and _resolved(identity) is None]
+    if unplaced and enforcement.enforced():
+        try:
+            await _collect(unplaced)
+        except HTTPException as exc:
+            _logger.warning("Keeping the last known spend of people without a valid group: %s", exc.detail)
+
+
+async def _all(operations) -> None:
+    """Finish every operation, then raise the first failure."""
+    for result in await asyncio.gather(*operations, return_exceptions=True):
         if isinstance(result, BaseException):
             raise result
-    return observations
 
 
 async def _decrease(identities, observations):
-    for identity in identities:
-        node = _node(identity)
-        if node is None:
+    semaphore = asyncio.Semaphore(5)
+
+    async def one(identity):
+        async with semaphore:
+            await _decrease_one(identity, observations)
+
+    # Every decrease must be verified before the operation may raise anything.
+    await _all(one(identity) for identity in identities)
+
+
+async def _decrease_one(identity, observations):
+    if identity["user_id"] not in observations:
+        return  # Skipped or unmapped: their caps stay as they are.
+    node = _node(identity)
+    if node is None:
+        return
+    try:
+        share = enforcement.allowance(node, identity["user_id"]).per_user
+    except HTTPException as exc:
+        # Membership changed mid-pass: keep this person's caps; others continue.
+        _logger.warning("Keeping %s's key budget in this pass: %s", identity["user_id"], exc.detail)
+        return
+    primary, extras = person_keys.split(observations[identity["user_id"]])
+    for key in [*primary, *extras]:
+        target = share if key in extras else person_keys.remaining(share, extras)
+        if target is None:
             continue
-        target = enforcement.allowance(node, identity["user_id"]).per_user
-        for key in observations.get(identity["user_id"], []):
-            if target is None:
-                continue
-            if "max_budget" not in key:
-                raise HTTPException(502, "Current key budget is unavailable; no budget increases applied")
-            if key["max_budget"] is not None and key["max_budget"] <= target:
-                continue
-            identifier = key.get("token") or key.get("api_key") or key.get("key")
-            if not identifier:
-                raise HTTPException(502, "Cannot verify a key without its identifier")
-            await litellm.update_key(identifier, {"max_budget": target})
-            verified = await litellm.get_key_info(identifier)
-            if not verified or verified.get("user_id") != identity["user_id"] or verified.get("max_budget") != target:
-                raise HTTPException(502, "Could not verify budget decrease; no budget increases applied")
-            key["max_budget"] = target
+        if "max_budget" not in key:
+            raise HTTPException(502, "Current key budget is unavailable; no budget increases applied")
+        if key["max_budget"] is not None and key["max_budget"] <= target:
+            continue
+        identifier = key.get("token") or key.get("api_key") or key.get("key")
+        if not identifier:
+            raise HTTPException(502, "Cannot verify a key without its identifier")
+        await litellm.update_key(identifier, {"max_budget": target})
+        verified = await litellm.get_key_info(identifier)
+        if not verified or verified.get("user_id") != identity["user_id"] or verified.get("max_budget") != target:
+            raise HTTPException(502, "Could not verify budget decrease; no budget increases applied")
+        key["max_budget"] = target
 
 
 async def _run(groups: set[str] | None, operation, *, user_id: str | None = None, members: set[str] | None = None):
@@ -247,14 +287,14 @@ async def _run(groups: set[str] | None, operation, *, user_id: str | None = None
                     chosen.append(identity)
                 elif members is None and (node := _resolved(identity)) is not None and node.id in groups:
                     chosen.append(identity)
-        observations = await _collect(chosen)
+        observations, skipped = await _collect(chosen, user_id)
         if user_id is not None and groups is not None:
             current = observations.get(user_id)
             if current is None:
                 current = await litellm.list_user_keys(user_id)
             if not _groups_for(user_id, identities, current) <= groups:
                 raise _Widen
-        token = await enforcement.pin()
+        token = await enforcement.pin(skipped)
         cache_token = _observed.set(observations)
         try:
             await _decrease(chosen, observations)
@@ -303,10 +343,9 @@ def serialized(function=None, *, provision=False):
                 await asyncio.to_thread(enforcement.mark_participant, user_id)
 
         async def operation():
-            return await function(*args, **kwargs)
+            with litellm_client.team_cache():
+                return await function(*args, **kwargs)
 
-        if user_id is not None and cross_group_pending():
-            await _await_settled()
         if user_id is None or cross_group_pending():
             return await _run(None, operation, user_id=user_id)
         identities = await asyncio.to_thread(store.list_identities)

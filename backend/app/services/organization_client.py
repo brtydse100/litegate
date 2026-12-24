@@ -3,13 +3,11 @@
 import asyncio
 import copy
 import math
-from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException
 
 from app.config import settings
-from app.services.team_window_policy import team_policy
 from app.organization import OrganizationNode
 from app.services import key_cleanup, key_secrets, litellm
 from app.services.litellm_client import cached_teams, client, headers, transport_error
@@ -41,34 +39,25 @@ async def team_info(team_id: str) -> dict:
     return info
 
 
-async def sync_root(root: OrganizationNode) -> dict:
-    existing = await litellm.get_team(root.team_id)
-    policy = team_policy(root.duration)
-    if existing is None:
-        from app.services import organization_bindings, organization_retirement
+async def sync_root(root: OrganizationNode, *, create: bool = True, listed: bool = False) -> dict | None:
+    """The group's LiteLLM team with its settings in place; None when it does not exist and ``create`` is off.
 
-        await organization_bindings.require(root)
-        adopted = settings.organization_hierarchy.nodes.get(root.id)
-        if adopted is not None and adopted.team_id != root.team_id:
-            return await sync_root(adopted)
+    ``listed`` says a listing read just now contained the team, so it is not looked up again.
+    """
+    from app.services import organization_teams
 
-        marker = uuid4().hex
-        created = await litellm.create_team(
-            {"team_id": root.team_id, "team_alias": root.member.name, "metadata": {"litegate_creation": marker}, **policy}
-        )
-        if (
-            isinstance(created, dict)
-            and created.get("team_id") == root.team_id
-            and isinstance(created.get("metadata"), dict)
-            and created["metadata"].get("litegate_creation") == marker
-        ):
-            await asyncio.to_thread(organization_retirement.mark_created, root.team_id)
     # Existing caps are finalized only after individual key policies are verified.
-    return await team_info(root.team_id)
+    return await organization_teams.prepare(root, create=create, listed=listed)
 
 
 def membership(info: dict, user_id: str) -> dict | None:
     return next((item for item in info.get("team_memberships", []) if item.get("user_id") == user_id), None)
+
+
+def is_member(info: dict, user_id: str) -> bool:
+    """LiteLLM lists members without their own limits only in the team's roster."""
+    roster = (info.get("team_info") or {}).get("members_with_roles") or []
+    return membership(info, user_id) is not None or any(item.get("user_id") == user_id for item in roster)
 
 
 def default_member_budget(info: dict) -> float | None:
@@ -112,13 +101,10 @@ def member_budget(info: dict, user_id: str) -> dict:
 async def sync_member(node: OrganizationNode, user_id: str, info: dict) -> None:
     member = membership(info, user_id)
     budget = member.get("litellm_budget_table") or {} if member else {}
-    if member is None:
+    joined = is_member(info, user_id)
+    if not joined:
         await litellm.add_team_member(node.team_id, user_id)
-    from app.services import team_window_split
-
-    if team_window_split.replaces_key_caps(node.team_id):
-        return  # The window split owns this member's team budget.
-    if member is None or budget.get("max_budget") is not None:
+    if not joined or budget.get("max_budget") is not None:
         await request(
             "POST",
             "/team/member_update",

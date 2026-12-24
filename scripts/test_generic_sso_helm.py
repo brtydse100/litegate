@@ -93,13 +93,18 @@ class GenericSSOHelmTests(unittest.TestCase):
                 self.assertIn("customCA", result.stderr)
 
     def test_verification_defaults_and_explicit_opt_outs(self):
+        backend = (ROOT / "backend/app/config.py").read_text(encoding="utf-8")
         for enabled in (True, False):
             with self.subTest(enabled=enabled):
                 config = CONFIG if enabled else CONFIG | {"sslVerify": False, "genericRequireVerifiedEmail": False}
                 result = render(config)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 for field in ("SSL_VERIFY", "GENERIC_REQUIRE_VERIFIED_EMAIL"):
-                    self.assertIn(f'  {field}: "{str(enabled).lower()}"', result.stdout.splitlines())
+                    if enabled:  # Left out: the backend verifies by default.
+                        self.assertNotIn(f"  {field}:", result.stdout)
+                        self.assertIn(f"    {field.lower()}: bool = True\n", backend)
+                    else:
+                        self.assertIn(f'  {field}: "false"', result.stdout.splitlines())
 
     def test_ssl_verification_setting_is_rendered_without_sso(self):
         for enabled in (True, False):

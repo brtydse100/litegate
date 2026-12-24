@@ -98,8 +98,6 @@ def configure(users: int, teams: int) -> None:
         JWT_SECRET="litegate-load-test-jwt-secret-at-least-32-characters",
         LOCAL_USERS_DB_PATH=str(database),
         ORGANIZATION_HIERARCHY_FILE=str(WORK / "organization.json"),
-        HIERARCHICAL_BUDGETS_ENABLED="true",
-        HIERARCHICAL_BUDGETS_ENFORCED="true",
         KEY_ROTATION_SETTLE_SECONDS=os.environ.get("KEY_ROTATION_SETTLE_SECONDS", "12"),
     )
     sys.path.insert(0, str(ROOT / "backend"))

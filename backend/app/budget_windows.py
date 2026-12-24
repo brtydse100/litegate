@@ -1,27 +1,28 @@
-"""Installation-wide scheduled team budget windows (nightly).
+"""One schedule of recurring budget windows, shared by every organization team.
 
-One schedule is shared by every team. Each window has an ``id``, its days and
-hours, and an optional ``default_team_budget``: the cap every team gets in that
-window. The ``team_budget_overrides`` block overrides that cap for specific
-teams by window id, listing only what differs. LiteGate enforces the windows
-(see ``services/team_window_state``); each window keeps a derived label in
-LiteLLM's scheduled-window format for the UI.
+    timezone: Europe/Berlin
+    windows:
+      morning: {days: mon-fri, hours: "08:00-13:00", budget: 40}
+      weekend: {days: sat-sun, budget: 10}
+
+``budget`` is each team's default for that window; without one the window is
+unlimited. A window without ``hours`` lasts all day. Times that no window covers
+have no limit. Teams name their own amounts in ``organizationHierarchy``.
 """
 
 import re
 from datetime import datetime, time, timedelta
-from typing import Annotated, Literal, Optional
+from functools import cached_property
+from typing import Annotated, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-WEEKDAYS: tuple[str, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 SCHEDULE_PREFIX = "sched:"
-Cap = Annotated[float, Field(ge=0, allow_inf_nan=False)]
-TeamId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
-WindowId = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")]
-_UTC_OFFSET = re.compile(r"UTC([+-])(\d{1,2})(?::00)?")
+Amount = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+WindowName = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$")]
+_HOURS = re.compile(r"((?:[01][0-9]|2[0-3]):[0-5][0-9])\s*-\s*((?:[01][0-9]|2[0-3]):[0-5][0-9])")
 _DAY = 24 * 60
 _WEEK = 7 * _DAY
 
@@ -31,146 +32,141 @@ def _minutes(value: str) -> int:
     return int(hours) * 60 + int(minutes)
 
 
-def utc_offset_zone(value: str) -> str:
-    """The IANA zone for a whole-hour "UTC+2"-style offset (Etc/GMT inverts the sign)."""
-    match = _UTC_OFFSET.fullmatch(value)
-    if match is None:
-        return value
-    sign, hours = match.group(1), int(match.group(2))
-    if hours == 0:
-        return "UTC"
-    if hours > (14 if sign == "+" else 12):
-        raise ValueError(f"UTC offsets run from UTC-12 to UTC+14, not '{value}'")
-    return f"Etc/GMT{'-' if sign == '+' else '+'}{hours}"
+def _days(text: str) -> list[str]:
+    """``mon-fri``, ``sat``, or a comma-separated mix; a range may wrap past Sunday."""
+    first, dash, last = (part.strip() for part in text.partition("-"))
+    if first not in WEEKDAYS or (dash and last not in WEEKDAYS):
+        raise ValueError(f"Unknown days '{text}'; use mon, tue, wed, thu, fri, sat, sun or a range such as mon-fri")
+    start = WEEKDAYS.index(first)
+    length = (WEEKDAYS.index(last) - start) % 7 + 1 if dash else 1
+    return [WEEKDAYS[(start + offset) % 7] for offset in range(length)]
+
+
+class Occurrence(NamedTuple):
+    window: str
+    start: datetime
+    end: datetime
+
+    @property
+    def key(self) -> str:
+        return f"{self.window}@{self.start.isoformat()}"
 
 
 class BudgetWindow(BaseModel):
-    """A recurring period such as weekdays 08:00-13:00, identified by its ``id``."""
-
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    id: WindowId
-    days: list[Weekday] = Field(default_factory=lambda: list(WEEKDAYS), min_length=1)
-    start: str
-    end: str
-    # Every team's cap in this window unless ``team_budget_overrides`` sets it; None is unlimited.
-    default_team_budget: Optional[Cap] = None
+    days: list[str] = Field(default_factory=lambda: list(WEEKDAYS))
+    hours: str = "00:00-00:00"
+    budget: Amount | None = None
 
-    @field_validator("days")
+    @field_validator("days", mode="before")
     @classmethod
-    def ordered_days(cls, value: list[str]) -> list[str]:
-        if len(set(value)) != len(value):
-            raise ValueError("days must list each weekday at most once")
-        return [day for day in WEEKDAYS if day in value]
+    def named_days(cls, value):
+        parts = value.split(",") if isinstance(value, str) else value
+        if not isinstance(parts, list) or not parts or not all(isinstance(part, str) for part in parts):
+            raise ValueError("days are weekdays such as mon-fri or sat,sun")
+        chosen = {day for part in parts for day in _days(part.strip().lower())}
+        return [day for day in WEEKDAYS if day in chosen]
 
-    @field_validator("start", "end")
+    @field_validator("hours")
     @classmethod
-    def wall_time(cls, value: str) -> str:
-        if not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", value):
-            raise ValueError("start and end are local 'HH:MM' times")
-        return value
+    def clock_hours(cls, value: str) -> str:
+        match = _HOURS.fullmatch(value)
+        if match is None:
+            raise ValueError('hours are local times such as "08:00-13:00"')
+        return f"{match.group(1)}-{match.group(2)}"
 
-    def length(self) -> int:
-        """Minutes per period; an end at or before the start wraps past midnight."""
+    @property
+    def start(self) -> str:
+        return self.hours[:5]
+
+    @property
+    def end(self) -> str:
+        return self.hours[6:]
+
+    @property
+    def minutes(self) -> int:
+        """An end at or before the start is on the next day."""
         return (_minutes(self.end) - _minutes(self.start)) % _DAY or _DAY
 
-    def weekly_intervals(self) -> list[tuple[int, int]]:
-        intervals = []
+    def weekly(self) -> list[tuple[int, int]]:
+        """Its minutes of the week, split where they wrap past Sunday."""
+        found = []
         for day in self.days:
             start = WEEKDAYS.index(day) * _DAY + _minutes(self.start)
-            end = start + self.length()
-            intervals += [(start, end)] if end <= _WEEK else [(start, _WEEK), (0, end - _WEEK)]
-        return intervals
+            end = start + self.minutes
+            found += [(start, end)] if end <= _WEEK else [(start, _WEEK), (0, end - _WEEK)]
+        return sorted(found)
 
 
 class BudgetWindows(BaseModel):
-    """The shared schedule; ``timezone`` is an IANA name or a whole-hour "UTC+2"."""
-
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     timezone: str
-    windows: list[BudgetWindow] = Field(min_length=1, max_length=24)
-    # Per team ID, only the windows whose cap differs from the window's default_team_budget.
-    team_budget_overrides: dict[TeamId, dict[WindowId, Optional[Cap]]] = Field(default_factory=dict, max_length=1000)
+    windows: dict[WindowName, BudgetWindow] = Field(min_length=1, max_length=24)
 
     @field_validator("timezone")
     @classmethod
     def known_timezone(cls, value: str) -> str:
-        zone = utc_offset_zone(value)
         try:
-            ZoneInfo(zone)
-        except (ZoneInfoNotFoundError, ValueError) as exc:
-            raise ValueError(f"Unknown timezone '{value}'") from exc
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+            raise ValueError(f"Unknown timezone '{value}'; use a name such as Europe/Berlin or UTC") from exc
         return value
 
     @model_validator(mode="after")
-    def distinct_windows(self):
-        ids = [window.id for window in self.windows]
-        duplicates = sorted({item for item in ids if ids.count(item) > 1})
-        if duplicates:
-            raise ValueError(f"Budget window ids must be unique: {', '.join(duplicates)}")
-        intervals = sorted((start, end, window.id) for window in self.windows for start, end in window.weekly_intervals())
-        for (_, first_end, first), (second_start, _, second) in zip(intervals, intervals[1:]):
+    def separate_windows(self):
+        busy = sorted((start, end, name) for name, window in self.windows.items() for start, end in window.weekly())
+        for (_, first_end, first), (second_start, _, second) in zip(busy, busy[1:]):
             if second_start < first_end:
                 raise ValueError(f"Budget windows overlap: {first} and {second}")
-        for team, caps in self.team_budget_overrides.items():
-            unknown = sorted(set(caps) - set(ids))
-            if unknown:
-                raise ValueError(f"Team '{team}' overrides unknown budget windows: {', '.join(unknown)}")
         return self
 
-    @property
-    def zone(self) -> str:
-        """The IANA zone LiteLLM receives, e.g. "Etc/GMT-2" for "UTC+2"."""
-        return utc_offset_zone(self.timezone)
+    @cached_property
+    def ordered(self) -> list[str]:
+        """Window names by when they first open in the week; Helm does not keep the written order."""
+        return sorted(
+            self.windows, key=lambda name: min(WEEKDAYS.index(day) * _DAY for day in self.windows[name].days) + _minutes(self.windows[name].start)
+        )
 
-    def _occurrences(self, now: datetime) -> list[tuple[BudgetWindow, datetime, datetime]]:
-        """Each window's (start, end) around ``now``, as wall-clock times in the zone."""
-        zone = ZoneInfo(self.zone)
+    def same_schedule(self, other: "BudgetWindows") -> bool:
+        """Whether only amounts differ."""
+        return {name: self.label(name) for name in self.windows} == {name: other.label(name) for name in other.windows}
+
+    def _around(self, now: datetime) -> list[Occurrence]:
+        zone = ZoneInfo(self.timezone)
         today = now.astimezone(zone).date()
         found = []
         for offset in range(-2, 9):
             day = today + timedelta(days=offset)
-            for window in self.windows:
-                if WEEKDAYS[day.weekday()] not in window.days:
-                    continue
-                start = datetime.combine(day, time.fromisoformat(window.start))
-                end = start + timedelta(minutes=window.length())
-                found.append((window, start.replace(tzinfo=zone), end.replace(tzinfo=zone)))
+            for name, window in self.windows.items():
+                if WEEKDAYS[day.weekday()] in window.days:
+                    start = datetime.combine(day, time.fromisoformat(window.start))
+                    end = start + timedelta(minutes=window.minutes)
+                    found.append(Occurrence(name, start.replace(tzinfo=zone), end.replace(tzinfo=zone)))
         return found
 
-    def occurrence(self, now: datetime) -> Optional[tuple[BudgetWindow, datetime]]:
-        """The window open at ``now`` and when this occurrence of it started."""
-        for window, start, end in self._occurrences(now):
-            if start <= now < end:
-                return window, start
-        return None
+    def occurrence(self, now: datetime) -> Occurrence | None:
+        """The window open at ``now``."""
+        return next((item for item in self._around(now) if item.start.timestamp() <= now.timestamp() < item.end.timestamp()), None)
 
-    def next_starts(self, now: datetime) -> dict[str, datetime]:
-        """When each window next opens after ``now``."""
-        starts: dict[str, datetime] = {}
-        for window, start, _ in self._occurrences(now):
-            if start > now and (window.id not in starts or start < starts[window.id]):
-                starts[window.id] = start
-        return starts
+    def upcoming(self, now: datetime) -> list[Occurrence]:
+        """Each window's next opening after ``now``, soonest first."""
+        first: dict[str, Occurrence] = {}
+        for item in sorted(self._around(now), key=lambda item: item.start.timestamp()):
+            if item.start.timestamp() > now.timestamp():
+                first.setdefault(item.window, item)
+        return list(first.values())
 
     def next_edge(self, now: datetime) -> datetime:
-        """The next instant after ``now`` at which any window starts or ends."""
-        return min(edge for _, start, end in self._occurrences(now) for edge in (start, end) if edge > now)
+        """When a window next opens or closes."""
+        edges = (edge for item in self._around(now) for edge in (item.start, item.end))
+        return min((edge for edge in edges if edge.timestamp() > now.timestamp()), key=datetime.timestamp)
 
-    def label(self, window: BudgetWindow) -> str:
-        """The budget_duration LiteLLM derives for this window's schedule."""
-        return f"{SCHEDULE_PREFIX}{self.zone}:{','.join(window.days)}:{window.start}-{window.end}"
+    def schedule(self, name: str) -> dict:
+        """The window in LiteLLM's scheduled ``budget_limits`` format."""
+        window = self.windows[name]
+        return {"timezone": self.timezone, "days": list(window.days), "start": window.start, "end": window.end}
 
-    def schedule(self, window: BudgetWindow) -> dict:
-        return {"timezone": self.zone, "days": list(window.days), "start": window.start, "end": window.end}
-
-    def public(self, caps: bool = True) -> dict:
-        """The schedule for the UI; window budgets only for administrators.
-
-        Team overrides reach the UI only on each team (team_budget_windows.decorate).
-        """
-        exclude = None if caps else {"default_team_budget"}
-        return {
-            "timezone": self.timezone,
-            "zone": self.zone,
-            "windows": [{**window.model_dump(exclude=exclude), "label": self.label(window)} for window in self.windows],
-        }
+    def label(self, name: str) -> str:
+        """The ``budget_duration`` LiteLLM derives from that schedule."""
+        window = self.windows[name]
+        return f"{SCHEDULE_PREFIX}{self.timezone}:{','.join(window.days)}:{window.start}-{window.end}"

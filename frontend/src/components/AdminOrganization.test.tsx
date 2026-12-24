@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import {
@@ -37,13 +38,21 @@ vi.mock("../api/client", () => ({
   },
 }));
 
+function CurrentLocation() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="location">{pathname + search}</output>;
+}
+
 function renderOrganization() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const view = render(
     <QueryClientProvider client={client}>
-      <AdminOrganization />
+      <MemoryRouter>
+        <AdminOrganization />
+        <CurrentLocation />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   return { ...view, client };
@@ -107,6 +116,21 @@ describe("organization dashboard contracts", () => {
     }
   });
 
+  it("lists people with blocked extra keys and opens them on the Keys page", async () => {
+    renderOrganization();
+    const attention = await screen.findByRole("region", {
+      name: "Needs attention",
+    });
+    const open = await within(attention).findByRole("button", {
+      name: "Open keys: 1 person with blocked extra keys",
+    });
+    expect(attention).toHaveTextContent("maya: maya-notebook");
+    fireEvent.click(open);
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/keys?blocked=true",
+    );
+  });
+
   it("offers manual status refresh and uses deployment-neutral wording", async () => {
     renderOrganization();
     await groupList();
@@ -125,8 +149,8 @@ describe("organization dashboard contracts", () => {
         ).toBeGreaterThan(calls),
       { timeout: 5000 },
     );
-    // The test's own limit must exceed the inner wait above.
-  }, 15000);
+    // Longer than the wait above, so slow CI runners fail on it, not the test.
+  }, 10000);
 
   it("shows discovery conflicts even when no user could be adopted", async () => {
     vi.mocked(api.organizationChildren).mockResolvedValue({
@@ -148,6 +172,28 @@ describe("organization dashboard contracts", () => {
     const issue = await screen.findByRole("alert");
     expect(issue).toHaveTextContent("unresolved@example.com");
     expect(issue).toHaveTextContent("configure an exact user ID");
+  });
+
+  it("explains LiteLLM teams that need an administrator", async () => {
+    vi.mocked(api.organizationChildren).mockResolvedValue({
+      ...organizationChildren(),
+      team_issues: [
+        {
+          team_id: "litegate-org-0123",
+          name: "Engineering / Platform",
+          error: "Remove them from the team in LiteLLM",
+        },
+      ],
+    });
+    renderOrganization();
+    const toggle = await screen.findByRole("button", {
+      name: "Details: 1 team to review in LiteLLM",
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Engineering / Platform (litegate-org-0123): Remove them from the team in LiteLLM",
+    );
   });
 
   it("shows descendant spend and the budget split from one overview request", async () => {
@@ -348,7 +394,7 @@ describe("organization dashboard contracts", () => {
       within(edit).getByRole("heading", { name: "Platform" }),
     ).toHaveFocus();
     expect(within(edit).getByText("$100")).toBeVisible();
-    expect(within(edit).getByText(/Overrides Infrastructure/)).toBeVisible();
+    expect(within(edit).getByText(/^From configuration/)).toBeVisible();
     await waitFor(() =>
       expect(api.organizationUsage).toHaveBeenLastCalledWith(
         ["platform"],
@@ -379,7 +425,7 @@ describe("organization dashboard contracts", () => {
     expect(api.organizationUsers).toHaveBeenLastCalledWith(["platform"], 1);
   });
 
-  it("shows inherited allowance and the usage report cards", async () => {
+  it("shows no per-person limit a group does not configure, and the usage report cards", async () => {
     renderOrganization();
     const rows = await groupList();
     fireEvent.click(
@@ -391,7 +437,9 @@ describe("organization dashboard contracts", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Select Cloud" }),
     );
-    expect(await screen.findByText(/Inherited from Engineering/)).toBeVisible();
+    expect(
+      await screen.findByText("Not set in configuration for this group"),
+    ).toBeVisible();
     expect(
       await within(rows).findByRole("button", { name: "Cloud, 1 user" }),
     ).toHaveAttribute("aria-pressed", "true");
@@ -754,9 +802,33 @@ describe("organization dashboard contracts", () => {
     renderOrganization();
     const card = (await screen.findByText("Team budget")).parentElement!;
     expect(card).toHaveTextContent("$1,000");
-    expect(card).toHaveTextContent("$50 per person");
+    expect(card).toHaveTextContent("No per-person limit");
     expect(screen.queryByText("LiteLLM gateway")).not.toBeInTheDocument();
   });
+
+  it.each([
+    [true, "No per-person limit"],
+    [false, "$50 per person"],
+  ])(
+    "shows an owner a per-person limit only where it applies (sub-teams: %s)",
+    async (hasChildren, expected) => {
+      const limits = { group_total: null, per_user: 50 };
+      vi.mocked(api.organizationChildren).mockImplementation(async (parent) => {
+        const data = organizationChildren(parent);
+        return {
+          ...data,
+          groups: data.groups.map((group) => ({
+            ...group,
+            ...limits,
+            has_children: hasChildren,
+          })),
+        };
+      });
+      renderOrganization();
+      const card = (await screen.findByText("Team budget")).parentElement!;
+      expect(card).toHaveTextContent(expected);
+    },
+  );
 
   it("closes the usage report from its button or its close control", async () => {
     renderOrganization();

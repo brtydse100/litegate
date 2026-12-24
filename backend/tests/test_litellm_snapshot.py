@@ -290,7 +290,7 @@ async def test_a_failed_or_unverified_pass_retries_after_the_spacing(org, monkey
 @pytest.mark.asyncio
 async def test_a_failed_startup_pass_retries_after_a_minute_and_success_resets(monkeypatch):
     monkeypatch.setattr(settings, "organization_sync_interval_seconds", 900)
-    monkeypatch.setattr(sync, "reconciliation_attempt", AsyncMock(side_effect=[False, True, True]))
+    monkeypatch.setattr(sync, "reconciliation_attempt", AsyncMock(side_effect=[False, False, True, True]))
     timeouts = []
 
     async def sleep(seconds):
@@ -305,7 +305,7 @@ async def test_a_failed_startup_pass_retries_after_a_minute_and_success_resets(m
     monkeypatch.setattr(sync.asyncio, "sleep", sleep)
     monkeypatch.setattr(sync.asyncio, "wait_for", wait_for)
     with pytest.raises(asyncio.CancelledError):
-        await sync.run_reconciliation(failed=True)
+        await sync.run_reconciliation(first=True)
     assert timeouts == [0, 60, 840]
 
 

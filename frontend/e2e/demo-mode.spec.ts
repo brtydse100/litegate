@@ -18,10 +18,10 @@ test("organization demo filters usage and protects the admin view", async ({
     .click();
   await groups.getByRole("button", { name: /^Platform,/ }).click();
   const platform = page.getByRole("complementary", { name: "Edit Platform" });
-  await expect(platform.getByLabel("Platform per-person limit")).toHaveValue(
-    "100",
-  );
-  await expect(platform.getByText(/Overrides Infrastructure/)).toBeVisible();
+  // Per-person limits and team budgets come only from configuration.
+  await expect(platform.getByLabel("Platform per-person limit")).toHaveCount(0);
+  await expect(platform.getByText("$100", { exact: true })).toBeVisible();
+  await expect(platform.getByText(/^From configuration/)).toBeVisible();
   await expect(
     page
       .getByRole("region", { name: "Usage report" })
@@ -40,9 +40,7 @@ test("organization demo filters usage and protects the admin view", async ({
   await expect(groups.getByRole("button", { name: /^Platform,/ })).toHaveCount(
     0,
   );
-  await expect(platform.getByLabel("Platform per-person limit")).toHaveValue(
-    "100",
-  );
+  await expect(platform.getByText("$100", { exact: true })).toBeVisible();
   await groups
     .getByRole("button", {
       name: "Expand Engineering → Infrastructure",
@@ -51,8 +49,11 @@ test("organization demo filters usage and protects the admin view", async ({
     .click();
   await groups.getByRole("button", { name: /^Cloud,/ }).click();
   const cloud = page.getByRole("complementary", { name: "Edit Cloud" });
-  await expect(cloud.getByText(/Inherited from Engineering/)).toBeVisible();
-  await expect(cloud.getByLabel("Cloud per-person limit")).toHaveValue("50");
+  // Cloud sets no limit of its own and no longer inherits Engineering's.
+  await expect(
+    cloud.getByText("Not set in configuration for this group"),
+  ).toBeVisible();
+  await expect(cloud.getByText("No limit", { exact: true })).toBeVisible();
   const memberChart = page
     .getByRole("heading", { name: "Usage by member" })
     .locator("..");
@@ -327,52 +328,28 @@ test("team owners see only their own team", async ({ page }) => {
     page.getByRole("link", { name: "Keys", exact: true }),
   ).toHaveCount(0);
 
-  // A Teams owner splits their team's budget among its teams, but cannot
-  // spend more than their own team was given.
+  // Team budgets come only from configuration: an owner sees them but
+  // cannot change them, and there is nothing to save.
+  await groups.getByRole("button", { name: /^Cloud,/ }).click();
+  const cloud = page.getByRole("complementary", { name: "Edit Cloud" });
+  await expect(cloud.getByLabel("Cloud group budget")).toHaveCount(0);
+  await expect(cloud.getByText("$120", { exact: true })).toBeVisible();
+  await expect(cloud.getByText(/^Set in configuration/)).toBeVisible();
+  await expect(cloud.getByRole("button", { name: "Save changes" })).toHaveCount(
+    0,
+  );
   await groups.getByRole("button", { name: /^Platform,/ }).click();
   const panel = page.getByRole("complementary", { name: "Edit Platform" });
-  const envelope = panel.getByLabel("Platform group budget");
-  await expect(envelope).toHaveValue("250");
+  await expect(panel.getByLabel("Platform group budget")).toHaveCount(0);
+  await expect(panel.getByText("$250", { exact: true })).toBeVisible();
   await expect(panel.getByLabel("Platform per-person limit")).toHaveCount(0);
-  await envelope.fill("400");
-  await panel.getByRole("button", { name: "Save changes" }).click();
-  await expect(panel.getByRole("alert")).toContainText(
-    "Assigned envelope cannot cover",
-  );
-  await envelope.fill("270");
-  await panel.getByRole("button", { name: "Save changes" }).click();
-  await expect(panel.getByRole("alert")).toHaveCount(0);
-  await expect(envelope).toHaveValue("270");
 
-  // Opening a team shows its people as the window split editor, without its
-  // usage report; the report opens on request and closes on its own.
+  // Opening a team shows everyone in it, with allowances to split, so a
+  // Teams owner never needs another view for people.
   const teamPeople = page.getByRole("region", { name: "People in Platform" });
   await expect(teamPeople.getByText("noa@example.com")).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Usage by member" }),
-  ).toHaveCount(0);
-  await teamPeople
-    .getByRole("button", { name: /^Usage report, Platform,/ })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "Usage by member" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Close usage report" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Usage by member" }),
-  ).toHaveCount(0);
-  await expect(panel).toBeVisible();
-  // The owner splits the team's window budget; limits may exceed it.
-  await teamPeople.getByLabel("Share for noa@example.com").fill("100");
-  await teamPeople.getByLabel("Share for lee@example.com").fill("100");
-  await expect(
-    teamPeople.getByRole("button", {
-      name: /Limits exceed the team budget/,
-    }),
-  ).toBeVisible();
-  await teamPeople.getByRole("button", { name: "Save split" }).click();
-  await expect(
-    teamPeople.getByRole("button", { name: "Reset to equal split" }),
+    teamPeople.getByLabel("Budget override for lee@example.com"),
   ).toBeVisible();
 
   // A People owner starts on their people, with the team's details and
@@ -387,19 +364,23 @@ test("team owners see only their own team", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Usage report" })).toHaveCount(
     0,
   );
-  await expect(page.getByText("Team budget", { exact: true })).toBeVisible();
+  await expect(page.getByText("Team budget")).toBeVisible();
   await expect(page.getByText("Team owner")).toBeVisible();
   await expect(page.getByText("Cloud")).toHaveCount(0);
-  // An owner splits their own team, their own share included.
-  await people.getByLabel("Share for alex@example.com").fill("50");
-  await people.getByRole("button", { name: "Save split" }).click();
+  // Their own allowance is not theirs to change.
   await expect(
-    people.getByRole("button", { name: "Reset to equal split" }),
-  ).toBeVisible();
+    people.getByLabel("Budget override for alex@example.com"),
+  ).toHaveCount(0);
+  const noa = people.getByRole("row").filter({ hasText: "noa@example.com" });
+  await noa.getByLabel("Budget override for noa@example.com").fill("90");
+  await noa
+    .getByRole("button", { name: "Save allowance for noa@example.com" })
+    .click();
+  await expect(noa).toContainText("Manual override: $90.00");
   await people.getByRole("button", { name: "Team details" }).click();
   await expect(
     page.getByRole("complementary", { name: "Edit Platform" }),
-  ).toContainText("Set by a parent team");
+  ).toContainText("Set in configuration");
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: /^Usage report, Platform,/ }).click();
   await expect(
@@ -431,4 +412,49 @@ test("the usage report ranks groups by tokens", async ({ page }) => {
     /^Tokens by department: Engineering .*, Marketing /,
   );
   await expect(tokens).toContainText("Top department");
+});
+
+test("budget windows: a team's split, its people and its owner's key", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await page.clock.setFixedTime(new Date("2027-01-04T09:30:00Z"));
+  await page.goto("./my-key?windows=on");
+  const budget = page.getByRole("region", { name: "Budget" });
+  await expect(budget.getByText(/^morning window, until /)).toBeVisible();
+  await expect(budget.getByText("of $15.00")).toBeVisible();
+
+  await page.getByRole("link", { name: "Organization", exact: true }).click();
+  const windows = page.getByRole("region", { name: "Budget windows" });
+  await expect(
+    windows.getByText("morning is open until Mon 13:00 (UTC)."),
+  ).toBeVisible();
+  // Closed on every visit.
+  await expect(windows.getByRole("spinbutton")).toHaveCount(0);
+  await page
+    .getByRole("button", {
+      name: "Expand Engineering → Infrastructure",
+      exact: true,
+    })
+    .click();
+  await page
+    .getByRole("list", { name: "Organization groups" })
+    .getByRole("button", { name: /^Platform,/ })
+    .click();
+  await expect(windows).toHaveCount(1);
+  const lee = windows.getByLabel("Share for lee@example.com");
+  await lee.fill("20");
+  await windows.getByRole("button", { name: "$", exact: true }).click();
+  await expect(lee).toHaveValue("6");
+  await windows.getByRole("button", { name: "Save split" }).click();
+  await expect(
+    page.getByRole("row", { name: /lee@example.com/ }),
+  ).toContainText("Window split: $6");
+  await windows.getByRole("button", { name: "Reset to equal split" }).click();
+  await expect(lee).toHaveValue("");
+  await expect(windows.getByText("$10 in morning")).toHaveCount(3);
+  expect(errors).toEqual([]);
 });

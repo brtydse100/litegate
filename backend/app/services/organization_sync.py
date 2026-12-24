@@ -11,8 +11,9 @@ from app.config import settings
 
 from app.organization import MembershipConflict, OrganizationNode
 from app.services import audit, budget_enforcement, key_cleanup, key_spend, litellm, organization_key_policy as key_policy
-from app.services import budget_key_guards, budget_pass, key_rotation_freeze
-from app.services import organization_client as upstream, organization_store as store
+from app.services import budget_key_guards, budget_pass, extra_keys, key_rotation_freeze
+from app.services import organization_client as upstream, organization_messages as messages, organization_store as store
+from app.services import organization_teams, window_runtime
 from app.services import organization_discovery as discovery  # noqa: F401 - used by organization_reconcile and tests
 
 _logger = logging.getLogger(__name__)
@@ -42,8 +43,12 @@ def resolve_identity(identity: dict) -> OrganizationNode | None:
     return budget_enforcement.allowance(node, identity["user_id"]) if node else node
 
 
+def unmapped(identity: dict) -> str:
+    return messages.mapping_removed(identity["user_id"], identity["email"], identity["groups"])
+
+
 def policy(node: OrganizationNode) -> dict:
-    return {"node_id": node.id, "per_user": node.per_user, "duration": node.duration}
+    return {"node_id": node.id, "parent_id": node.parent_id, "per_user": node.per_user, "duration": node.duration}
 
 
 async def record_identity(user_id: str, email: str, source: str, groups: list[str]) -> OrganizationNode | None:
@@ -63,7 +68,7 @@ async def record_identity(user_id: str, email: str, source: str, groups: list[st
             # by the immediate synchronization below.
             await budget_enforcement.refresh_async()
             if node is None and previous:
-                raise HTTPException(status_code=403, detail="Your managed organization mapping was removed; contact an administrator")
+                raise HTTPException(status_code=403, detail=messages.mapping_removed(user_id, email, groups))
         except HTTPException as exc:
             await asyncio.to_thread(store.remember, user_id, email, source, groups)
             await asyncio.to_thread(store.failed, user_id, str(exc.detail))
@@ -110,19 +115,15 @@ async def _synchronize_user(user_id: str) -> OrganizationNode | None:
 
 
 async def sync_root(node: OrganizationNode) -> dict:
-    info = {}
-    for ancestor in settings.organization_hierarchy.nodes.values():
-        if node.path[: len(ancestor.path)] == ancestor.path:
-            async with lock_for("team", ancestor.team_id):
-                info = await upstream.sync_root(ancestor)
-    return info
+    async with lock_for("team", node.team_id):
+        return await upstream.sync_root(node)
 
 
 async def synchronize(identity: dict) -> OrganizationNode:
     try:
         node = resolve_identity(identity)
         if node is None:
-            raise HTTPException(status_code=403, detail="Your organization mapping is no longer valid")
+            raise HTTPException(status_code=403, detail=unmapped(identity))
         return await sync_identity(identity, await sync_root(node))
     except HTTPException as exc:
         await asyncio.to_thread(store.failed, identity["user_id"], str(exc.detail))
@@ -135,21 +136,17 @@ async def sync_identity(identity: dict, info: dict, *, defer_finalization: bool 
     await budget_enforcement.observe(identity["user_id"], existing)
     node = resolve_identity(identity)
     if node is None:
-        raise HTTPException(status_code=409, detail="Organization mapping was removed; review the user's keys before changing membership")
-    ancestor_teams = {
-        ancestor.team_id for ancestor in settings.organization_hierarchy.nodes.values() if node.path[: len(ancestor.path)] == ancestor.path
-    }
+        raise HTTPException(status_code=409, detail=unmapped(identity))
     if len(existing) > 500:
         raise HTTPException(status_code=409, detail="User has more than the safe migration limit of 500 keys")
-    await key_policy.guard_ancestor_restrictions(node, identity["user_id"], existing)
+    moves = await key_policy.guard_ancestor_restrictions(node, identity["user_id"], existing)
+    earlier = {team for team in (identity.get("team_id"), *(key.get("team_id") for key in existing)) if team}
+    await organization_teams.carry_member_limits(node, identity["user_id"], earlier)
     await asyncio.to_thread(store.bind_team, identity["user_id"], node.team_id)
-    for ancestor in settings.organization_hierarchy.nodes.values():
-        if ancestor.team_id in ancestor_teams:
-            current = info if ancestor.team_id == node.team_id else await upstream.team_info(ancestor.team_id)
-            if upstream.membership(current, identity["user_id"]) is None:
-                await litellm.add_team_member(ancestor.team_id, identity["user_id"])
-    for key in existing:
-        await key_policy.apply_key(node, key)
+    if not upstream.is_member(info, identity["user_id"]):
+        await litellm.add_team_member(node.team_id, identity["user_id"])
+    await key_policy.apply_keys(node, existing, moves)
+    await key_policy.record_moves(identity["user_id"], node, moves)
     if not defer_finalization:
         await finalize_identity(identity, node, existing)
     return node
@@ -160,11 +157,13 @@ async def finalize_identity(identity: dict, node: OrganizationNode, keys: list[d
         async with lock_for("team", node.team_id):
             await key_policy.normalize_individual_caps(node, identity["user_id"], keys)
     changed = identity.get("policy") != policy(node) or identity.get("team_id") != node.team_id
-    await asyncio.to_thread(store.synced, identity["user_id"], node.team_id, policy(node))
-    if changed:
-        from app.services import organization_retirement
+    from app.services import organization_retirement
 
-        await organization_retirement.remove_stale_memberships(identity["user_id"], node)
+    left = not changed or await organization_retirement.remove_stale_memberships(identity["user_id"], node)
+    # Marked as leaving, the member does not look settled, so the next pass leaves the remaining teams.
+    applied = policy(node) if left else {**policy(node), "leaving": True}
+    await asyncio.to_thread(store.synced, identity["user_id"], node.team_id, applied)
+    if changed and left:
         await asyncio.to_thread(
             audit.record,
             actor_id="system:organization",
@@ -186,9 +185,8 @@ async def prepare_user(user_id: str, email: str) -> OrganizationNode | None:
         await asyncio.to_thread(store.remember, user_id, email, "explicit", [])
         identity = await asyncio.to_thread(store.get, user_id)
     await budget_enforcement.refresh_async()
-    node = resolve_identity(identity)
-    if node is None:
-        raise HTTPException(status_code=403, detail="Your organization mapping is no longer valid")
+    if resolve_identity(identity) is None:
+        raise HTTPException(status_code=403, detail=unmapped(identity))
     return await synchronize(identity)
 
 
@@ -198,7 +196,7 @@ async def generate_key(user_id: str, email: str, team_id: str | None, **options)
         return await _generate_key(user_id, email, team_id, **options)
 
 
-async def _generate_key(user_id: str, email: str, team_id: str | None, *, replacing: bool = False, **options) -> dict:
+async def _generate_key(user_id: str, email: str, team_id: str | None, *, replacing: bool = False, extras=(), **options) -> dict:
     await asyncio.to_thread(budget_enforcement.mark_participant, user_id)
     node = await prepare_user(user_id, email)
     if node is None:
@@ -210,13 +208,11 @@ async def _generate_key(user_id: str, email: str, team_id: str | None, *, replac
         email = identity["email"].strip().casefold()
     if not {"initial_spend", "key_alias"}.intersection(options) and await litellm.list_user_keys(user_id):
         raise HTTPException(status_code=409, detail="This user already has a key; regenerate it instead")
-    policy = key_policy.key_policy(node)
-    result = await upstream.generate_key(
-        user_id, email, node.team_id, **{**options, "max_budget": policy["max_budget"], "budget_duration": policy["budget_duration"]}
-    )
+    allowed = key_policy.beside(node, extras).per_user
+    result = await upstream.generate_key(user_id, email, node.team_id, **{**options, "max_budget": allowed, "budget_duration": node.duration})
     try:
         async with lock_for("team", node.team_id):
-            await key_policy.normalize_individual_caps(node, user_id)
+            await key_policy.normalize_individual_caps(node, user_id, extras=extras)
     except BaseException:
         await key_cleanup.revoke_created_key(result["key"])
         raise
@@ -232,8 +228,7 @@ async def rotate_key(user_id: str, email: str, team_id: str | None, *, key_alias
     key_rotation_freeze.active.add(user_id)
     try:
         async with lock_for("user", user_id):
-            existing = await key_spend.current_keys(user_id)
-            await budget_key_guards.guard_rotation(user_id, existing)
+            existing, _ = await budget_key_guards.guard_rotation(user_id, await key_spend.current_keys(user_id))
             froze = await key_rotation_freeze.freeze(user_id, existing)
         try:
             if froze:
@@ -255,8 +250,9 @@ async def _rotate_key(user_id: str, email: str, team_id: str | None, *, key_alia
     from app.services import key_budgets, key_rotation_policy
 
     async with lock_for("user", user_id):
-        existing = await key_spend.current_keys(user_id)
-        await budget_key_guards.guard_rotation(user_id, existing)
+        # Blocked extras are neither replaced, copied, unblocked nor deleted.
+        existing, extras = await budget_key_guards.guard_rotation(user_id, await key_spend.current_keys(user_id))
+        key_alias = budget_key_guards.free_alias(key_alias, extras)
         controls = await key_rotation_policy.snapshot(user_id, [key_rotation_freeze.original(key) for key in existing])
         if key_rotation_policy.requires_assistance(existing):
             raise HTTPException(
@@ -273,7 +269,7 @@ async def _rotate_key(user_id: str, email: str, team_id: str | None, *, key_alia
                     await litellm.update_key(token, {"key_alias": f"litegate-rotation-{token_hex(16)}"})
                     break
             result = await _generate_key(
-                user_id, email, team_id, replacing=True, initial_spend=litellm.total_key_spend(existing), key_alias=key_alias
+                user_id, email, team_id, replacing=True, extras=extras, initial_spend=litellm.total_key_spend(existing), key_alias=key_alias
             )
             try:
                 await key_budgets.preserve_rotation_budget(user_id, existing, result["key"])
@@ -311,11 +307,11 @@ async def reconcile() -> None:
 
 async def reconciliation_attempt() -> bool:
     try:
+        await window_runtime.check()
         await reconcile()
-        if settings.organization_cleanup_enabled:
-            from app.services import organization_retirement
+        from app.services import organization_retirement
 
-            await organization_retirement.retire_removed_teams()
+        await organization_retirement.retire_removed_teams()
         return True
     except Exception:
         _logger.exception("Organization synchronization failed")
@@ -333,35 +329,41 @@ def request_reconciliation() -> None:
         _wake.set()
 
 
-async def run_reconciliation(failed: bool = False) -> None:
+async def run_reconciliation(*, first: bool = False) -> None:
     """Sweep every ``organization_sync_interval_seconds``, or sooner when woken.
 
-    Passes are at least a minute apart. Sign-ins and key operations already
-    synchronize their own user, so the full sweep only repairs drift. A failed
-    pass (``failed`` covers the startup attempt) or unverified budget state
-    retries after a minute, doubling up to the interval until a pass is clean.
+    ``first`` starts with a pass right away, beside startup. Passes are at least a
+    minute apart: sign-ins already synchronize their own user, so a sweep only
+    repairs drift. A failed pass or unverified budget state retries after a minute,
+    doubling up to the interval until a pass is clean.
     """
     global _wake
-    _wake = asyncio.Event()
-    retry = MIN_PASS_SPACING
+    _wake, retry, failed = asyncio.Event(), MIN_PASS_SPACING, False
+    if first:
+        failed = await reconciliation_attempt() is False
+        extra_keys.start_people_pass()
     while True:
-        await asyncio.sleep(MIN_PASS_SPACING)
-        interval = settings.organization_sync_interval_seconds
-        # Until a pass verifies budget state, every sign-in reads the whole
-        # installation, so failed or unverified passes retry after a minute,
-        # doubling up to the interval while the problem persists.
+        edge = window_runtime.seconds_to_edge()
+        spacing = min(MIN_PASS_SPACING, edge)
+        await asyncio.sleep(spacing)
+        # Budget windows need everyone's spend about once a minute.
+        interval = MIN_PASS_SPACING if window_runtime.on() else settings.organization_sync_interval_seconds
+        # Until a pass verifies budget state, every sign-in reads the whole installation.
         unverified = bool(settings.organization_hierarchy.levels) and budget_pass.cross_group_pending()
         if failed or unverified:
             wait, retry = retry, min(retry * 2, interval)
         else:
             wait, retry = interval, MIN_PASS_SPACING
-        remaining = max(0, wait - MIN_PASS_SPACING)
+        if window_runtime.pending():
+            wait = MIN_PASS_SPACING
+        remaining = max(0, min(wait, edge) - spacing)
         try:
             await asyncio.wait_for(_wake.wait(), timeout=remaining)
         except TimeoutError:
             pass
         _wake.clear()
         failed = await reconciliation_attempt() is False
+        extra_keys.start_people_pass()
 
 
 def changes_inherited_allowance(changes: dict) -> bool:
@@ -375,22 +377,18 @@ def guard_team(team_id: str, changes: dict | None = None) -> None:
         raise HTTPException(status_code=409, detail="This team's membership and budget are managed by organizationHierarchy")
 
 
-async def guard_key(key: str, changes: dict, *, use_key_budget_only: bool = False) -> None:
+async def guard_key(key: str, changes: dict) -> None:
     if any("spend" in field.lower() for field in changes):
         await budget_key_guards.guard_erase_key(key)
-    if not settings.organization_hierarchy.levels or (
-        not use_key_budget_only and "team_id" not in changes and not changes_inherited_allowance(changes)
-    ):
+    if not settings.organization_hierarchy.levels or ("team_id" not in changes and not changes_inherited_allowance(changes)):
         return
     info = await litellm.get_key_info(key)
     if not info:
         raise HTTPException(status_code=404, detail="Key not found")
     identity = await asyncio.to_thread(store.get, info.get("user_id") or "")
-    configured = (resolve_identity(identity) if identity else resolve(info.get("user_id") or "", [])) if use_key_budget_only else None
     if (
         settings.organization_hierarchy.is_managed_team(info.get("team_id"))
         or settings.organization_hierarchy.is_managed_team(changes.get("team_id"))
         or (identity and identity.get("team_id"))
-        or (use_key_budget_only and (identity or configured))
     ):
         raise HTTPException(status_code=409, detail="This key's team and budget are managed by organizationHierarchy")

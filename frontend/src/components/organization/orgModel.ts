@@ -102,45 +102,35 @@ export const reached = (
 ) => spend != null && !!total && spend * 100 >= total * threshold;
 
 /**
- * Where a group's per-person limit comes from. The API names the source
- * group only when the viewer may see it, and leaves it empty both when no
- * limit is set anywhere above and when the source is outside the viewer's
- * scope, so those cases never claim an override.
+ * Where a group's per-person limit comes from: only its own configuration.
+ * Groups never inherit it from the group above.
  */
 export function limitOrigin(
-  group: Pick<Group, "id" | "budget_source" | "per_user">,
-  parent?: Pick<Group, "name" | "per_user">,
-  source?: Pick<Group, "name">,
-): { tag: string; description: string } {
-  if (group.budget_source === group.id)
-    return parent
-      ? {
-          tag: "override",
-          description: `Overrides ${parent.name} (${parent.per_user == null ? "no limit" : shortMoney(parent.per_user)})`,
-        }
-      : { tag: "set here", description: "Defined on this group" };
-  if (group.budget_source)
-    return {
-      tag: "inherited",
-      description: source
-        ? `Inherited from ${source.name}`
-        : "Inherited from a parent group",
-    };
-  if (group.per_user == null)
-    return {
-      tag: "",
-      description: "No limit is set on this group or above it",
-    };
-  return {
-    tag: "inherited",
-    description: "Inherited from a group outside your view",
-  };
+  group: Pick<Group, "id" | "budget_source">,
+  hasSubGroups = false,
+): {
+  tag: string;
+  description: string;
+} {
+  return group.budget_source === group.id
+    ? {
+        tag: "set here",
+        description: hasSubGroups
+          ? "From configuration, but it limits nobody here: sub-groups do not inherit it"
+          : "From configuration. Only for people without their own amount or a share of a team budget",
+      }
+    : { tag: "", description: "Not set in configuration for this group" };
 }
 
 export const money = (value: number | null | undefined) =>
   value == null ? "—" : formatUsd(value);
 
 /** Whole-dollar amounts drop their cents to keep dense tables readable. */
+/** Allocations may exceed a team's budget; key caps still stop spend at it. */
+// People's allowances may add up to more than their team's budget: they share it.
+export const overcommitWarning =
+  "Child budgets add up to more than this team's budget. Lower them or raise this team's budget in configuration; until then, spend stops at this team's budget.";
+
 export const shortMoney = (value: number | null | undefined): string =>
   value == null
     ? "—"

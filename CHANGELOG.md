@@ -7,29 +7,225 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
-### Added (nightly, not in a stable release)
+### Added
 
-- `TEAM_BUDGET_WINDOWS` defines scheduled budget windows (for example
-  weekday mornings or weekends) that every team shares. Each window has an
-  `id` and a `default_team_budget`; a `team_budget_overrides` block overrides
-  caps by window id for only the teams that differ, and the UI shows those read-only. Admins can set a custom
-  cap or unlimited for other windows. Team rows show only the open window.
-  The timezone can be an IANA name or a whole-hour offset such as `UTC+2`.
-  LiteGate enforces the windows on stock LiteLLM by setting each team's
-  `max_budget` at every window edge; a team's own budget and reset period are
-  managed by the windows while they are on.
-- Each budget window's team budget can be split among the team's members on
-  the Organization page: a team of people shows its split editor directly, and
-  a group with sub-teams lists its teams as collapsed, nested sections.
-  Organization team owners, a team's LiteLLM team admins and administrators
-  split it, their own share included, but cannot change the team's budget.
-  Administrators also have **Member split** on the Teams page.
-  Splits are percentages of the window or dollar amounts, for every window or
-  per window; empty members get an equal share and the total may exceed the
-  window, which still caps the team, summed up in one collapsible warning.
-  LiteGate sets each member's LiteLLM team-member budget at every window edge.
-  **Reset to equal split** clears the amounts. On teams with a split it
-  replaces organization per-person key caps.
+- Budget windows (nightly): one weekly schedule in `budgetWindows` gives every
+  organization team a budget per window, and owners split it among people. It
+  needs a LiteLLM with scheduled team budgets; without it the setting is ignored
+  and `groupTotal` applies.
+
+### Changed
+
+- The bundled Helm `values.yaml` and Docker `config.yaml` list only the settings
+  most installations need. Every other setting still works with the same
+  defaults; `docs/configuration.md` lists them all.
+
+## [3.2.1] - 2026-12-22
+
+### Fixed
+
+- Someone with spend on a blocked extra key could, very rarely, get one more
+  request through after using up their allowance. What is left is now rounded
+  down.
+- The owner's "Team budget" card no longer shows a per-person limit for a team
+  with sub-teams, where `perUser` limits nobody.
+
+## [3.2.0] - 2026-12-22
+
+### Changed
+
+- Team budgets (`groupTotal`) and per-user limits (`perUser`) come only from
+  configuration (Helm values or `config.yaml`). The Organization page and the
+  Teams page show them read-only for everyone, including system administrators.
+- `perUser` applies only to the group that sets it; groups below no longer
+  inherit it. People in a team without `groupTotal` stop at the nearest team
+  above that has one; if none has one and the team sets no `perUser`, their
+  keys have no budget limit. Set `perUser` on each team that relied on it.
+- `perUser` never limits a share of a team budget or an amount an owner sets.
+  It is only the allowance of people with neither.
+- A startup warning names each team with sub-teams that sets `perUser`, because
+  it limits nobody there.
+- The portal shows "No budget" and "No personal limit" instead of `$0` and
+  "Unavailable" when a team or person has none.
+
+### Fixed
+
+- Someone who used up a budget could get one more request through after each
+  synchronization, because their spend was rounded up and reopened the key.
+
+### Removed
+
+- `PATCH /api/v1/organization/budgets/groups/{id}` (team budgets) and
+  `PATCH /api/v1/organization/groups/{id}/per-user` (per-user limits).
+- Team budgets and per-user limits saved in the portal. They are dropped at
+  startup, and the log lists each team whose value changed.
+
+## [3.1.2] - 2026-12-20
+
+### Changed
+
+- One person's budget can no longer be set higher than their whole team's budget.
+  People's amounts may still add up to more than it, so they share the team's money,
+  and the portal no longer warns about that.
+
+### Removed
+
+- The key editor's **Use key budget as the individual allowance** option and the
+  `use_key_budget_only` field of `PATCH /api/v1/keys/bulk`, which is now refused.
+  Each person has one key, and LiteGate manages team-member budgets itself.
+
+## [3.1.1] - 2026-12-17
+
+### Fixed
+
+- Keys are read again right before someone leaves a team, so a key created there
+  in the meantime is kept.
+- One person who cannot leave a team no longer stops the cleanup of other teams
+  or fails a sign-in.
+- People with a synchronization error, such as administrators with several keys,
+  leave parent teams that hold none of their keys. The notice about a team that
+  stays warns that LiteLLM deletes a removed member's keys there.
+- `sso_default_team_id` and `oidc_group_team_mapping` add people to a parent team
+  above their own again.
+- Admin groups from the environment or Helm win over a mounted `config.yaml`
+  whichever name each uses, also when empty.
+- Helm: `localUsersEnabled` and `localUsersDbPath` can be deleted, and the two
+  admin-group names may list the same groups in a different order.
+- A refused child budget shows amounts precisely when they differ by less than a cent.
+- An old LiteLLM limit record of someone who already left no longer keeps an empty
+  parent team, and spaces around configured team IDs are ignored.
+
+## [3.1.0] - 2026-12-16
+
+### Changed
+
+- People belong only to their own LiteLLM team, no longer to every team above it.
+  Existing parent-team memberships are removed after the upgrade; keys, spend and
+  budgets stay the same. Parent teams without `litellmTeamId` are then empty and
+  deleted, with their settings kept.
+- Child teams' budgets can no longer be edited to add up to more than the parent's.
+  Configured budgets that already do are shown with a warning and can only shrink.
+- `adminGroups` / `admin_groups` is now `ssoAdminGroups` / `sso_admin_groups`. The
+  earlier name still works.
+- Closing the "Extra keys blocked" message hides it in that browser until another
+  key is blocked.
+
+### Fixed
+
+- The arrows of budget fields change the amount by $1 instead of a cent or less.
+- Unused SSO and administrator settings can be deleted from the chart's own
+  `values.yaml`; deleting `ssoRequireTeamMapping` no longer stops LiteGate.
+
+## [3.0.0] - 2026-12-16
+
+### Changed
+
+- LiteGate serves requests immediately after a restart. The first organization
+  synchronization runs in the background, so a large organization no longer fails
+  health probes; sign-ins during it verify everyone's spend before any cap changes.
+- Organization synchronization reads keys and users in bulk and skips people whose
+  LiteLLM state already matches. An unchanged pass for 200 people takes about half a
+  second and 34 LiteLLM requests instead of 35 seconds and 1,850. Manual changes in
+  LiteLLM are still corrected by the next pass.
+- Sign-in after a team change and key regeneration send fewer LiteLLM requests, and
+  no longer re-add people to LiteLLM teams they already belong to.
+- **Breaking:** each person has one working key. Extra keys people made
+  themselves in LiteLLM **stop working on upgrade**: LiteGate keeps the key it
+  issued (otherwise the most recently used one) and blocks the rest. Nothing is
+  deleted, and administrators' keys are never blocked. An administrator can give
+  a blocked key back on the Keys page by blocking the person's current key and
+  unblocking the other. Blocks are audited as `key.extra_blocked`, shown to the
+  person on My key and to administrators on the Organization page, and their
+  spend still counts toward budgets. See
+  [Lock down key creation](docs/litellm-key-lockdown.md#extra-keys-people-already-made).
+- A LiteGate administrator with several working keys can still sign in under an
+  organization budget. Their keys and caps stay as they are, and the
+  Organization page reports the problem.
+- One person with several working keys no longer stops budget synchronization for
+  their whole team.
+- Switching people to LiteLLM's view-only role is retried with the regular
+  synchronization until it succeeds, and covers people the organization sweep
+  discovers.
+- **Breaking:** people (`userIds`, `ssoGroups`) belong only on teams without
+  sub-teams. A group with sub-teams that lists people makes LiteGate refuse to
+  start; move those people to a team without sub-teams.
+- **Breaking:** Organization access comes from a new `owners:` list on any
+  hierarchy group (user IDs or emails). Each owner must also be listed in
+  `userIds` of a team without sub-teams. Native LiteLLM team-admin roles no
+  longer grant Organization access.
+- Cleanup of retired organization teams always runs, budget planning is
+  available, and organization budgets are enforced whenever
+  `organizationHierarchy` is configured.
+- **Breaking:** a parent team's budget is split among its child teams only, and
+  a team of people gives each person their manual amount or the team's budget
+  divided by its participants. Splits may add up to more than the budget; this
+  is saved with a warning instead of rejected. Key caps now stop spend at every
+  budgeted team on a person's path, including a configured `groupTotal` on a
+  parent team. The budgets API drops `allocation_error` and `reserved`, adds
+  `overcommitted`, and lists people only on teams without sub-teams.
+- One person with conflicting or removed mappings no longer fails the
+  organization sweep for everyone; their key keeps its current cap. They
+  stay counted in their last team while their key works or its spend counts, so
+  nobody else's cap rises.
+- Owners cannot raise the budget of a team they belong to, or of a team above it,
+  even when their own amount stays the same.
+- Administrators can sign in while their LiteLLM team is still being prepared,
+  and the log names the reason.
+- Moving a person to another team in Helm no longer stops with a 409 when the
+  old team is managed by LiteGate: keys move to the new team, take its settings,
+  and each move is audited as `organization.key_moved` with the settings that no
+  longer apply. A team LiteGate does not manage still blocks the move, now naming
+  the team and its exact settings.
+- **Breaking:** organization teams without `litellmTeamId` get readable LiteLLM
+  IDs such as `litegate-engineering-platform-team` instead of
+  `litegate-org-<hash>`. Two groups whose names give the same ID, such as
+  `Platform Team` and `Platform-Team`, are refused at startup: rename one or set
+  `litellmTeamId`.
+  After the upgrade LiteGate copies each earlier team's settings, confirms them,
+  moves people and keys with their spend, and deletes the empty earlier team.
+  LiteLLM's past team usage stays under the earlier team ID; LiteGate's report
+  includes both.
+- LiteGate no longer reuses LiteLLM teams by name. Same-named teams it does not
+  manage stay untouched and are shown to administrators; set `litellmTeamId` to
+  use one. Teams adopted by 2.23 move to readable IDs like the others.
+- A group's LiteLLM team is created when its first person exists in LiteLLM and
+  deleted when nobody and no key is left; its settings are kept and restored.
+  Teams with `litellmTeamId` in Helm are never deleted.
+- Empty teams are now really deleted on LiteLLM 1.98: its built-in
+  `default_user_id` team admin no longer counts as a person, and LiteGate
+  confirms through LiteLLM's key list that no key is left.
+- Administrators see LiteLLM teams that could not be deleted or moved on the
+  Organization page, with the reason and what to do.
+- Synchronization errors explain what happened and what an administrator should
+  change: conflicts name the matching `userIds`/`ssoGroups` entries and team
+  paths, removed mappings name the identifiers no team lists. People see their
+  own error on My key; owners see it on the Organization page with teams
+  outside their scope hidden.
+- A failed SSO sign-in no longer shows raw JSON: the callback redirects to
+  `/login?error=<code>` with only a short code, and the login page explains it.
+- `sso_default_team_id` now satisfies `oidc_require_team_mapping`: an SSO user
+  who matches no team joins the default team instead of being refused. Clear the
+  default team to keep refusing them.
+- The "Sign in" heading on the login page is centered.
+- Teams removed from Helm, including explicit `litellmTeamId` teams, are deleted
+  once they have no members and no keys. Teams never part of the hierarchy are
+  kept.
+
+### Removed
+
+- **Breaking:** `organization_access_designations` and
+  `organization_group_admins` (replace both with `owners:` on the groups),
+  `organization_cleanup_enabled`, `hierarchical_budgets_enabled` and
+  `hierarchical_budgets_enforced`, with their environment variables and Helm
+  `config` values. LiteGate refuses to start, and Helm refuses to render, while
+  any of them is still set; delete them from `config.yaml`, the environment and
+  Helm values.
+
+### Fixed
+
+- Replacing a key that has an expiry date works when LiteLLM's clock differs by
+  up to half a minute from LiteGate's. The new key expires up to a minute earlier
+  than the old one, never later.
 
 ## [2.23.2] - 2026-11-25
 
@@ -773,7 +969,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - LiteGate can be built as one container containing the React frontend, Nginx, and FastAPI backend.
 - A public `linux/amd64` container package is available as `ghcr.io/brtydse100/litegate:2.0.0` and `:latest`; other architectures can build locally with the included Docker Compose configuration.
 
-[Unreleased]: https://github.com/brtydse100/litegate/compare/v2.23.2...HEAD
+[Unreleased]: https://github.com/brtydse100/litegate/compare/v3.2.1...HEAD
+[3.2.1]: https://github.com/brtydse100/litegate/compare/v3.2.0...v3.2.1
+[3.2.0]: https://github.com/brtydse100/litegate/compare/v3.1.2...v3.2.0
+[3.1.2]: https://github.com/brtydse100/litegate/compare/v3.1.1...v3.1.2
+[3.1.1]: https://github.com/brtydse100/litegate/compare/v3.1.0...v3.1.1
+[3.1.0]: https://github.com/brtydse100/litegate/compare/v3.0.0...v3.1.0
+[3.0.0]: https://github.com/brtydse100/litegate/compare/v2.23.2...v3.0.0
 [2.23.2]: https://github.com/brtydse100/litegate/compare/v2.23.1...v2.23.2
 [2.23.1]: https://github.com/brtydse100/litegate/compare/v2.23.0...v2.23.1
 [2.23.0]: https://github.com/brtydse100/litegate/compare/v2.22.2...v2.23.0

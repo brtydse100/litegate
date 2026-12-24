@@ -78,7 +78,7 @@ The portal opens at **http://localhost**.
 
 ### Organization hierarchy and budgets in Docker Compose
 
-Docker supports the same hierarchy, membership mappings, inherited key allowances,
+Docker supports the same hierarchy, membership mappings, key allowances,
 and administrative usage graphs as Helm. Add `organizationHierarchy` at the top
 level of `deploy/docker-compose/config.yaml`, alongside `litellm_url`:
 
@@ -90,8 +90,8 @@ organizationHierarchy:
         - members:
             - name: Engineering
               litellmTeamId: engineering
-              ssoGroups: [engineers]
-              budget: { perUser: 100, duration: "30d", groupTotal: 5000 }
+              owners: [alice@example.com]
+              budget: { duration: "30d", groupTotal: 5000 }
     - name: Team
       groups:
         - parent: Engineering
@@ -99,13 +99,18 @@ organizationHierarchy:
             - name: Platform
               userIds: [alice@example.com, "local:operator"]
               budget: { perUser: 50 }
+            - name: Applications
+              ssoGroups: [engineers]
+              budget: { perUser: 100 }
 ```
 
 Both supplied Compose files already mount this config read-only at
-`/app/backend/config.yaml`. This example assigns matching SSO users to Engineering
-with a $100 per-key allowance every 30 days; Platform members inherit the duration
-and override the allowance to $50. `groupTotal` tracks Engineering's combined
-spend, without enforcing a shared cap. RPM, TPM, and concurrent request limits
+`/app/backend/config.yaml`. People belong only on teams without sub-teams, and
+Alice owns Engineering. Matching SSO users join Applications, where each key gets
+$100; Platform members get $50. Both teams inherit the 30-day reset, but
+`perUser` applies only to the team that sets it. `groupTotal` is Engineering's shared budget,
+enforced on members' keys through
+[enforced equal splits](docs/governance-and-analytics.md#enforced-equal-splits). RPM, TPM, and concurrent request limits
 are separate controls; they are not inherited hierarchy budgets. See
 [Organization hierarchy](docs/organization.md) for full policy details and the
 complete [YAML](docs/examples/organization-hierarchy.yaml) and
@@ -248,11 +253,12 @@ docker push your-registry.io/litegate:2.6.1
 
 ### Step 2 — Install
 
-The bundled [`values.yaml`](deploy/helm/litegate/values.yaml) is the complete
-reference and contains the chart defaults. Copy it to your own `values.yaml`
-outside the chart directory, replace the deployment-specific values, and delete
-any optional settings you do not need to override. Keep the bundled file intact.
-Helm merges your file with the chart defaults, including nested settings.
+The bundled [`values.yaml`](deploy/helm/litegate/values.yaml) lists only the
+settings most installations need. Every setting in the
+[configuration reference](docs/configuration.md#helm-values) works in your own
+file too. Keep the bundled file intact, and put only what you change in your own
+`values.yaml` outside the chart directory. Helm merges the two, including nested
+settings.
 
 For example, this small file uses mock credentials and local administrator login:
 
@@ -335,7 +341,7 @@ config:
   oidcClientSecret: "replace-me"
   oidcRedirectUri: "https://litegate.example.com/api/auth/callback"
   oidcGroupsClaim: "groups"
-  adminGroups: "Platform Admins,AI Operations"
+  ssoAdminGroups: "Platform Admins,AI Operations"
   ssoDefaultTeamId: "team-everyone"
   oidcGroupTeamMapping:
     Engineering: "team-engineering"
@@ -360,14 +366,18 @@ keys; otherwise the default team is primary. With `ssoRequireTeamMapping: false`
 users without a mapping may still sign in. Set it to `true` to require an
 SSO-group or organization-email mapping for login.
 
-LiteGate admin access normally comes from `adminEmails`, `adminGroups`, or a
+LiteGate admin access normally comes from `adminEmails`, `ssoAdminGroups`, or a
 LiteGate local admin account. Set `inheritLitellmAdmin: true` to additionally
 promote a matching full LiteLLM `proxy_admin`; read-only, organization, and team
 administrator roles are deliberately not promoted.
 
+Every SSO and administrator setting can be left out when you do not use it.
+
+`ssoAdminGroups` was called `adminGroups` up to 3.0. The earlier name still works;
+using both with different groups is refused.
+
 For upgrade compatibility, the chart still accepts the deprecated
-`config.oidcRequireTeamMapping` field, shown as a commented option in the
-reference values file. The optional `config.managementApiKey` field supplies
+`config.oidcRequireTeamMapping` field. The optional `config.managementApiKey` field supplies
 an administrator credential for `/api/v1` and defaults to empty. If either the
 old or new team-mapping field is `true`, mapping remains required so conflicting upgrade
 values cannot weaken login restrictions. Migrate to
@@ -587,7 +597,7 @@ key_tpm_limit: 100000         # tokens per minute
 key_rpm_limit: 1000           # requests per minute
 ```
 
-Leave any line commented out to use LiteLLM's defaults.
+Leave a setting out to use LiteLLM's default.
 
 When a user regenerates a key, LiteGate transfers the old key's accumulated
 spend to the replacement. The configured per-key budget therefore cannot be
@@ -664,7 +674,6 @@ All `config.yaml` keys map directly to environment variables (uppercased). You c
 | `support_ticket_url` | `SUPPORT_TICKET_URL` | `""` | Support ticket URL |
 | `key_max_budget` | `KEY_MAX_BUDGET` | `null` | Budget per key (USD) |
 | `key_budget_duration` | `KEY_BUDGET_DURATION` | `null` | Budget reset period |
-| `team_budget_windows` | `TEAM_BUDGET_WINDOWS` | `null` | Nightly: scheduled budget windows every team shares (JSON; enforced by LiteGate, single replica) |
 | `key_models` | `KEY_MODELS` | `"[]"` | YAML list or JSON array of allowed models |
 | `key_tpm_limit` | `KEY_TPM_LIMIT` | `null` | Tokens per minute |
 | `key_rpm_limit` | `KEY_RPM_LIMIT` | `null` | Requests per minute |
@@ -677,7 +686,7 @@ All `config.yaml` keys map directly to environment variables (uppercased). You c
 | `audit_cleanup_batch_size` | `AUDIT_CLEANUP_BATCH_SIZE` | `1000` | Maximum expired audit rows removed per new audit event |
 | `admin_emails` | `ADMIN_EMAILS` | `""` | Comma-separated SSO administrator emails |
 | `management_api_key` | `MANAGEMENT_API_KEY` | `null` | Optional admin credential for `/api/v1` via `X-API-Key` |
-| `admin_groups` | `ADMIN_GROUPS` | `""` | Comma-separated SSO groups that receive admin access |
+| `sso_admin_groups` | `SSO_ADMIN_GROUPS` | `""` | Comma-separated SSO groups that receive admin access (earlier name: `admin_groups`) |
 | `oidc_groups_claim` | `OIDC_GROUPS_CLAIM` | `groups` | ID-token group claim path; dot notation is supported |
 | `oidc_scopes` | `OIDC_SCOPES` | `openid email profile` | OIDC scopes requested during login |
 
@@ -685,7 +694,7 @@ All `config.yaml` keys map directly to environment variables (uppercased). You c
 
 Sign in with the bootstrap local administrator or an SSO account listed in `admin_emails`, then open the **Users** tab. Local accounts are stored with salted password hashes in SQLite.
 
-To grant admin access by SSO group, set `admin_groups` and point `oidc_groups_claim` at the claim in your provider's ID token. Examples: `groups` for a flat group claim or `realm_access.roles` for Keycloak realm roles. If the provider requires a groups scope, add it to `oidc_scopes`. Group matching is case-insensitive. Providers that return group-overage references instead of group names must be configured to emit the required group directly in the ID token.
+To grant admin access by SSO group, set `sso_admin_groups` and point `oidc_groups_claim` at the claim in your provider's ID token. Examples: `groups` for a flat group claim or `realm_access.roles` for Keycloak realm roles. If the provider requires a groups scope, add it to `oidc_scopes`. Group matching is case-insensitive. Providers that return group-overage references instead of group names must be configured to emit the required group directly in the ID token.
 
 Docker Compose persists the database in the `litegate-data` named volume. The Helm chart creates a 1 Gi persistent volume claim by default; set `persistence.existingClaim` to reuse an existing claim, or set `persistence.enabled=false` only if local-account persistence is not needed.
 

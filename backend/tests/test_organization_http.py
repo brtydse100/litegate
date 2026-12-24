@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from app.config import settings
 from app.main import app
@@ -29,6 +30,8 @@ def setup(monkeypatch, tmp_path):
     _login_failures.clear()
     local_users.init_db()
     monkeypatch.setattr(litellm, "add_team_member", AsyncMock())
+    # Stale-membership cleanup always runs after a policy change.
+    monkeypatch.setattr(litellm, "list_user_team_ids", AsyncMock(return_value=[]))
     monkeypatch.setattr(
         upstream,
         "team_info",
@@ -95,6 +98,14 @@ async def test_sso_mapping_sets_budget_team_before_issuing_a_session(monkeypatch
     assert store.get("u")["policy"]["per_user"] == 100
 
 
+def login_error(response) -> str:
+    """A rejected sign-in returns to the login page with only an error code."""
+    assert response.status_code == 303
+    location = response.headers["location"]
+    assert location.startswith(f"{settings.root_url}/login?error=")
+    return location.split("?error=", 1)[1]
+
+
 @pytest.mark.asyncio
 async def test_conflicting_sso_groups_never_issue_session(monkeypatch):
     monkeypatch.setattr(oidc, "exchange_code", AsyncMock(return_value={"id_token": "verified-token"}))
@@ -105,7 +116,7 @@ async def test_conflicting_sso_groups_never_issue_session(monkeypatch):
     async with client() as browser:
         browser.cookies.set("litegate_oidc_state", state, path="/api/auth")
         response = await browser.get("/api/auth/callback", params={"state": state, "code": "code"})
-        assert response.status_code == 403
+        assert login_error(response) == "organization_mapping_conflict"
         assert "litegate_session" not in browser.cookies
     provision.assert_not_awaited()
 
@@ -215,25 +226,6 @@ async def test_bulk_policy_updates_report_managed_key_failure(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("changes", [None, {"key_alias": "renamed"}])
-@pytest.mark.parametrize("owner", ["u", "local:alice"])
-async def test_key_only_migration_cannot_bypass_pending_or_managed_organization_policy(monkeypatch, changes, owner):
-    if owner == "u":
-        store.remember(owner, "u@example.com", "sso", ["squad1"])
-    monkeypatch.setattr(litellm, "get_key_info", AsyncMock(return_value={"user_id": owner, "team_id": "manual", "max_budget": 100}))
-    update = AsyncMock()
-    monkeypatch.setattr(litellm, "update_key", update)
-    payload = {"keys": ["hash"], "use_key_budget_only": True}
-    if changes is not None:
-        payload["settings"] = changes
-    async with client() as browser:
-        response = await browser.patch("/api/v1/keys/bulk", headers=token("admin"), json=payload)
-    assert response.json()["failed"] == 1
-    assert "organizationHierarchy" in response.json()["results"][0]["error"]
-    update.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("groups", [[], ["squad1", "squad2"]])
 @pytest.mark.parametrize("require_mapping", [False, True])
 @pytest.mark.parametrize("path", ["/api/keys", "/api/keys/regenerate", "/api/v1/keys"])
@@ -251,10 +243,11 @@ async def test_verified_membership_rejection_blocks_key_creation_with_an_existin
         browser.cookies.set("litegate_session", auth._make_jwt("u", "u@example.com"), path="/api")
         browser.cookies.set("litegate_oidc_state", state, path="/api/auth")
         rejected = await browser.get("/api/auth/callback", params={"state": state, "code": "code"})
-        assert rejected.status_code == 403
+        assert login_error(rejected).startswith("organization_mapping_")
         assert store.get("u")["groups"] == groups
         assert store.get("u")["sync_error"]
-        assert (await browser.post(path)).status_code == 403
+        # Enforced budgets fail closed before the mapping check is reached.
+        assert (await browser.post(path)).status_code == 409
     generate.assert_not_awaited()
 
 
@@ -291,9 +284,10 @@ async def test_an_older_inflight_login_cannot_restore_removed_verified_groups(mo
         try:
             await asyncio.wait_for(entered.wait(), 2)
             rejected = await second.get("/api/auth/callback", params={"state": second_state, "code": "later"})
-            assert rejected.status_code == 403
+            assert login_error(rejected) == "organization_mapping_removed"
             release.set()
-            assert (await earlier).status_code == 403
+            # Enforced budgets refuse the stale login before the mapping check.
+            assert login_error(await earlier)
             assert store.get("u")["groups"] == []
         finally:
             release.set()
@@ -321,3 +315,35 @@ async def test_admin_reads_lazy_roots_children_and_only_selected_team(monkeypatc
         assert response.json()["spend_scope"] == "team"
         assert response.json()["group_spend"] == 12
         fetch.assert_awaited_once_with(root["team_id"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ready", [True, False])
+async def test_settings_naming_a_parent_team_add_people_below_it_at_sign_in(monkeypatch, ready):
+    tree = settings.organization_hierarchy
+    own = tree.resolve("u", ["squad1"])
+    parent = tree.lineage(own)[0].team_id
+    other = next(node.team_id for node in tree.nodes.values() if node.id not in {item.id for item in tree.lineage(own)})
+    monkeypatch.setattr(settings, "oidc_group_team_mapping", {"squad1": [parent, other]})
+    monkeypatch.setattr(settings, "sso_default_team_id", parent)
+    monkeypatch.setattr(oidc, "exchange_code", AsyncMock(return_value={"id_token": "verified-token"}))
+    monkeypatch.setattr(oidc, "verify_id_token", AsyncMock(return_value={"sub": "u", "email": "u@example.com", "groups": ["squad1"]}))
+    monkeypatch.setattr(litellm, "ensure_user_exists", AsyncMock(return_value={}))
+    joined = AsyncMock()
+    monkeypatch.setattr(litellm, "sync_user_team_memberships", joined)
+    monkeypatch.setattr(litellm, "list_user_keys", AsyncMock(return_value=[]))
+
+    async def prepare(node):
+        if node.team_id == parent and not ready:
+            raise HTTPException(502, "LiteLLM is unreachable")
+        return {}
+
+    monkeypatch.setattr(upstream, "sync_root", prepare)
+    monkeypatch.setattr(upstream, "sync_member", AsyncMock())
+    monkeypatch.setattr(litellm, "list_user_team_ids", AsyncMock(return_value=[]))
+    state = oidc.generate_state()
+    async with client() as browser:
+        browser.cookies.set("litegate_oidc_state", state, path="/api/auth")
+        response = await browser.get("/api/auth/callback", params={"state": state, "code": "code"})
+    assert response.status_code == 307 and "error" not in response.headers["location"]
+    assert joined.await_args.args[2] == ([own.team_id, parent] if ready else [own.team_id])

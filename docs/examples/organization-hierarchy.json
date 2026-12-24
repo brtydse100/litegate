@@ -8,11 +8,10 @@
             {
               "name": "Engineering",
               "litellmTeamId": "engineering",
-              "ssoGroups": [
-                "engineers"
+              "owners": [
+                "alice@example.com"
               ],
               "budget": {
-                "perUser": 100,
                 "duration": "30d"
               }
             }
@@ -34,6 +33,15 @@
               ],
               "budget": {
                 "perUser": 50
+              }
+            },
+            {
+              "name": "Applications",
+              "ssoGroups": [
+                "engineers"
+              ],
+              "budget": {
+                "perUser": 100
               }
             }
           ]

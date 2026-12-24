@@ -12,10 +12,8 @@ from app.routers import analytics as analytics_router
 from app.routers import api_v1, auth, keys, logs, organization, users
 from app.routers import people
 from app.routers import budgets
-from app.routers import api_v1_budget_windows
-from app.routers import api_v1_window_split
-from app.services import analytics, litellm, litellm_roles, local_users, organization_bindings, organization_limits, organization_sync
-from app.services import team_budget_window_sync
+from app.services import analytics, budget_enforcement, extra_keys, litellm, local_users, organization_bindings, organization_sync
+from app.services import window_runtime
 from app.version import VERSION
 
 
@@ -23,20 +21,19 @@ from app.version import VERSION
 async def lifespan(_: FastAPI):
     local_users.init_db()
     if settings.organization_hierarchy.levels:
-        organization_limits.apply()
         organization_bindings.load()
+        budget_enforcement.drop_portal_budgets()
+        budget_enforcement.warn_unused_limits()
+    window_runtime.load()
     await litellm.start_client()
     organization_task = None
     analytics_task = None
-    # One pass that switches known people to LiteLLM's view-only role; it runs
-    # beside startup, and anyone it misses switches at their next sign-in.
-    roles_task = asyncio.create_task(litellm_roles.restrict_known_users())
-    # Keeps every team's LiteLLM cap on the open budget window (or removes the caps).
-    windows_task = asyncio.create_task(team_budget_window_sync.run())
     try:
-        if settings.organization_hierarchy.levels or settings.organization_cleanup_enabled:
-            started = await organization_sync.reconciliation_attempt()
-            organization_task = asyncio.create_task(organization_sync.run_reconciliation(failed=started is False))
+        # Beside startup: a large organization must not delay the health checks.
+        # Until the first pass verified everyone's spend, each sign-in that changes
+        # a budget reads it first (budget_pass.cross_group_pending). Always runs:
+        # without a hierarchy it only reports teams left over from a removed one.
+        organization_task = asyncio.create_task(organization_sync.run_reconciliation(first=True))
         if settings.analytics_enabled:
             analytics_task = asyncio.create_task(analytics.run())
         yield
@@ -44,9 +41,7 @@ async def lifespan(_: FastAPI):
         if organization_task:
             organization_task.cancel()
             await asyncio.gather(organization_task, return_exceptions=True)
-        roles_task.cancel()
-        windows_task.cancel()
-        await asyncio.gather(roles_task, windows_task, return_exceptions=True)
+        await extra_keys.stop_people_pass()
         if analytics_task:
             analytics_task.cancel()
             await asyncio.gather(analytics_task, return_exceptions=True)
@@ -116,8 +111,6 @@ app.include_router(analytics_router.router, prefix="/api")
 app.include_router(people.router, prefix="/api/v1")
 app.include_router(budgets.router, prefix="/api")
 app.include_router(api_v1.router, prefix="/api")
-app.include_router(api_v1_budget_windows.router, prefix="/api")
-app.include_router(api_v1_window_split.router, prefix="/api")
 app.include_router(organization.router, prefix="/api")
 
 
@@ -134,11 +127,8 @@ async def portal_config():
         "local_users_enabled": settings.local_users_enabled,
         "save_api_keys_in_db": settings.save_api_keys_in_db,
         "analytics_enabled": settings.analytics_enabled,
-        "organization_delegation_enabled": bool(settings.organization_access_designations),
-        "hierarchical_budgets_enabled": settings.hierarchical_budgets_enabled,
-        "hierarchical_budgets_enforced": settings.hierarchical_budgets_enforced,
+        "organization_delegation_enabled": any(node.member.owners for node in settings.organization_hierarchy.nodes.values()),
         "litellm_enterprise_enabled": settings.litellm_enterprise_enabled,
-        "team_budget_windows": settings.team_budget_windows.public(caps=False) if settings.team_budget_windows else None,
     }
 
 

@@ -131,8 +131,19 @@ function Stat({ value, label }: { value: ReactNode; label: string }) {
 export function BudgetCard({ keyInfo }: { keyInfo: KeyInfo }) {
   const summary = budgetSummary(keyInfo);
   const unlimited = summary.available && summary.budget == null;
-  const refill =
-    summary.budget != null && summary.periodLabel
+  const window = keyInfo.budget_window;
+  const until = window?.until
+    ? new Date(window.until).toLocaleString(undefined, {
+        weekday: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : null;
+  const refill = window
+    ? window.name
+      ? `${window.name} window${until ? `, until ${until}` : ""}`
+      : `No budget window is open${until ? `. The next one opens ${until}` : ""}`
+    : summary.budget != null && summary.periodLabel
       ? summary.resetAt && summary.daysUntilReset != null
         ? `Refills to ${formatUsd(summary.budget)} in ${summary.daysUntilReset} day${
             summary.daysUntilReset === 1 ? "" : "s"
@@ -146,11 +157,17 @@ export function BudgetCard({ keyInfo }: { keyInfo: KeyInfo }) {
     >
       {unlimited ? (
         <div className="flex flex-col items-center gap-1 py-6 text-center">
-          <span className="text-[13px] text-ink-4">spent so far</span>
+          <span className="text-[13px] text-ink-4">
+            {window?.name ? "spent this window" : "spent so far"}
+          </span>
           <span className="text-[38px] font-semibold tabular-nums tracking-[-0.02em] text-ink">
             {formatUsd(summary.spent)}
           </span>
-          <span className="text-[13px] text-ink-4">No budget limit</span>
+          <span className="text-[13px] text-ink-4">
+            {window?.team_budget != null
+              ? `No personal limit. Your team shares ${formatUsd(window.team_budget)}`
+              : "No budget limit"}
+          </span>
         </div>
       ) : (
         <BudgetRing summary={summary} />
@@ -161,32 +178,49 @@ export function BudgetCard({ keyInfo }: { keyInfo: KeyInfo }) {
           {refill}
         </p>
       )}
-      <div className="grid w-full max-w-[480px] grid-cols-3 text-center text-[13px] text-ink-4">
-        <Stat
-          value={summary.available ? formatUsd(summary.spent) : "Unavailable"}
-          label="spent"
-        />
-        <Stat
-          value={
-            summary.available && summary.perDay != null
-              ? `~${formatUsd(summary.perDay)}`
-              : "—"
-          }
-          label="per day"
-        />
-        <Stat
-          value={
-            !summary.available || summary.onTrack == null ? (
-              "—"
-            ) : summary.onTrack ? (
-              "On track"
-            ) : (
-              <span className="text-orange-ink">Over pace</span>
-            )
-          }
-          label="at this pace"
-        />
-      </div>
+      {window ? (
+        <div className="grid w-full max-w-[480px] grid-cols-2 text-center text-[13px] text-ink-4">
+          <Stat
+            value={summary.available ? formatUsd(summary.spent) : "Unavailable"}
+            label="spent"
+          />
+          <Stat
+            value={
+              window.team_budget == null
+                ? "Unlimited"
+                : formatUsd(window.team_budget)
+            }
+            label="team budget now"
+          />
+        </div>
+      ) : (
+        <div className="grid w-full max-w-[480px] grid-cols-3 text-center text-[13px] text-ink-4">
+          <Stat
+            value={summary.available ? formatUsd(summary.spent) : "Unavailable"}
+            label="spent"
+          />
+          <Stat
+            value={
+              summary.available && summary.perDay != null
+                ? `~${formatUsd(summary.perDay)}`
+                : "—"
+            }
+            label="per day"
+          />
+          <Stat
+            value={
+              !summary.available || summary.onTrack == null ? (
+                "—"
+              ) : summary.onTrack ? (
+                "On track"
+              ) : (
+                <span className="text-orange-ink">Over pace</span>
+              )
+            }
+            label="at this pace"
+          />
+        </div>
+      )}
     </section>
   );
 }
@@ -232,7 +266,13 @@ export function KeyCard({
           messageKey={keyInfo.policy_error}
           className="rounded-xl bg-orange-tint px-4 py-3 text-sm text-orange-ink"
         >
-          {keyInfo.policy_error}
+          <p>{keyInfo.policy_error}</p>
+          {keyInfo.organization_managed && (
+            <p className="mt-1">
+              Administrators see this message on their Organization page. If it
+              is not fixed soon, send it to your administrator.
+            </p>
+          )}
         </DismissibleMessage>
       )}
       {keyInfo.policy_notice && (
@@ -244,6 +284,51 @@ export function KeyCard({
         </DismissibleMessage>
       )}
     </section>
+  );
+}
+
+const closedNoticeKey = "extra-keys-notice-closed";
+
+/** Keys this browser's reader already closed the notice for. */
+function closedNotices(): string[] {
+  try {
+    const stored: unknown = JSON.parse(
+      localStorage.getItem(closedNoticeKey) ?? "[]",
+    );
+    return Array.isArray(stored) ? stored.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Names the person's blocked extra keys; never their secrets. */
+export function ExtraKeysNotice({ keys }: { keys: KeyInfo[] }) {
+  const closed = closedNotices();
+  const ids = keys.map((key) => key.token ?? key.key_alias ?? "");
+  // Closing it is final until another key is blocked.
+  if (ids.every((id) => closed.includes(id))) return null;
+  const names = keys
+    .map((key) => `“${key.key_alias || key.key_name || "unnamed key"}”`)
+    .join(", ");
+  return (
+    <DismissibleMessage
+      messageKey={ids.join()}
+      onDismiss={() =>
+        localStorage.setItem(
+          closedNoticeKey,
+          JSON.stringify([...new Set([...closed, ...ids])]),
+        )
+      }
+      className="rounded-xl bg-orange-tint px-4 py-3 text-sm text-orange-ink"
+    >
+      <p className="break-words font-semibold">Extra keys blocked: {names}</p>
+      <p className="mt-1">
+        LiteGate gives each person one key, so extra keys created outside it no
+        longer work. Use your LiteGate key on this page instead. What the
+        blocked keys spent still counts toward your budget. If you need one
+        back, ask an administrator.
+      </p>
+    </DismissibleMessage>
   );
 }
 

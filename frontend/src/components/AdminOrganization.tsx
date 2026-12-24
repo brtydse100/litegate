@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
 import { BarChart3, Network } from "lucide-react";
 import { api } from "../api/client";
 import DismissibleMessage from "./DismissibleMessage";
@@ -7,7 +8,7 @@ import Breadcrumb from "./organization/Breadcrumb";
 import GroupPanel from "./organization/GroupPanel";
 import OrgReport from "./organization/OrgReport";
 import PeopleTable from "./organization/PeopleTable";
-import SplitPeople from "./organization/SplitPeople";
+import WindowSplits from "./organization/WindowSplits";
 import { LoadingBlock } from "./LoadingBlock";
 import {
   groupInitials,
@@ -93,28 +94,26 @@ function Metric({
 }
 
 export default function AdminOrganization({
-  budgetsEnabled = false,
   email,
   isAdmin = false,
 }: {
-  budgetsEnabled?: boolean;
   email?: string;
   /** Global administrators also see gateway readiness. */
   isAdmin?: boolean;
 }) {
+  const navigate = useNavigate();
   // Selected top-level departments; empty means the first one.
   const [rootChoices, setRootChoices] = useState<string[]>([]);
   const [tableChoice, setTableChoice] = useState<string | null>(null);
   const [nodeId, setNodeId] = useState<string | null>(null);
   const [allGroupsReport, setAllGroupsReport] = useState(false);
-  // An owner's opened team: its usage report shows only on request (below).
-  const [teamReport, setTeamReport] = useState(false);
   const [requestedParents, setRequestedParents] = useState<Set<string>>(
     () => new Set(),
   );
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [expandAll, setExpandAll] = useState(false);
   const [showIssues, setShowIssues] = useState(false);
+  const [showTeamIssues, setShowTeamIssues] = useState(false);
   const [showAllAttention, setShowAllAttention] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const reportButton = useRef<HTMLButtonElement | null>(null);
@@ -152,9 +151,22 @@ export default function AdminOrganization({
   const budgets = useQuery({
     queryKey: ["organization-budgets"],
     queryFn: api.organizationBudgets,
-    enabled: enabled && budgetsEnabled,
+    enabled,
     retry: false,
+    // An open window changes on its own: keep its spend and name current.
+    refetchInterval: (query) => (query.state.data?.windows ? 60000 : false),
   });
+  const windowed = !!budgets.data?.windows;
+  // Group and people reports show the open window: load them again when it changes.
+  const client = useQueryClient();
+  const openWindow = budgets.data?.windows?.open;
+  const shownWindow = useRef(openWindow);
+  useEffect(() => {
+    if (![undefined, openWindow].includes(shownWindow.current))
+      for (const name of ["overview", "children", "group", "users"])
+        void client.invalidateQueries({ queryKey: [`organization-${name}`] });
+    shownWindow.current = openWindow;
+  }, [client, openWindow]);
 
   const levels = rootsQuery.data?.levels ?? [];
   const roots = rootsQuery.data?.groups ?? [];
@@ -284,7 +296,6 @@ export default function AdminOrganization({
       opener.current = active;
     setNodeId(id);
     setAllGroupsReport(false);
-    setTeamReport(false);
     request(id);
     const owner = roots.find((item) => item.id === id || within(group, item));
     const combined = multi && !!owner;
@@ -363,6 +374,7 @@ export default function AdminOrganization({
       onClick={() => {
         void rootsQuery.refetch();
         void totals.refetch();
+        void budgets.refetch();
         childQueries.forEach((query) => {
           void query.refetch();
         });
@@ -435,6 +447,8 @@ export default function AdminOrganization({
     reached(group.group_spend, group.group_total, NEAR),
   );
   const issues = rootsQuery.data?.issues ?? [];
+  const teamIssues = rootsQuery.data?.team_issues ?? [];
+  const extraKeys = rootsQuery.data?.blocked_extra_keys ?? [];
   const syncErrors = checked.filter((group) => group.sync_error);
   const attention: Array<{
     key: string;
@@ -458,6 +472,19 @@ export default function AdminOrganization({
           },
         ]
       : []),
+    ...(teamIssues.length
+      ? [
+          {
+            key: "team-issues",
+            tone: "bg-blue",
+            title: `${plural(teamIssues.length, "team")} to review in LiteLLM`,
+            sub: `${teamIssues[0].name}: ${teamIssues[0].error}`,
+            action: showTeamIssues ? "Hide" : "Details",
+            button: "bg-blue-tint text-blue-ink",
+            onClick: () => setShowTeamIssues((value) => !value),
+          },
+        ]
+      : []),
     ...syncErrors.map((group) => ({
       key: `sync-${group.id}`,
       tone: "bg-orange",
@@ -467,6 +494,21 @@ export default function AdminOrganization({
       button: "bg-orange-tint text-orange-ink",
       onClick: () => select(group.id),
     })),
+    ...(extraKeys.length
+      ? [
+          {
+            key: "extra-keys",
+            tone: "bg-blue",
+            title: `${plural(extraKeys.length, "person")} with blocked extra keys`,
+            sub: extraKeys
+              .map((item) => `${item.user_id}: ${item.keys.join(", ")}`)
+              .join("; "),
+            action: "Open keys",
+            button: "bg-blue-tint text-blue-ink",
+            onClick: () => void navigate("/keys?blocked=true"),
+          },
+        ]
+      : []),
     // Budget warnings come last so they never push problems out of view.
     ...checked
       .filter((group) =>
@@ -498,6 +540,7 @@ export default function AdminOrganization({
     !totals.isPending &&
     !totals.isError &&
     !issues.length &&
+    !teamIssues.length &&
     !syncErrors.length;
   // A single department splits by its children; several by department.
   const directChildren = multi
@@ -522,18 +565,9 @@ export default function AdminOrganization({
     groups.filter((item) => item.parent_id === group.id).length;
   // A single team without sub-teams has nothing to drill into.
   const leafScope = !multi && !!root && !root.has_children;
-  // Budget windows on: members' budgets are split per window in each team.
-  const windowSplit = !!budgets.data?.groups.some(
-    (group) => group.member_budgets_in,
-  );
   // Every department selected reports on all groups; otherwise the selection.
-  // Team owners edit a team's split without its usage data on screen: their
-  // opened team's report shows only on request. Administrators keep it open.
-  const reportOnRequest = windowSplit && !isAdmin;
   const reportNodes = selected
-    ? !reportOnRequest || teamReport
-      ? [selected.id]
-      : null
+    ? [selected.id]
     : allGroupsReport
       ? allActive
         ? []
@@ -546,15 +580,18 @@ export default function AdminOrganization({
   const plannedRows =
     budgets.data?.groups.filter((group) => activeIds.includes(group.id)) ?? [];
   const planned =
-    plannedRows.length === activeRoots.length && plannedRows.length > 0
+    plannedRows.length === activeRoots.length &&
+    plannedRows.length > 0 &&
+    // Without a budget there is no remainder: show no target, not $0.
+    plannedRows.every((group) => group.remainder !== null)
       ? {
           assigned: plannedRows.reduce((sum, group) => sum + group.assigned, 0),
-          allocated: plannedRows.every((group) => group.allocated != null)
-            ? plannedRows.reduce((sum, group) => sum + group.allocated!, 0)
-            : null,
+          allocated: plannedRows.reduce(
+            (sum, group) => sum + group.allocated,
+            0,
+          ),
         }
       : null;
-  const splitOut = planned?.allocated ?? null;
   // A planned budget is the team's effective target.
   const spendTarget = planned ? planned.assigned : combinedTarget;
   const reportUsers = allActive
@@ -573,18 +610,6 @@ export default function AdminOrganization({
     </button>
   );
 
-  const teamReportToggle = selected && reportOnRequest && (
-    <button
-      type="button"
-      onClick={() => setTeamReport((open) => !open)}
-      aria-label={`${teamReport ? "Hide report" : "Usage report"}, ${selected.name}, ${plural(selected.members, "user")}`}
-      className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-blue-solid px-3.5 text-sm font-semibold text-paper hover:brightness-110"
-    >
-      <BarChart3 size={15} aria-hidden="true" />
-      {teamReport ? "Hide report" : "Usage report"}
-    </button>
-  );
-
   return (
     <div className="flex flex-wrap content-start min-[1140px]:flex-nowrap">
       {/* First in the page so narrow screens show it above the report;
@@ -594,12 +619,6 @@ export default function AdminOrganization({
           key={selected.id}
           group={selected}
           hue={hue(selected)}
-          parent={selected.parent_id ? byId.get(selected.parent_id) : undefined}
-          source={
-            selected.budget_source && selected.budget_source !== selected.id
-              ? byId.get(selected.budget_source)
-              : undefined
-          }
           levelName={levels[selected.level]}
           childLevelName={childLevel(selected)}
           subGroups={groups
@@ -615,10 +634,10 @@ export default function AdminOrganization({
           ownSpendState={
             detail.isPending ? "loading" : detail.error ? "error" : "ready"
           }
+          windowed={windowed}
           budgetGroup={budgets.data?.groups.find(
             (group) => group.id === selected.id,
           )}
-          revision={budgets.data?.revision}
           onClose={closeGroup}
           onSelect={select}
         />
@@ -638,7 +657,7 @@ export default function AdminOrganization({
                 ? "The gateway is not ready."
                 : healthy
                   ? "Everything is healthy."
-                  : issues.length || syncErrors.length
+                  : issues.length || teamIssues.length || syncErrors.length
                     ? "Some items need attention."
                     : isAdmin && status.isError
                       ? "Gateway status is unavailable."
@@ -726,7 +745,7 @@ export default function AdminOrganization({
         {activeRoots.length > 0 && (
           <div className="divide-y divide-line-soft overflow-hidden rounded-xl border border-line-soft bg-card sm:grid sm:grid-cols-2 sm:gap-3.5 sm:divide-y-0 sm:overflow-visible sm:rounded-none sm:border-0 sm:bg-transparent xl:grid-cols-4">
             <Metric
-              caption="Spend this period"
+              caption={windowed ? "Spend this window" : "Spend this period"}
               sub={`of ${spendTarget == null ? "no target" : shortMoney(spendTarget)} · ${scopeName}${leafScope ? "" : " + all sub-groups"}`}
               bar={percent(combinedSpend, spendTarget)}
             >
@@ -785,12 +804,18 @@ export default function AdminOrganization({
                 caption="Team budget"
                 sub={
                   planned
-                    ? splitOut == null
-                      ? "Allocation needs repair"
-                      : `${shortMoney(splitOut)} split out · ${shortMoney(planned.assigned - splitOut)} left`
-                    : root?.per_user != null
+                    ? windowed
+                      ? "in the open window"
+                      : `${shortMoney(planned.allocated)} split out · ${
+                          planned.allocated > planned.assigned
+                            ? `${shortMoney(planned.allocated - planned.assigned)} over`
+                            : `${shortMoney(planned.assigned - planned.allocated)} left`
+                        }`
+                    : leafScope && root.per_user != null
                       ? `${shortMoney(root.per_user)} per person`
-                      : "No per-person limit"
+                      : windowed
+                        ? "No limit right now"
+                        : "No per-person limit"
                 }
               >
                 {planned
@@ -842,7 +867,11 @@ export default function AdminOrganization({
                     ))}
                 </div>
               ) : (
-                <p className="text-sm text-ink-4">No spend this period yet.</p>
+                <p className="text-sm text-ink-4">
+                  {windowed
+                    ? "No spend in this window yet."
+                    : "No spend this period yet."}
+                </p>
               )}
               <div className="flex flex-wrap gap-x-[18px] gap-y-2 text-[13px] text-ink-2">
                 {directChildren.map((group) => (
@@ -866,7 +895,7 @@ export default function AdminOrganization({
 
           <section
             aria-label="Needs attention"
-            className="flex flex-[1_1_300px] flex-col rounded-xl border border-line-soft bg-card px-5 py-4"
+            className="flex min-w-0 flex-[1_1_300px] flex-col rounded-xl border border-line-soft bg-card px-5 py-4"
           >
             <h2 className="mb-1.5 text-sm font-semibold text-ink">
               Needs attention
@@ -940,9 +969,44 @@ export default function AdminOrganization({
           </DismissibleMessage>
         )}
 
-        {leafScope &&
-          (() => {
-            const actions = (
+        {showTeamIssues && teamIssues.length > 0 && (
+          <DismissibleMessage
+            role="alert"
+            messageKey={teamIssues
+              .map((issue) => `${issue.team_id}:${issue.error}`)
+              .join("|")}
+            className="rounded-xl border border-transparent bg-orange-tint p-4 text-sm text-orange-ink"
+          >
+            <p className="font-medium">Some LiteLLM teams need attention</p>
+            <ul className="mt-2 space-y-1">
+              {teamIssues.map((issue) => (
+                <li key={`${issue.team_id}-${issue.error}`}>
+                  <span className="break-words">
+                    {issue.name} ({issue.team_id}): {issue.error}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </DismissibleMessage>
+        )}
+
+        {budgets.data?.windows && (
+          <WindowSplits
+            key={`windows:${selected?.id ?? activeIds.join(",")}`}
+            view={budgets.data}
+            groupIds={selected ? [selected.id] : activeIds}
+          />
+        )}
+
+        {leafScope && (
+          // A team of people starts on its people, for quick budget edits.
+          <PeopleTable
+            standalone
+            nodeIds={[root.id]}
+            title={`People in ${root.name}`}
+            totalUsers={root.members}
+            budgets={budgets.data}
+            actions={
               <>
                 <button
                   type="button"
@@ -952,23 +1016,11 @@ export default function AdminOrganization({
                 >
                   Team details
                 </button>
-                {selected ? teamReportToggle : reportToggle}
+                {!selected && reportToggle}
               </>
-            );
-            // A team of people starts on its people, for quick budget edits.
-            return windowSplit ? (
-              <SplitPeople group={root} groups={groups} actions={actions} />
-            ) : (
-              <PeopleTable
-                standalone
-                nodeIds={[root.id]}
-                title={`People in ${root.name}`}
-                totalUsers={root.members}
-                budgets={budgets.data}
-                actions={actions}
-              />
-            );
-          })()}
+            }
+          />
+        )}
 
         {activeRoots.length > 0 && !leafScope && (
           <section
@@ -1052,7 +1104,7 @@ export default function AdminOrganization({
                 <span>Group</span>
                 <span>People</span>
                 <span>Spend · incl. sub-groups</span>
-                <span>Per person</span>
+                <span>{windowed ? "Personal limits" : "Per person"}</span>
               </div>
               <div role="list" aria-label="Organization groups">
                 {rows.map((group) => {
@@ -1060,10 +1112,7 @@ export default function AdminOrganization({
                   const children = childLevel(group);
                   const count = childCount(group);
                   const used = percent(group.group_spend, group.group_total);
-                  const parent = group.parent_id
-                    ? byId.get(group.parent_id)
-                    : undefined;
-                  const tag = limitOrigin(group, parent).tag;
+                  const tag = limitOrigin(group).tag;
                   const color = hue(group);
                   const active = group.id === nodeId;
                   const open = isExpanded(group.id);
@@ -1170,10 +1219,24 @@ export default function AdminOrganization({
                         )}
                       </span>
                       <span className="pointer-events-none relative text-[13px] text-ink-3">
-                        {group.per_user == null
-                          ? "No limit"
-                          : shortMoney(group.per_user)}{" "}
-                        <span className="text-xs text-ink-4">{tag}</span>
+                        {windowed ? (
+                          group.has_children ? (
+                            "—"
+                          ) : budgets.data?.groups.find(
+                              (item) => item.id === group.id,
+                            )?.split ? (
+                            "Split saved"
+                          ) : (
+                            "None"
+                          )
+                        ) : (
+                          <>
+                            {group.per_user == null
+                              ? "No limit"
+                              : shortMoney(group.per_user)}{" "}
+                            <span className="text-xs text-ink-4">{tag}</span>
+                          </>
+                        )}
                       </span>
                     </div>
                   );
@@ -1218,16 +1281,7 @@ export default function AdminOrganization({
           </section>
         )}
 
-        {selected && !leafScope && windowSplit && (
-          // Each team's members are split per window; sub-teams as sections.
-          <SplitPeople
-            key={`split-${selected.id}`}
-            group={selected}
-            groups={groups}
-            actions={teamReportToggle}
-          />
-        )}
-        {selected && !leafScope && !windowSplit && (
+        {selected && !leafScope && (
           // A chosen team shows everyone in it, sub-teams included.
           <PeopleTable
             standalone
@@ -1237,7 +1291,6 @@ export default function AdminOrganization({
             title={`People in ${selected.name}`}
             totalUsers={selected.members}
             budgets={budgets.data}
-            actions={teamReportToggle}
           />
         )}
 
@@ -1259,9 +1312,7 @@ export default function AdminOrganization({
             hidePeople={!!selected || leafScope}
             onClose={
               selected
-                ? reportOnRequest
-                  ? () => setTeamReport(false)
-                  : closeGroup
+                ? closeGroup
                 : allGroupsReport
                   ? closeAllGroupsReport
                   : undefined

@@ -126,7 +126,7 @@ async def test_enabled_model_budgets_forward_to_litellm_with_partial_failures(mo
         result = await bulk_update_keys(payload, actor)
     assert result["updated"] == 1
     assert result["results"][1] == {"key": "key-2", "updated": False, "error": "License required"}
-    update.assert_any_await("key-1", {"model_max_budget": BUDGETS}, use_key_budget_only=False)
+    update.assert_any_await("key-1", {"model_max_budget": BUDGETS})
     assert audit.await_args.kwargs["details"]["setting_fields"] == ["model_max_budget"]
 
 

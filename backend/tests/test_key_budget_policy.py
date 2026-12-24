@@ -1,4 +1,4 @@
-"""Public contracts for explicitly moving individual allowances onto keys."""
+"""Key edits keep LiteLLM user budgets, and model choices stay admin-only."""
 
 import httpx
 import pytest
@@ -115,19 +115,6 @@ def actor(role):
 
 
 @pytest.mark.asyncio
-async def test_admin_can_make_key_budget_the_individual_allowance(upstream):
-    actor("admin")
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.patch("/api/v1/keys/bulk", json={"keys": ["key-1"], "settings": {"max_budget": 150}, "use_key_budget_only": True})
-    assert response.status_code == 200
-    assert response.json()["updated"] == 1
-    assert upstream["key_budget"] == 150
-    assert upstream["user_budget"] is None
-    assert upstream["member_budget"] is None
-    assert all(path != "/team/update" for _, path, _ in upstream["calls"])
-
-
-@pytest.mark.asyncio
 async def test_normal_key_edits_preserve_external_user_budgets(upstream):
     actor("admin")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
@@ -135,123 +122,6 @@ async def test_normal_key_edits_preserve_external_user_budgets(upstream):
     assert response.json()["updated"] == 1
     assert upstream["user_budget"] == 25
     assert upstream["member_budget"] == 30
-
-
-@pytest.mark.asyncio
-async def test_policy_requires_a_finite_key_cap_before_removing_user_caps(upstream):
-    actor("admin")
-    upstream["key_budget"] = None
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.patch("/api/v1/keys/bulk", json={"keys": ["key-1"], "settings": {"rpm_limit": 100}, "use_key_budget_only": True})
-    assert response.json()["failed"] == 1
-    assert upstream["user_budget"] == 25
-    assert upstream["member_budget"] == 30
-
-
-@pytest.mark.asyncio
-async def test_unsupported_member_budget_removal_is_reported_as_failure(upstream):
-    actor("admin")
-    upstream["fail_member"] = True
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.patch("/api/v1/keys/bulk", json={"keys": ["key-1"], "settings": {"max_budget": 150}, "use_key_budget_only": True})
-    assert response.json()["failed"] == 1
-    assert "error" in response.json()["results"][0]
-
-
-@pytest.mark.asyncio
-async def test_non_admin_cannot_remove_user_caps(upstream):
-    actor("user")
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.patch("/api/v1/keys/bulk", json={"keys": ["key-1"], "settings": {"max_budget": 150}, "use_key_budget_only": True})
-    assert response.status_code == 403
-    assert upstream["calls"] == []
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("ignored", ["ignore_user_clear", "ignore_member_clear"])
-async def test_silently_ignored_budget_removals_are_not_reported_as_success(upstream, ignored):
-    actor("admin")
-    upstream[ignored] = True
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.patch("/api/v1/keys/bulk", json={"keys": ["key-1"], "settings": {"max_budget": 150}, "use_key_budget_only": True})
-    assert response.json()["failed"] == 1
-    assert "incomplete" in response.json()["results"][0]["error"]
-
-
-@pytest.mark.asyncio
-async def test_ignored_key_budget_update_keeps_both_individual_caps(upstream):
-    actor("admin")
-    upstream["ignore_key_update"] = True
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.patch("/api/v1/keys/bulk", json={"keys": ["key-1"], "settings": {"max_budget": 150}, "use_key_budget_only": True})
-    assert response.json()["failed"] == 1
-    assert upstream["user_budget"] == 25
-    assert upstream["member_budget"] == 30
-
-
-@pytest.mark.asyncio
-async def test_standalone_key_only_clears_its_owners_personal_budget(upstream):
-    actor("admin")
-    upstream["team_id"] = None
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.patch("/api/v1/keys/bulk", json={"keys": ["key-1"], "settings": {"max_budget": 150}, "use_key_budget_only": True})
-    assert response.json()["updated"] == 1
-    assert upstream["user_budget"] is None
-    assert upstream["member_budget"] == 30
-
-
-@pytest.mark.asyncio
-async def test_ownerless_key_is_rejected_before_any_mutations(upstream):
-    actor("admin")
-    upstream["owner"] = None
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.patch("/api/v1/keys/bulk", json={"keys": ["key-1"], "settings": {"max_budget": 150}, "use_key_budget_only": True})
-    assert response.json()["failed"] == 1
-    assert all(method == "GET" for method, _, _ in upstream["calls"])
-
-
-@pytest.mark.asyncio
-async def test_multiple_owner_keys_prevent_removal_of_the_shared_user_cap(upstream):
-    actor("admin")
-    upstream["owner_keys"] = [{"token": "key-1", "max_budget": 50}, {"token": "key-2", "max_budget": None}]
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.patch("/api/v1/keys/bulk", json={"keys": ["key-1"], "settings": {"max_budget": 150}, "use_key_budget_only": True})
-    assert response.json()["failed"] == 1
-    assert upstream["user_budget"] == 25
-    assert upstream["member_budget"] == 30
-
-
-@pytest.mark.asyncio
-async def test_missing_membership_evidence_does_not_report_success(upstream):
-    actor("admin")
-    upstream["memberships"] = []
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.patch("/api/v1/keys/bulk", json={"keys": ["key-1"], "settings": {"max_budget": 150}, "use_key_budget_only": True})
-    assert response.json()["failed"] == 1
-    assert upstream["user_budget"] == 25
-
-
-@pytest.mark.asyncio
-async def test_existing_finite_key_can_be_migrated_without_changing_its_settings(upstream):
-    actor("admin")
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.patch("/api/v1/keys/bulk", json={"keys": ["key-1"], "use_key_budget_only": True})
-    assert response.status_code == 200
-    assert response.json()["updated"] == 1
-    assert upstream["key_budget"] == 50
-    assert upstream["user_budget"] is None
-    assert upstream["member_budget"] is None
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("budget_record", [[], "invalid"])
-async def test_malformed_membership_budget_is_not_treated_as_verified_removal(upstream, budget_record):
-    actor("admin")
-    upstream["memberships"] = [{"user_id": "alice", "litellm_budget_table": budget_record}]
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.patch("/api/v1/keys/bulk", json={"keys": ["key-1"], "use_key_budget_only": True})
-    assert response.json()["failed"] == 1
-    assert upstream["user_budget"] == 25
 
 
 @pytest.mark.asyncio
@@ -263,3 +133,13 @@ async def test_model_choices_are_admin_only_and_exclude_provider_secrets(upstrea
     assert response.status_code == status
     if status == 200:
         assert response.json() == {"models": ["model-a", "model-b"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [{"keys": ["key-1"]}, {"keys": ["key-1"], "settings": {"max_budget": 150}, "use_key_budget_only": True}])
+async def test_bulk_edits_need_settings_and_refuse_the_removed_budget_migration(upstream, body):
+    actor("admin")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.patch("/api/v1/keys/bulk", json=body)
+    assert response.status_code == 422
+    assert upstream["calls"] == [] and upstream["user_budget"] == 25 and upstream["member_budget"] == 30

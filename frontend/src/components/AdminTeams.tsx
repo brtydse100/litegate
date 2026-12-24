@@ -17,14 +17,12 @@ import { api } from "../api/client";
 import { useDialogDismiss } from "../hooks/useDialogDismiss";
 import { useOperationLimit } from "../hooks/useOperationLimit";
 import type {
-  BudgetWindowSchedule,
   TeamCreatePayload,
   TeamInfo,
   TeamUpdatePayload,
   ModelSelection,
 } from "../types";
 import TeamMembersDialog from "./TeamMembersDialog";
-import WindowSplitDialog from "./WindowSplitDialog";
 import DismissibleMessage from "./DismissibleMessage";
 import { Callout, PageHeader, Pill, UsageBar } from "./Page";
 import {
@@ -43,15 +41,7 @@ import {
 const teamColumns =
   "grid min-w-[976px] grid-cols-[minmax(0,2.2fr)_minmax(0,1.5fr)_minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,0.9fr)_17rem] items-center gap-4";
 import { metricValue } from "./OrganizationCharts";
-import { resetLabel } from "../keyBudget";
-import {
-  BudgetWindowsBanner,
-  TeamWindowUsage,
-  WindowBudgetFields,
-  choicePayload,
-  initialChoices,
-  type WindowChoice,
-} from "./BudgetWindows";
+import { durationLabel } from "../keyBudget";
 import {
   CurrentPolicySettings,
   DurationChoices,
@@ -88,13 +78,10 @@ function TeamEditor({
   onClose,
   onCreate,
   onUpdate,
-  budgetWindows,
 }: {
   state: EditorState;
   pending: boolean;
   operationsBlocked: boolean;
-  /** TEAM_BUDGET_WINDOWS: the schedule every team shares (nightly). */
-  budgetWindows?: BudgetWindowSchedule | null;
   error?: Error | null;
   onClose: () => void;
   onCreate: (payload: TeamCreatePayload) => void;
@@ -112,7 +99,7 @@ function TeamEditor({
   const [budget, setBudget] = useState(
     existing?.max_budget != null ? String(existing.max_budget) : "",
   );
-  // A config-managed team's budget is its organization group's per-user limit.
+  // A config-managed team shows its organization group's configured per-user limit.
   const perUserNode = existing?.organization_managed
     ? (existing.organization_node_id ?? null)
     : null;
@@ -120,8 +107,6 @@ function TeamEditor({
     existing?.organization_per_user != null
       ? String(existing.organization_per_user)
       : "";
-  const [perUserLimit, setPerUserLimit] = useState(configuredPerUser);
-  const [savingPerUser, setSavingPerUser] = useState(false);
   const [budgetDuration, setBudgetDuration] = useState(
     existing?.budget_duration ?? "",
   );
@@ -132,18 +117,12 @@ function TeamEditor({
     existing?.rpm_limit != null ? String(existing.rpm_limit) : "",
   );
   const [blocked, setBlocked] = useState(existing?.blocked ?? false);
-  const [windowChoices, setWindowChoices] = useState<
-    Record<string, WindowChoice>
-  >(() => (budgetWindows ? initialChoices(budgetWindows, existing) : {}));
-  const windowBudgets = budgetWindows
-    ? choicePayload(windowChoices, existing?.window_config)
-    : undefined;
   const advanced = useRef<AdvancedPolicyHandle>(null);
   useEffect(() => {
     advanced.current?.setServerError(error);
   }, [error]);
 
-  async function submit(event: React.FormEvent) {
+  function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!models.all && !models.models.length) {
       setModelError("Select at least one model or allow all models.");
@@ -168,44 +147,28 @@ function TeamEditor({
         models: modelList,
         blocked,
       };
-      if (windowBudgets) payload.window_budgets = windowBudgets;
       if (teamId.trim()) payload.team_id = teamId.trim();
       const maxBudget = optionalNumber(budget);
       const tpmLimit = optionalNumber(tpm);
       const rpmLimit = optionalNumber(rpm);
-      if (!budgetWindows && maxBudget !== undefined)
-        payload.max_budget = maxBudget;
-      if (!budgetWindows && budgetDuration.trim())
+      if (maxBudget !== undefined) payload.max_budget = maxBudget;
+      if (budgetDuration.trim())
         payload.budget_duration = budgetDuration.trim();
       if (tpmLimit !== undefined) payload.tpm_limit = tpmLimit;
       if (rpmLimit !== undefined) payload.rpm_limit = rpmLimit;
       onCreate(payload);
       return;
     }
-    if (perUserNode && perUserLimit.trim() !== configuredPerUser) {
-      setSavingPerUser(true);
-      try {
-        await api.setGroupPerUser(perUserNode, perUserLimit.trim() || null);
-      } catch (failure) {
-        setModelError((failure as Error).message);
-        return;
-      } finally {
-        setSavingPerUser(false);
-      }
-    }
     onUpdate(state.team.team_id, {
       ...advancedPayload,
       team_alias: alias.trim(),
       models: modelList,
-      // With budget windows on, the windows set the team's budget: the team's
-      // own budget and reset period are not shown or sent.
-      ...(!state.team.organization_managed && !budgetWindows
+      ...(!state.team.organization_managed
         ? {
             max_budget: nullableNumber(budget),
             budget_duration: budgetDuration.trim() || null,
           }
         : {}),
-      ...(windowBudgets ? { window_budgets: windowBudgets } : {}),
       tpm_limit: nullableNumber(tpm),
       rpm_limit: nullableNumber(rpm),
       blocked,
@@ -257,10 +220,7 @@ function TeamEditor({
             <h4 className="text-sm font-semibold text-ink">
               Current team settings
             </h4>
-            <CurrentPolicySettings
-              settings={existing}
-              hideBudget={!!budgetWindows}
-            />
+            <CurrentPolicySettings settings={existing} />
           </section>
         )}
         <DurationChoices id="team-budget-durations" />
@@ -293,12 +253,13 @@ function TeamEditor({
           {perUserNode ? (
             <NumericPolicyInput
               label="Per-user limit (USD)"
-              value={perUserLimit}
-              onValueChange={setPerUserLimit}
+              disabled
+              value={configuredPerUser}
+              onValueChange={() => undefined}
               step="any"
-              placeholder="Configured value"
+              placeholder="Not set"
             />
-          ) : budgetWindows ? null : (
+          ) : (
             <NumericPolicyInput
               label="Maximum budget (USD)"
               disabled={existing?.organization_managed}
@@ -312,40 +273,29 @@ function TeamEditor({
               }
             />
           )}
-          {!budgetWindows && (
-            <label className="space-y-1 text-xs text-ink-3">
-              <span>Budget reset</span>
-              <input
-                disabled={existing?.organization_managed}
-                className={inputClass}
-                value={budgetDuration}
-                list="team-budget-durations"
-                onChange={(event) => setBudgetDuration(event.target.value)}
-                placeholder={
-                  existing
-                    ? existing.budget_duration === undefined
-                      ? "Not provided"
-                      : existing.budget_duration || "No reset"
-                    : "For example 30d"
-                }
-                maxLength={32}
-              />
-            </label>
-          )}
-          {budgetWindows && (
-            <WindowBudgetFields
-              schedule={budgetWindows}
-              values={windowChoices}
-              locked={existing?.window_config}
-              onChange={(name, value) =>
-                setWindowChoices((current) => ({ ...current, [name]: value }))
+          <label className="space-y-1 text-xs text-ink-3">
+            <span>Budget reset</span>
+            <input
+              disabled={existing?.organization_managed}
+              className={inputClass}
+              value={budgetDuration}
+              list="team-budget-durations"
+              onChange={(event) => setBudgetDuration(event.target.value)}
+              placeholder={
+                existing
+                  ? existing.budget_duration === undefined
+                    ? "Not provided"
+                    : existing.budget_duration || "No reset"
+                  : "For example 30d"
               }
+              maxLength={32}
             />
-          )}
+          </label>
           {perUserNode && (
             <p className="text-xs text-ink-4 sm:col-span-2">
-              The per-user limit caps each member's key in this organization
-              group. Clear it to use the organization configuration again.
+              The per-user limit comes from the organization configuration. It
+              applies only to people without their own amount or a share of a
+              team budget.
             </p>
           )}
           <NumericPolicyInput
@@ -393,7 +343,6 @@ function TeamEditor({
               "tpm_limit",
               "rpm_limit",
               "blocked",
-              ...(budgetWindows ? ["budget_limits"] : []),
             ]}
             current={
               existing
@@ -416,9 +365,7 @@ function TeamEditor({
             Cancel
           </button>
           <button
-            disabled={
-              pending || savingPerUser || operationsBlocked || !alias.trim()
-            }
+            disabled={pending || operationsBlocked || !alias.trim()}
             className="rounded-lg bg-blue-solid px-4 py-2 text-sm font-semibold text-paper hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {pending
@@ -523,11 +470,7 @@ function DeleteTeamDialog({
   );
 }
 
-export default function AdminTeams({
-  budgetWindows,
-}: {
-  budgetWindows?: BudgetWindowSchedule | null;
-} = {}) {
+export default function AdminTeams() {
   const queryClient = useQueryClient();
   const { operationsBlocked, retryAfter, refreshOperationLimit } =
     useOperationLimit();
@@ -537,16 +480,7 @@ export default function AdminTeams({
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<TeamInfo | null>(null);
   const [memberTeam, setMemberTeam] = useState<TeamInfo | null>(null);
-  const [splitTeam, setSplitTeam] = useState<TeamInfo | null>(null);
 
-  // The public schedule omits configured caps; administrators load them here.
-  const adminWindows = useQuery({
-    queryKey: ["budget-windows"],
-    queryFn: api.budgetWindows,
-    enabled: !!budgetWindows,
-    staleTime: Infinity,
-  });
-  const schedule = budgetWindows ? (adminWindows.data ?? budgetWindows) : null;
   const teams = useQuery({
     queryKey: ["teams", page, search],
     queryFn: () => api.listTeams(page, 25, search),
@@ -655,7 +589,6 @@ export default function AdminTeams({
         referenced by SSO mapping or <code>KEY_TEAM_ID</code> cannot be deleted
         until that configuration is changed.
       </Callout>
-      {schedule && <BudgetWindowsBanner schedule={schedule} />}
       {operationsBlocked && (
         <DismissibleMessage
           messageKey="team-actions-paused"
@@ -726,7 +659,7 @@ export default function AdminTeams({
                   team.mapped_groups.length > 0 ||
                   team.default_key_team;
                 const used =
-                  !budgetWindows && team.max_budget && team.spend != null
+                  team.max_budget && team.spend != null
                     ? (team.spend / team.max_budget) * 100
                     : null;
                 return (
@@ -783,31 +716,21 @@ export default function AdminTeams({
                         <span className="font-semibold text-ink">
                           {metricValue(team.spend ?? 0, "spend")}
                         </span>{" "}
-                        {!budgetWindows && (
-                          <span className="text-ink-4">
-                            {team.max_budget != null
-                              ? `of ${metricValue(team.max_budget, "spend")}`
-                              : "· Unlimited"}
-                          </span>
-                        )}
+                        <span className="text-ink-4">
+                          {team.max_budget != null
+                            ? `of ${metricValue(team.max_budget, "spend")}`
+                            : "· Unlimited"}
+                        </span>
                       </p>
                       {used != null && <UsageBar percent={used} />}
-                      {!budgetWindows && team.budget_duration && (
+                      {team.budget_duration && (
                         <p className="text-xs text-ink-4">
-                          {resetLabel(team.budget_duration)}
+                          resets every{" "}
+                          {durationLabel(team.budget_duration)?.replace(
+                            /^1 /,
+                            "",
+                          )}
                         </p>
-                      )}
-                      {budgetWindows && (
-                        <>
-                          <TeamWindowUsage teamId={team.team_id} />
-                          <button
-                            type="button"
-                            onClick={() => setSplitTeam(team)}
-                            className="self-start text-xs font-medium text-blue-ink hover:underline"
-                          >
-                            Member split
-                          </button>
-                        </>
                       )}
                     </div>
                     <p className="text-[13px] text-ink-2">
@@ -906,7 +829,6 @@ export default function AdminTeams({
           onClose={() => setEditor(null)}
           onCreate={(payload) => create.mutate(payload)}
           onUpdate={(id, payload) => update.mutate({ id, payload })}
-          budgetWindows={schedule}
         />
       )}
       {deleteTarget && (
@@ -917,13 +839,6 @@ export default function AdminTeams({
           error={(remove.error as Error | null)?.message}
           onClose={() => setDeleteTarget(null)}
           onDelete={() => remove.mutate(deleteTarget.team_id)}
-        />
-      )}
-      {splitTeam && (
-        <WindowSplitDialog
-          teamId={splitTeam.team_id}
-          name={splitTeam.team_alias || splitTeam.team_id}
-          onClose={() => setSplitTeam(null)}
         />
       )}
       {memberTeam && (

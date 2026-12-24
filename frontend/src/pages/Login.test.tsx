@@ -114,3 +114,59 @@ describe("login configuration", () => {
     );
   });
 });
+
+describe("sign-in error codes", () => {
+  function renderWithError(code: string) {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          sso_enabled: true,
+          local_enabled: false,
+          login_text: "",
+          logo_url: "",
+        }),
+      ),
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[`/login?error=${code}`]}>
+          <Login />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it("explains a mapping conflict and where the administrator looks", async () => {
+    renderWithError("organization_mapping_conflict");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "conflicts with another assignment, so you were not signed in",
+    );
+    expect(alert).toHaveTextContent("exact cause on the Organization page");
+  });
+
+  it("explains a key move an administrator must review", async () => {
+    renderWithError("organization_key_move_blocked");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "your key could not follow",
+    );
+  });
+
+  it("explains a team whose settings are still being moved", async () => {
+    renderWithError("organization_team_not_ready");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "settings are still being moved",
+    );
+  });
+
+  it("falls back to a generic explanation for unknown codes", async () => {
+    renderWithError("<script>unknown</script>");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Sign-in could not be completed",
+    );
+    expect(screen.queryByText(/unknown/)).not.toBeInTheDocument();
+  });
+});

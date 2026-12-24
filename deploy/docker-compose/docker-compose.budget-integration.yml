@@ -1,7 +1,7 @@
-# LiteLLM 1.109.1 override for docker-compose.integration.yml; use a separate project.
+# LiteLLM 1.113.5 override for docker-compose.integration.yml; use a separate project.
 # Requires Docker Compose with !override support; the gateway binds loopback only.
 services:
   litellm:
-    image: docker.litellm.ai/berriai/litellm@sha256:11175975a3093e05e92faee2fe2fe3412a3ae2fcaa849eb0fe25d5f0d8bcb2e9
+    image: docker.litellm.ai/berriai/litellm@sha256:b40741346eeca2810d7389a096455d2148a29a1e0b79fc227b2323509f599ba9
     ports: !override
       - "127.0.0.1:4001:4000"

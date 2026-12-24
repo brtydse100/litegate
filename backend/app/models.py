@@ -1,6 +1,6 @@
-from pydantic import BaseModel, PrivateAttr
+from pydantic import BaseModel, ConfigDict, PrivateAttr
 from pydantic import Field, field_validator, model_validator
-from typing import Annotated, Optional, List, Any, Literal, Union
+from typing import Optional, List, Any, Literal
 from datetime import datetime
 
 
@@ -176,14 +176,9 @@ class KeyListRequest(BaseModel):
 
 
 class BulkKeyUpdateRequest(KeyListRequest):
-    settings: Optional[KeySettingsUpdate] = None
-    use_key_budget_only: bool = False
-
-    @model_validator(mode="after")
-    def require_settings_or_budget_migration(self):
-        if self.settings is None and not self.use_key_budget_only:
-            raise ValueError("Settings or an explicit key-budget migration is required")
-        return self
+    # Unknown fields, such as the removed use_key_budget_only, are refused rather than ignored.
+    model_config = ConfigDict(extra="forbid")
+    settings: KeySettingsUpdate
 
 
 class BulkKeyResetSpendRequest(KeyListRequest):
@@ -226,12 +221,6 @@ class ApiKeyCreateRequest(BaseModel):
     email: Optional[str] = Field(default=None, max_length=254)
 
 
-# Per scheduled budget window id: an amount, null for unlimited, or "config"
-# to follow the configuration (team_budget_overrides, else the window's
-# default_team_budget).
-WindowBudgets = dict[str, Union[Annotated[float, Field(ge=0, allow_inf_nan=False)], Literal["config"], None]]
-
-
 class TeamCreateRequest(BaseModel):
     advanced_settings: Optional[dict[str, Any]] = Field(default=None, max_length=100)
     team_alias: str = Field(min_length=1, max_length=128)
@@ -239,7 +228,6 @@ class TeamCreateRequest(BaseModel):
     models: List[str] = Field(default_factory=list)
     max_budget: Optional[float] = Field(default=None, ge=0)
     budget_duration: Optional[str] = Field(default=None, max_length=32)
-    window_budgets: Optional[WindowBudgets] = Field(default=None, max_length=24)
     tpm_limit: Optional[int] = Field(default=None, ge=0)
     rpm_limit: Optional[int] = Field(default=None, ge=0)
     blocked: bool = False
@@ -264,7 +252,6 @@ class TeamUpdateRequest(BaseModel):
     models: Optional[List[str]] = None
     max_budget: Optional[float] = Field(default=None, ge=0)
     budget_duration: Optional[str] = Field(default=None, max_length=32)
-    window_budgets: Optional[WindowBudgets] = Field(default=None, max_length=24)
     tpm_limit: Optional[int] = Field(default=None, ge=0)
     rpm_limit: Optional[int] = Field(default=None, ge=0)
     blocked: Optional[bool] = None

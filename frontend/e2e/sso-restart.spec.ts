@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { openGroup } from "./organizationPanel";
 import { access, writeFile } from "node:fs/promises";
 
-// Real Keycloak, real LiteLLM 1.109.1 and the real backend with enforced
+// Real Keycloak, real LiteLLM 1.113.5 and the real backend with enforced
 // organization budgets. Restarts here delete the database, like a deployment
 // without persistent storage.
 const origin = "http://127.0.0.1:4176";
@@ -40,22 +40,21 @@ async function restartBackend(mode: "wipe" | "restart") {
     .toBe(true);
 }
 
-async function saveRootBudget(page: Page, team: string, amount: string) {
+// Team budgets come only from configuration (organization-budgets.json), so
+// every restart shows them unchanged, with or without a database.
+async function expectConfiguredBudget(
+  page: Page,
+  team: string,
+  amount: string,
+) {
   await page.goto("/organization");
   const panel = await openGroup(page, team);
-  const input = panel.getByLabel(`${team} group budget`);
-  await input.fill(amount);
-  // The input shows the draft at once; wait for the saved response itself.
-  const saved = page.waitForResponse(
-    (r) => r.request().method() === "PATCH" && r.url().includes("/budgets/"),
-  );
-  await panel.getByRole("button", { name: "Save changes" }).click();
-  expect((await saved).status()).toBe(200);
-  await expect(input).toHaveValue(amount);
+  await expect(panel.getByLabel(`${team} group budget`)).toHaveCount(0);
+  await expect(panel.getByText(amount, { exact: true })).toBeVisible();
   await expect(panel.getByRole("alert")).toHaveCount(0);
 }
 
-test("two team budgets saved across restarts without persistence never break the key page", async ({
+test("configured team budgets across restarts without persistence never break the key page", async ({
   browser,
 }) => {
   // Two restarts plus one 60-second reconciliation pass.
@@ -82,14 +81,12 @@ test("two team budgets saved across restarts without persistence never break the
     expect(created.status()).toBe(201);
     secret = (await created.json()).key;
 
-    // Team 1 budget, then a restart that loses the database.
-    await saveRootBudget(admin, "Engineering", "80");
+    // Two restarts that lose the database keep the configured budgets.
+    await expectConfiguredBudget(admin, "Engineering", "$100");
     await restartBackend("wipe");
-
-    // Team 2 budget after the restart: the save succeeds.
-    await saveRootBudget(admin, "Marketing", "60");
+    await expectConfiguredBudget(admin, "Marketing", "$50");
     await restartBackend("wipe");
-    await saveRootBudget(admin, "Engineering", "90");
+    await expectConfiguredBudget(admin, "Engineering", "$100");
 
     // The member's surviving session sees one calm info message and no warnings.
     await user.goto("/my-key");
@@ -189,21 +186,10 @@ test("with persistent storage a restart keeps team budgets and shows no messages
     });
     expect(created.status()).toBe(201);
     secret = (await created.json()).key;
-    await saveRootBudget(admin, "Engineering", "70");
-    await saveRootBudget(admin, "Marketing", "50");
     await restartBackend("restart");
 
-    await admin.goto("/organization");
-    await expect(
-      (await openGroup(admin, "Engineering")).getByLabel(
-        "Engineering group budget",
-      ),
-    ).toHaveValue("70");
-    await expect(
-      (await openGroup(admin, "Marketing")).getByLabel(
-        "Marketing group budget",
-      ),
-    ).toHaveValue("50");
+    await expectConfiguredBudget(admin, "Engineering", "$100");
+    await expectConfiguredBudget(admin, "Marketing", "$50");
     await user.goto("/my-key");
     await expect(user.getByText(/Assigned through/)).toBeVisible();
     await expect(user.getByRole("alert")).toHaveCount(0);

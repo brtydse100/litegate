@@ -40,11 +40,28 @@ class YamlConfigSettingsSource(PydanticBaseSettingsSource):
     def __call__(self) -> dict:
         data = _load_yaml_config()
         _reject_removed_mapping(data)
+        # The environment wins over YAML whichever of the two names each one uses.
+        if any(name.lower() in _ADMIN_GROUP_NAMES for name in os.environ):
+            data = {key: value for key, value in data.items() if key not in _ADMIN_GROUP_NAMES}
         if isinstance(data.get("key_models"), list):
             data["key_models"] = json.dumps(data["key_models"])
         if "organizationHierarchy" in data:
             data["organization_hierarchy"] = data.pop("organizationHierarchy")
+        if "budgetWindows" in data:
+            data["budget_windows"] = data.pop("budgetWindows")
         return data
+
+
+_ADMIN_GROUP_NAMES = ("sso_admin_groups", "admin_groups")
+
+# Settings removed with leaf-only organization teams, and what replaces each.
+_REMOVED_SETTINGS = {
+    "organization_access_designations": "declare owners: on organization groups",
+    "organization_group_admins": "declare owners: on organization groups",
+    "organization_cleanup_enabled": "remove it; cleanup of retired organization teams is always on",
+    "hierarchical_budgets_enabled": "remove it; budget planning is available whenever organizationHierarchy is configured",
+    "hierarchical_budgets_enforced": "remove it; organization budgets are enforced whenever organizationHierarchy is configured",
+}
 
 
 def _reject_removed_mapping(data: dict) -> None:
@@ -52,6 +69,13 @@ def _reject_removed_mapping(data: dict) -> None:
         value = data.get(key) or os.environ.get(key.upper())
         if value and value != "{}":
             raise ValueError(f"{key} was removed in 2.15.1; migrate email assignments to organizationHierarchy.levels[].groups[].members[].userIds")
+    for key, replacement in _REMOVED_SETTINGS.items():
+        if key in data or key.upper() in os.environ:
+            raise ValueError(f"{key} ({key.upper()}) was removed; {replacement}")
+
+
+def _names(value: str) -> set[str]:
+    return {name.strip().casefold() for name in value.split(",") if name.strip()}
 
 
 class Settings(BaseSettings):
@@ -87,6 +111,8 @@ class Settings(BaseSettings):
     sso_default_team_id: str = ""
     organization_hierarchy: OrganizationHierarchy = Field(default_factory=OrganizationHierarchy)
     organization_hierarchy_file: str = ""
+    # One schedule for every organization team; ignored when LiteLLM has no scheduled team budgets.
+    budget_windows: Optional[BudgetWindows] = None
     inherit_litellm_admin: bool = False
 
     jwt_secret: str
@@ -102,19 +128,12 @@ class Settings(BaseSettings):
     key_max_parallel_requests: Optional[int] = Field(default=None, ge=1)
     key_duration: Optional[str] = None
     key_team_id: Optional[str] = None
-    # Nightly: one schedule of budget windows shared by every team (enforced by LiteGate).
-    team_budget_windows: Optional[BudgetWindows] = None
     save_api_keys_in_db: bool = False
-    organization_access_designations: dict[str, list[str]] = Field(default_factory=dict)
-    organization_group_admins: dict[str, list[str]] = Field(default_factory=dict)
-    organization_cleanup_enabled: bool = False
     # Full organization sweep cadence; sign-ins and budget edits sync sooner.
     organization_sync_interval_seconds: int = Field(default=900, ge=60, le=86_400)
     analytics_enabled: bool = True
     analytics_retention_days: int = Field(default=90, ge=1, le=366)
     analytics_batch_concurrency: int = Field(default=5, ge=1, le=20)
-    hierarchical_budgets_enabled: bool = False
-    hierarchical_budgets_enforced: bool = False
     # Seconds a member's old key stays paused before its spend is copied;
     # match LiteLLM's proxy_batch_write_at (10 seconds by default) plus a margin.
     key_rotation_settle_seconds: float = Field(default=12, ge=0, le=120)
@@ -129,7 +148,8 @@ class Settings(BaseSettings):
     audit_retention_days: int = Field(default=90, ge=1)
     audit_cleanup_batch_size: int = Field(default=1000, ge=1, le=10_000)
     admin_emails: str = ""
-    admin_groups: str = ""
+    sso_admin_groups: str = ""
+    admin_groups: str = ""  # Earlier name of sso_admin_groups; still accepted.
     management_api_key: Optional[str] = None
 
     support_ticket_url: str = ""
@@ -161,10 +181,19 @@ class Settings(BaseSettings):
             raise ValueError(f"Invalid organization_hierarchy_file {path}: {exc}") from exc
         return self
 
-    @field_validator("team_budget_windows", mode="before")
+    @field_validator("budget_windows", mode="before")
     @classmethod
-    def blank_team_budget_windows(cls, value):
-        return None if value in ("", "null", {}) else value
+    def empty_budget_windows(cls, value):
+        return value or None
+
+    @model_validator(mode="after")
+    def validate_window_names(self):
+        if self.budget_windows is not None:
+            for node in self.organization_hierarchy.nodes.values():
+                unknown = sorted(node.member.budget.windows.keys() - self.budget_windows.windows.keys())
+                if unknown:
+                    raise ValueError(f"{'/'.join(node.path)} sets budgets for windows that budgetWindows does not define: {', '.join(unknown)}")
+        return self
 
     @classmethod
     def settings_customise_sources(
@@ -260,7 +289,14 @@ class Settings(BaseSettings):
 
     @property
     def admin_groups_set(self) -> set[str]:
-        return {group.strip().casefold() for group in self.admin_groups.split(",") if group.strip()}
+        return _names(self.sso_admin_groups) or _names(self.admin_groups)
+
+    @model_validator(mode="after")
+    def validate_admin_groups(self):
+        current, earlier = _names(self.sso_admin_groups), _names(self.admin_groups)
+        if current and earlier and current != earlier:
+            raise ValueError("admin_groups was renamed to sso_admin_groups; they list different groups, so remove admin_groups")
+        return self
 
     def oidc_groups(self, claims: dict) -> list[str]:
         """Read the configured (optionally dotted) OIDC groups claim."""

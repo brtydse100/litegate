@@ -152,7 +152,7 @@ jobs:
         working-directory: frontend
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
-      - name: Start unlicensed LiteLLM 1.109.1 and real Keycloak
+      - name: Start unlicensed LiteLLM 1.113.5 and real Keycloak
         run: |
           docker compose -p litegate-budget-compat \
             -f deploy/docker-compose/docker-compose.integration.yml \

@@ -34,15 +34,11 @@ function view(revision = 4): BudgetView {
         duration: "30d",
         assigned: 20,
         allocated: 20,
-        reserved: 0,
         remainder: 0,
+        overcommitted: false,
         used: null,
         remaining: null,
-        can_edit_envelope: false,
         per_user: 100,
-        per_user_config: 100,
-        per_user_override: null,
-        can_edit_per_user: false,
         users: [
           {
             user_id: "alice",
@@ -128,6 +124,27 @@ beforeEach(() => {
   });
 });
 
+it("shows window splits instead of per-person amounts while windows are on", async () => {
+  const data = view();
+  data.windows = {
+    timezone: "UTC",
+    open: "morning",
+    until: "2027-01-04T13:00:00Z",
+    items: [],
+  };
+  data.groups[0].users[0].windows = { morning: 7.5 };
+  data.groups[0].users[0].override = 20;
+  data.groups[0].users[1].windows = { morning: null };
+  setup(data);
+  expect(await screen.findByText("Window split: $7.50")).toBeVisible();
+  expect(
+    screen.getByText("$20.00 set earlier. Replaced by window split"),
+  ).toBeVisible();
+  expect(screen.getByText("No personal limit")).toBeVisible();
+  expect(screen.getByText("Spend this window")).toBeVisible();
+  expect(screen.queryByRole("spinbutton")).toBeNull();
+});
+
 it("shows each member's allowance and keeps the viewer's own read-only", async () => {
   setup();
   expect(await screen.findAllByText("Automatic: $10.00")).toHaveLength(2);
@@ -200,22 +217,19 @@ it("keeps a rejected draft, reports it and reloads budgets for a retry", async (
   );
 });
 
-it("keeps invalid allocations visible and states when allowances are enforced", async () => {
-  const broken = view();
-  broken.applied = true;
-  broken.mode = "enforced";
-  Object.assign(broken.groups[0], {
-    allocated: null,
-    remainder: null,
-    allocation_error: "Child allocations exceed the assigned budget",
+it("shows no warning when allowances add up to more than the team budget", async () => {
+  const over = view();
+  over.applied = true;
+  over.mode = "enforced";
+  Object.assign(over.groups[0], {
+    allocated: 30,
+    remainder: -10,
+    overcommitted: true,
   });
-  Object.assign(broken.groups[0].users[0], { allocation: null });
-  setup(broken);
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Engineering: Child allocations exceed the assigned budget",
-  );
-  expect(screen.getByText("Automatic: Unavailable")).toBeVisible();
-  expect(screen.getByText(/Enforced: these allowances/)).toBeVisible();
+  setup(over);
+  expect(await screen.findByText(/Enforced: these allowances/)).toBeVisible();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("shows fixed allowances without budget planning", async () => {
@@ -232,31 +246,31 @@ it("shows fixed allowances without budget planning", async () => {
   ).not.toBeInTheDocument();
 });
 
-it("labels allowances a team's window split replaced", async () => {
+it("names a person's blocked extra keys and how to switch to one", async () => {
+  const page = await api.organizationUsers("root");
   vi.mocked(api.organizationUsers).mockResolvedValue({
-    users: [
-      {
-        user_id: "alice",
-        email: "alice@example.invalid",
-        path: ["Engineering"],
-        per_user: 100,
-        window_split: true,
-        duration: "30d",
-        budget_spend: 3,
-        sync_error: null,
-      },
-    ],
-    page: 1,
-    page_size: 25,
-    total: 1,
-    total_pages: 1,
+    ...page,
+    users: page.users.map((user, index) => ({
+      ...user,
+      blocked_extra_keys: index ? [] : ["laptop", "ci"],
+    })),
   });
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <PeopleTable nodeIds={["root"]} title="Users" />
-    </QueryClientProvider>,
+  setup();
+  const note = await screen.findByText(/Blocked extra keys:/);
+  expect(note).toHaveTextContent("laptop, ci");
+  expect(note).toHaveTextContent(
+    "block their current key on the Keys page, then unblock the other",
   );
-  expect(
-    await screen.findByText("Replaced by window split"),
-  ).toBeInTheDocument();
+  expect(screen.getAllByText(/Blocked extra keys:/)).toHaveLength(1);
+});
+
+it("says that a person without an amount, share or limit has none", async () => {
+  const unlimited = view();
+  Object.assign(unlimited.groups[0].users[0], {
+    allocation: null,
+    mode: "fixed",
+  });
+  setup(unlimited);
+  expect(await screen.findByText("No personal limit")).toBeVisible();
+  expect(screen.queryByText(/Unavailable/)).toBeNull();
 });

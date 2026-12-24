@@ -201,8 +201,8 @@ async def test_oidc_team_sync_failure_fails_login_without_issuing_a_session(monk
                 params={"code": "authorization-code", "state": state},
             )
 
-    assert response.status_code == 503
-    assert response.json() == {"detail": "LiteLLM unavailable"}
+    assert response.status_code == 303
+    assert response.headers["location"].endswith("/login?error=sign_in_failed")
     assert "litegate_session=" not in response.headers.get("set-cookie", "")
 
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Users } from "lucide-react";
@@ -53,6 +53,7 @@ export default function PeopleTable({
       previousQuery?.queryKey[1] === nodeKey ? previous : undefined,
   });
   // Each member's planned allowance and the group it is planned in.
+  const windows = budgets?.windows;
   const planned = new Map<string, { group: BudgetGroup; user: BudgetUser }>();
   budgets?.groups.forEach((group) =>
     group.users.forEach((user) => planned.set(user.user_id, { group, user })),
@@ -82,15 +83,6 @@ export default function PeopleTable({
     onError: () =>
       void client.invalidateQueries({ queryKey: ["organization-budgets"] }),
   });
-  const shownGroups = new Map(
-    (users.data?.users ?? [])
-      .map((user) => planned.get(user.user_id)?.group)
-      .filter((group): group is BudgetGroup => !!group)
-      .map((group) => [group.id, group]),
-  );
-  const allocationErrors = [...shownGroups.values()].filter(
-    (group) => group.allocation_error,
-  );
 
   return (
     <section
@@ -119,18 +111,11 @@ export default function PeopleTable({
                   ? ` ${budgets.capability.reasons.join(" ")}`
                   : ""
               }`}{" "}
-          Leave an allowance empty for an equal share of the team's budget.
+          {windows
+            ? "Split each team's budget under Budget windows."
+            : "Leave an allowance empty for an equal share of the team's budget."}
         </p>
       )}
-      {allocationErrors.map((group) => (
-        <p
-          key={group.id}
-          role="alert"
-          className="border-b border-line-soft bg-danger-tint px-4 py-2.5 text-xs text-danger"
-        >
-          {group.name}: {group.allocation_error}
-        </p>
-      ))}
       {save.error && (
         <DismissibleMessage
           role="alert"
@@ -158,8 +143,12 @@ export default function PeopleTable({
               <tr>
                 <th className="px-4 py-3">User</th>
                 <th className="px-4 py-3">Team</th>
-                <th className="px-4 py-3">Budget-period spend</th>
-                <th className="px-4 py-3">Per-key allowance</th>
+                <th className="px-4 py-3">
+                  {windows ? "Spend this window" : "Budget-period spend"}
+                </th>
+                <th className="px-4 py-3">
+                  {windows ? "Limit this window" : "Per-key allowance"}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line-soft">
@@ -172,99 +161,135 @@ export default function PeopleTable({
                     ? ""
                     : String(plan.user.override));
                 return (
-                  <tr key={user.user_id}>
-                    <td className="min-w-[13rem] px-4 py-3">
-                      {user.email ? (
-                        <EmailAddress
-                          email={user.email}
-                          className="font-medium text-ink-2"
-                        />
-                      ) : (
-                        <p className="break-all font-medium text-ink-2">
-                          {user.user_id}
-                        </p>
-                      )}
-                      {user.email && (
-                        <p className="mt-1 text-ink-4">{user.user_id}</p>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-ink-3">
-                      {user.path.join(" › ")}
-                    </td>
-                    <td className="px-4 py-3">
-                      <p className="text-ink-2">
-                        {user.budget_spend === null
-                          ? "Unavailable"
-                          : metricValue(user.budget_spend, "spend")}
-                      </p>
-                      {user.sync_error && (
-                        <p className="mt-1 text-orange-ink">
-                          {user.sync_error}
-                        </p>
-                      )}
-                    </td>
-                    <td className="min-w-[15rem] px-4 py-3">
-                      {plan ? (
-                        <>
-                          <p className="text-ink-2">
-                            {modes[plan.user.mode]}:{" "}
-                            {plan.user.allocation === null
-                              ? "Unavailable"
-                              : metricValue(plan.user.allocation, "spend")}
+                  <Fragment key={user.user_id}>
+                    <tr>
+                      <td className="min-w-[13rem] px-4 py-3">
+                        {user.email ? (
+                          <EmailAddress
+                            email={user.email}
+                            className="font-medium text-ink-2"
+                          />
+                        ) : (
+                          <p className="break-all font-medium text-ink-2">
+                            {user.user_id}
                           </p>
-                          {plan.user.can_edit ? (
-                            <form
-                              onSubmit={(event) => {
-                                event.preventDefault();
-                                save.mutate({
-                                  group: plan.group.id,
-                                  user: user.user_id,
-                                  amount: value === "" ? null : value,
-                                });
-                              }}
-                              className="mt-1.5 flex items-center gap-2"
-                            >
-                              <span className="flex h-9 w-28 items-center rounded-lg border border-line-input bg-card px-2.5 focus-within:outline focus-within:outline-2 focus-within:outline-blue">
-                                <span aria-hidden="true" className="text-ink-4">
-                                  $
-                                </span>
-                                <input
-                                  aria-label={`Budget override for ${name}`}
-                                  type="number"
-                                  min="0"
-                                  step="0.01"
-                                  placeholder="Automatic"
-                                  value={value}
-                                  onChange={(event) =>
-                                    setDrafts((previous) => ({
-                                      ...previous,
-                                      [user.user_id]: event.target.value,
-                                    }))
-                                  }
-                                  className="w-full min-w-0 border-0 bg-transparent px-1 text-xs text-ink focus:outline-none"
-                                />
-                              </span>
-                              <button
-                                disabled={save.isPending}
-                                aria-label={`Save allowance for ${name}`}
-                                className="h-9 rounded-lg bg-ink/[0.06] px-3 font-medium text-ink hover:bg-ink/10 disabled:opacity-40"
-                              >
-                                Save
-                              </button>
-                            </form>
-                          ) : (
-                            <p className="mt-1 text-ink-4">
-                              Set by a parent team or a system administrator
+                        )}
+                        {user.email && (
+                          <p className="mt-1 text-ink-4">{user.user_id}</p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-ink-3">
+                        {user.path.join(" › ")}
+                      </td>
+                      <td className="px-4 py-3">
+                        <p className="text-ink-2">
+                          {user.budget_spend === null
+                            ? "Unavailable"
+                            : metricValue(user.budget_spend, "spend")}
+                        </p>
+                      </td>
+                      <td className="min-w-[15rem] px-4 py-3">
+                        {plan && windows ? (
+                          <>
+                            <p className="text-ink-2">
+                              {plan.user.windows?.[windows.open ?? ""] == null
+                                ? "No personal limit"
+                                : `Window split: ${metricValue(plan.user.windows[windows.open!]!, "spend")}`}
                             </p>
-                          )}
-                        </>
-                      ) : user.window_split ? (
-                        <p className="text-ink-4">Replaced by window split</p>
-                      ) : (
-                        <p className="text-ink-2">{money(user.per_user)}</p>
-                      )}
-                    </td>
-                  </tr>
+                            {plan.user.override != null && (
+                              <p className="mt-1 text-ink-4">
+                                {metricValue(plan.user.override, "spend")} set
+                                earlier. Replaced by window split
+                              </p>
+                            )}
+                          </>
+                        ) : plan ? (
+                          <>
+                            <p className="text-ink-2">
+                              {plan.user.allocation === null
+                                ? "No personal limit"
+                                : `${modes[plan.user.mode]}: ${metricValue(plan.user.allocation, "spend")}`}
+                            </p>
+                            {plan.user.can_edit ? (
+                              <form
+                                onSubmit={(event) => {
+                                  event.preventDefault();
+                                  save.mutate({
+                                    group: plan.group.id,
+                                    user: user.user_id,
+                                    amount: value === "" ? null : value,
+                                  });
+                                }}
+                                className="mt-1.5 flex items-center gap-2"
+                              >
+                                <span className="flex h-9 w-28 items-center rounded-lg border border-line-input bg-card px-2.5 focus-within:outline focus-within:outline-2 focus-within:outline-blue">
+                                  <span
+                                    aria-hidden="true"
+                                    className="text-ink-4"
+                                  >
+                                    $
+                                  </span>
+                                  <input
+                                    aria-label={`Budget override for ${name}`}
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    placeholder="Automatic"
+                                    value={value}
+                                    onChange={(event) =>
+                                      setDrafts((previous) => ({
+                                        ...previous,
+                                        [user.user_id]: event.target.value,
+                                      }))
+                                    }
+                                    className="w-full min-w-0 border-0 bg-transparent px-1 text-xs text-ink focus:outline-none"
+                                  />
+                                </span>
+                                <button
+                                  disabled={save.isPending}
+                                  aria-label={`Save allowance for ${name}`}
+                                  className="h-9 rounded-lg bg-ink/[0.06] px-3 font-medium text-ink hover:bg-ink/10 disabled:opacity-40"
+                                >
+                                  Save
+                                </button>
+                              </form>
+                            ) : (
+                              <p className="mt-1 text-ink-4">
+                                Set by a parent team or a system administrator
+                              </p>
+                            )}
+                          </>
+                        ) : (
+                          <p className="text-ink-2">{money(user.per_user)}</p>
+                        )}
+                      </td>
+                    </tr>
+                    {!!user.blocked_extra_keys?.length && (
+                      <tr className="!border-t-0">
+                        <td
+                          colSpan={4}
+                          className="break-words px-4 pb-3 pt-0 leading-relaxed text-ink-4"
+                        >
+                          Blocked extra keys:{" "}
+                          {user.blocked_extra_keys.join(", ")}. Their spend
+                          still counts. To switch this person to one of them,
+                          block their current key on the Keys page, then unblock
+                          the other.
+                        </td>
+                      </tr>
+                    )}
+                    {user.sync_error && (
+                      // Its own row: these messages explain the cause and fix.
+                      <tr className="!border-t-0">
+                        <td
+                          colSpan={4}
+                          className="px-4 pb-3 pt-0 leading-relaxed text-orange-ink"
+                        >
+                          {user.sync_error}
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 );
               })}
             </tbody>

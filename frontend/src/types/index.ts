@@ -65,8 +65,16 @@ export interface KeyInfo {
   user_budget?: number | null;
   organization_managed?: boolean;
   user_budget_available?: boolean;
+  /** While budget windows are on: the open window, and when it closes or the next one opens. */
+  budget_window?: {
+    name: string | null;
+    until: string | null;
+    team_budget: number | null;
+  } | null;
   policy_error?: string | null;
   policy_notice?: string | null;
+  /** A blocked key beside the person's one working key. */
+  blocked_extra?: boolean;
   user_spend?: number | null;
   organization_path?: string[];
   blocked?: boolean;
@@ -155,18 +163,12 @@ export interface TeamInfo {
   /** Organization group of a config-managed team and its per-user limit. */
   organization_node_id?: string | null;
   organization_per_user?: number | null;
-  organization_per_user_override?: number | null;
   team_id: string;
   team_alias?: string | null;
   organization_id?: string | null;
   spend?: number | null;
   max_budget?: number | null;
   budget_duration?: string | null;
-  budget_limits?: { budget_duration?: string; max_budget?: number | null }[];
-  /** Windows where an admin set a custom cap; null is unlimited. */
-  window_budgets?: Record<string, number | null>;
-  /** Windows whose cap the configuration sets for this team (read-only). */
-  window_config?: Record<string, number | null>;
   tpm_limit?: number | null;
   rpm_limit?: number | null;
   models: string[];
@@ -199,7 +201,6 @@ export interface TeamCreatePayload {
   models: string[];
   max_budget?: number;
   budget_duration?: string;
-  window_budgets?: WindowBudgets;
   tpm_limit?: number;
   rpm_limit?: number;
   blocked: boolean;
@@ -211,74 +212,9 @@ export interface TeamUpdatePayload {
   models: string[];
   max_budget?: number | null;
   budget_duration?: string | null;
-  window_budgets?: WindowBudgets;
   tpm_limit: number | null;
   rpm_limit: number | null;
   blocked: boolean;
-}
-
-/** Per scheduled budget window id: an amount, null for unlimited, or
- * "config" to follow the configuration (team_budget_overrides, else the
- * window's default_team_budget). */
-export type WindowBudgets = Record<string, number | null | "config">;
-
-/** One window of the installation-wide schedule (TEAM_BUDGET_WINDOWS). */
-export interface BudgetWindow {
-  /** The window's configured id, e.g. "weekday-morning". */
-  id: string;
-  days: string[];
-  start: string;
-  end: string;
-  /** LiteLLM's budget_duration label for this window. */
-  label: string;
-  /** Default cap for teams that do not override it (admin view only). */
-  default_team_budget?: number | null;
-}
-
-export interface BudgetWindowSchedule {
-  /** As configured, e.g. "Europe/Berlin" or "UTC+2". */
-  timezone: string;
-  /** IANA zone used for the clock, e.g. "Etc/GMT-2" for "UTC+2". */
-  zone: string;
-  windows: BudgetWindow[];
-}
-
-export interface TeamBudgetWindowUsage {
-  team_id: string;
-  timezone: string;
-  zone: string;
-  windows: (BudgetWindow & {
-    max_budget: number | null;
-    /** "custom" for a cap set in the team dialog, else "config". */
-    source: "config" | "custom";
-    /** The configuration sets this window's cap for this team. */
-    locked: boolean;
-    current_spend: number | null;
-    active: boolean | null;
-    next_start: string | null;
-  })[];
-}
-
-/** A team leader's split of each budget window among members. */
-export interface WindowSplit {
-  mode: "percent" | "dollars";
-  /** Used in every window without its own split. Missing members get an equal share. */
-  default: Record<string, number>;
-  /** Per window id: replaces the default in that window. */
-  windows: Record<string, Record<string, number>>;
-}
-
-export interface TeamWindowSplitView {
-  team_id: string;
-  team_alias: string | null;
-  /** Null until a leader saves one: then only the team cap applies. */
-  split: WindowSplit | null;
-  members: { user_id: string; email: string; role: string }[];
-  windows: (BudgetWindow & { cap: number | null })[];
-  /** Per window id and member: the limit, or null for no limit. */
-  allowances: Record<string, Record<string, number | null>>;
-  open_window: string | null;
-  actor_user_id: string;
 }
 
 export interface TeamMemberMovePayload {

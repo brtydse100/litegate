@@ -86,7 +86,7 @@ async def test_generic_policy_through_callback(monkeypatch, tmp_path, required, 
     state = oidc.generate_state("generic")
     if (required and verified is False) or assignment == "conflict":
         with pytest.raises(HTTPException) as error:
-            await auth.callback("code", state, state_cookie=state)
+            await auth._callback("code", state, state_cookie=state)
         assert error.value.status_code == 403
         ensure.assert_not_awaited()
         if required and verified is False:
