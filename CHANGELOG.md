@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- The bundled Helm `values.yaml` and Docker `config.yaml` list only the settings
+  most installations need. Every other setting still works with the same
+  defaults; `docs/configuration.md` lists them all.
+
 ## [3.2.1] - 2026-12-22
 
 ### Fixed

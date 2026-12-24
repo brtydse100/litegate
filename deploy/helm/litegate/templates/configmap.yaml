@@ -39,40 +39,17 @@ data:
   {{- else }}
   ORGANIZATION_HIERARCHY: {{ .Values.organizationHierarchy | default (dict "levels" (list)) | toJson | quote }}
   {{- end }}
-  LITELLM_URL: {{ .Values.config.litellmUrl | quote }}
-  LITELLM_ENTERPRISE_ENABLED: {{ .Values.config.litellmEnterpriseEnabled | quote }}
-  LITELLM_UI_URL: {{ .Values.config.litellmUiUrl | quote }}
-  SSL_VERIFY: {{ .Values.config.sslVerify | quote }}
-  ROOT_URL: {{ .Values.config.rootUrl | quote }}
-  LOGO_URL: {{ .Values.config.logoUrl | quote }}
-  LOGIN_TEXT: {{ .Values.config.loginText | quote }}
-  MY_KEY_TEXT: {{ .Values.config.myKeyText | quote }}
-  SETUP_GUIDE_URL: {{ .Values.config.setupGuideUrl | quote }}
-  SUPPORT_TICKET_URL: {{ .Values.config.supportTicketUrl | quote }}
-  {{- if not (kindIs "invalid" .Values.config.localUsersEnabled) }}
-  LOCAL_USERS_ENABLED: {{ .Values.config.localUsersEnabled | quote }}
+  {{- /* Settings left out are not sent, so the backend's own defaults apply. */}}
+  {{- range $name := list "litellmUrl" "litellmEnterpriseEnabled" "litellmUiUrl" "sslVerify" "rootUrl" "logoUrl" "loginText" "myKeyText" "setupGuideUrl" "supportTicketUrl" "localUsersEnabled" "saveApiKeysInDb" "organizationSyncIntervalSeconds" "analyticsEnabled" "analyticsRetentionDays" "analyticsBatchConcurrency" "keyRotationSettleSeconds" "auditRetentionDays" "auditCleanupBatchSize" "adminEmails" "inheritLitellmAdmin" "ssoDefaultTeamId" }}
+  {{- $value := index $.Values.config $name }}
+  {{- if not (kindIs "invalid" $value) }}
+  {{ $name | snakecase | upper }}: {{ $value | quote }}
+  {{- end }}
   {{- end }}
   LOCAL_USERS_DB_PATH: {{ .Values.config.localUsersDbPath | default "/app/backend/data/litegate.db" | quote }}
-  SAVE_API_KEYS_IN_DB: {{ .Values.config.saveApiKeysInDb | quote }}
-  ORGANIZATION_SYNC_INTERVAL_SECONDS: {{ .Values.config.organizationSyncIntervalSeconds | quote }}
-  ANALYTICS_ENABLED: {{ .Values.config.analyticsEnabled | quote }}
-  ANALYTICS_RETENTION_DAYS: {{ .Values.config.analyticsRetentionDays | quote }}
-  ANALYTICS_BATCH_CONCURRENCY: {{ .Values.config.analyticsBatchConcurrency | quote }}
-  KEY_ROTATION_SETTLE_SECONDS: {{ .Values.config.keyRotationSettleSeconds | quote }}
-  AUDIT_RETENTION_DAYS: {{ .Values.config.auditRetentionDays | quote }}
-  AUDIT_CLEANUP_BATCH_SIZE: {{ .Values.config.auditCleanupBatchSize | quote }}
-  {{- if not (kindIs "invalid" .Values.config.adminEmails) }}
-  ADMIN_EMAILS: {{ .Values.config.adminEmails | quote }}
-  {{- end }}
   SSO_ADMIN_GROUPS: {{ .Values.config.ssoAdminGroups | default "" | quote }}
   {{- if .Values.config.adminGroups }}
   ADMIN_GROUPS: {{ .Values.config.adminGroups | quote }}
-  {{- end }}
-  {{- if not (kindIs "invalid" .Values.config.inheritLitellmAdmin) }}
-  INHERIT_LITELLM_ADMIN: {{ .Values.config.inheritLitellmAdmin | quote }}
-  {{- end }}
-  {{- if not (kindIs "invalid" .Values.config.ssoDefaultTeamId) }}
-  SSO_DEFAULT_TEAM_ID: {{ .Values.config.ssoDefaultTeamId | quote }}
   {{- end }}
   OIDC_REQUIRE_TEAM_MAPPING: {{ $requireTeamMapping | quote }}
   {{- if .Values.config.localAuthUsername }}

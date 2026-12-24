@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 class LoginCustomizationHelmTests(unittest.TestCase):
     def test_login_values_are_rendered_as_environment_strings(self):
         for config, expected in (
-            ({}, {"LOGIN_TEXT": "", "MY_KEY_TEXT": "", "LOGO_URL": ""}),
+            # Left out: the backend's blank defaults apply.
+            ({}, {"LOGIN_TEXT": None, "MY_KEY_TEXT": None, "LOGO_URL": None}),
             (
                 {
                     "loginText": 'Welcome "Example"\nUse <b>work</b> account',
@@ -48,6 +49,9 @@ class LoginCustomizationHelmTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 for key, value in expected.items():
+                    if value is None:
+                        self.assertNotIn(f"  {key}:", result.stdout)
+                        continue
                     self.assertIn(
                         f"  {key}: {json.dumps(value)}", result.stdout.splitlines()
                     )
