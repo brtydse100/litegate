@@ -4,7 +4,7 @@
 
 image:
   repository: ghcr.io/brtydse100/litegate
-  tag: "3.2.1"  # Pin a specific tag in production.
+  tag: "3.2.2"  # Pin a specific tag in production.
   pullPolicy: IfNotPresent
 
 service: {type: ClusterIP, port: 80}
