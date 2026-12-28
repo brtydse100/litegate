@@ -169,7 +169,9 @@ browser URL on host port `80`.
 
 Use `/api/health/live` for liveness and `/api/health/ready` for traffic
 readiness. The readiness endpoint checks that LiteLLM accepts the configured
-master key and that the local SQLite database is writable.
+master key and that the local SQLite database is writable. The LiteLLM result is
+checked in the background at most once a minute (every 10 seconds after a
+failure), so an outage can take a little over a minute to show.
 
 ### Backup and restore the LiteGate database
 
