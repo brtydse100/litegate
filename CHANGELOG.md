@@ -7,6 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+
+- The readiness check and the Status and Organization pages share one LiteLLM
+  status, checked at most once a minute in the background (every 10 seconds
+  after a failure). Each check made LiteLLM count every key, which was slow on
+  large installations.
+- The Helm readiness probe waits up to 5 seconds instead of 1.
+
 ## [3.2.2] - 2026-12-24
 
 ### Changed

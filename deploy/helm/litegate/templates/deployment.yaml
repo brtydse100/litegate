@@ -93,6 +93,7 @@ spec:
               port: http
             initialDelaySeconds: 5
             periodSeconds: 10
+            timeoutSeconds: 5
           resources:
             {{- toYaml (.Values.resources | default dict) | nindent 12 }}
           {{- if or .Values.persistence.enabled .Values.extraVolumeMounts $hasCustomCA $hasHierarchyFile }}

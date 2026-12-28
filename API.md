@@ -582,7 +582,8 @@ targets. Public probes are `GET /api/health/live` for process liveness and
 `GET /api/health/ready` for LiteLLM plus database readiness; readiness returns
 HTTP 503 when either dependency is unavailable and uses a generic LiteLLM
 failure detail. Authenticated administrators can use the status API for detailed
-dependency diagnostics.
+dependency diagnostics. Both share one LiteLLM result, refreshed at most once a
+minute, or every 10 seconds after a failure.
 
 ### Startup hierarchy reconciliation and stored keys
 
