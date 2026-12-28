@@ -21,6 +21,15 @@ def isolated_initialized_database(tmp_path, monkeypatch):
     local_users.init_db()
 
 
+@pytest.fixture(autouse=True)
+def isolated_litellm_health(monkeypatch):
+    """The last known LiteLLM status is process-wide."""
+    from app.services import litellm_client
+
+    monkeypatch.setattr(litellm_client, "_health", None)
+    monkeypatch.setattr(litellm_client, "_health_check", None)
+
+
 @pytest.fixture
 def unenforced_budgets(monkeypatch):
     """Budgets are always enforced with a hierarchy; isolate synchronization-only checks.
