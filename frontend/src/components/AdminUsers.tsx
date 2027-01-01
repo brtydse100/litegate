@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, Info, Shield, UserPlus } from "lucide-react";
+import { UserPlus } from "lucide-react";
 import { api } from "../api/client";
 import { useOperationLimit } from "../hooks/useOperationLimit";
 import { useDialogDismiss } from "../hooks/useDialogDismiss";
@@ -26,8 +26,10 @@ const USERS_PAGE_SIZE = 25;
 
 export default function AdminUsers({
   localUsersEnabled = true,
+  localUserCreationEnabled = true,
 }: {
   localUsersEnabled?: boolean;
+  localUserCreationEnabled?: boolean;
 }) {
   const queryClient = useQueryClient();
   const [username, setUsername] = useState("");
@@ -144,57 +146,6 @@ export default function AdminUsers({
       />
 
       <PeopleDirectory />
-
-      <div className={`${card} divide-y divide-line-soft`}>
-        {[
-          {
-            icon: Info,
-            title: "When to use this",
-            body: (
-              <>
-                Create a local account for contractors, emergency access, or
-                anyone without SSO. People covered by SSO should keep using SSO.
-              </>
-            ),
-          },
-          {
-            icon: Shield,
-            title: "User or admin?",
-            body: (
-              <>
-                <strong className="text-ink-2">Users</strong> create or
-                regenerate their own key.{" "}
-                <strong className="text-ink-2">Admins</strong> manage all keys
-                and local accounts.
-              </>
-            ),
-          },
-          {
-            icon: Bot,
-            title: "Automation agents",
-            body: (
-              <>
-                Use the management API key for trusted agents that need admin
-                automation. Never give an agent a shared human password.
-              </>
-            ),
-          },
-        ].map(({ icon: Icon, title, body }) => (
-          <div key={title} className="flex gap-3 px-5 py-3.5">
-            <Icon
-              size={16}
-              aria-hidden="true"
-              className="mt-0.5 shrink-0 text-blue"
-            />
-            <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-ink">{title}</h2>
-              <p className="mt-0.5 text-[13px] leading-relaxed text-ink-3">
-                {body}
-              </p>
-            </div>
-          </div>
-        ))}
-      </div>
 
       {error && (
         <DismissibleMessage
@@ -366,80 +317,82 @@ export default function AdminUsers({
         )}
       </section>
 
-      <form onSubmit={submit} className={`overflow-hidden ${card}`}>
-        <div className={cardHeader}>
-          <div>
-            <h2 className={`${cardTitle} flex items-center gap-2`}>
-              <UserPlus size={17} aria-hidden="true" /> Add local user
-            </h2>
-            <p className="mt-0.5 text-[13px] text-ink-4">
-              Creates a separate username and password for this portal.
-            </p>
+      {localUserCreationEnabled && (
+        <form onSubmit={submit} className={`overflow-hidden ${card}`}>
+          <div className={cardHeader}>
+            <div>
+              <h2 className={`${cardTitle} flex items-center gap-2`}>
+                <UserPlus size={17} aria-hidden="true" /> Add local user
+              </h2>
+              <p className="mt-0.5 text-[13px] text-ink-4">
+                Creates a separate username and password for this portal.
+              </p>
+            </div>
           </div>
-        </div>
-        <div className="grid gap-3.5 p-5 md:grid-cols-2">
-          <label className={fieldLabel}>
-            <span>Username</span>
-            <input
-              className={fieldInput}
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              autoComplete="off"
-              minLength={3}
-              required
-            />
-          </label>
-          <label className={fieldLabel}>
-            <span>Email</span>
-            <input
-              className={fieldInput}
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              type="email"
-              required
-            />
-          </label>
-          <label className={fieldLabel}>
-            <span>Temporary password</span>
-            <input
-              className={fieldInput}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 10 characters"
-              type="password"
-              autoComplete="new-password"
-              minLength={10}
-              maxLength={256}
-              required
-            />
-          </label>
-          <label className={fieldLabel}>
-            <span>Portal role</span>
-            <select
-              className={fieldInput}
-              value={role}
-              onChange={(e) => setRole(e.target.value as "user" | "admin")}
-            >
-              <option value="user">User — own API access only</option>
-              <option value="admin">Admin — full management access</option>
-            </select>
-          </label>
-          <div className="md:col-span-2">
-            <button
-              disabled={
-                create.isPending || update.isPending || operationsBlocked
-              }
-              className={buttonPrimary}
-            >
-              {create.isPending
-                ? "Adding..."
-                : operationsBlocked
-                  ? "Account actions paused"
-                  : "Add user"}
-            </button>
+          <div className="grid gap-3.5 p-5 md:grid-cols-2">
+            <label className={fieldLabel}>
+              <span>Username</span>
+              <input
+                className={fieldInput}
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                autoComplete="off"
+                minLength={3}
+                required
+              />
+            </label>
+            <label className={fieldLabel}>
+              <span>Email</span>
+              <input
+                className={fieldInput}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                type="email"
+                required
+              />
+            </label>
+            <label className={fieldLabel}>
+              <span>Temporary password</span>
+              <input
+                className={fieldInput}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="At least 10 characters"
+                type="password"
+                autoComplete="new-password"
+                minLength={10}
+                maxLength={256}
+                required
+              />
+            </label>
+            <label className={fieldLabel}>
+              <span>Portal role</span>
+              <select
+                className={fieldInput}
+                value={role}
+                onChange={(e) => setRole(e.target.value as "user" | "admin")}
+              >
+                <option value="user">User — own API access only</option>
+                <option value="admin">Admin — full management access</option>
+              </select>
+            </label>
+            <div className="md:col-span-2">
+              <button
+                disabled={
+                  create.isPending || update.isPending || operationsBlocked
+                }
+                className={buttonPrimary}
+              >
+                {create.isPending
+                  ? "Adding..."
+                  : operationsBlocked
+                    ? "Account actions paused"
+                    : "Add user"}
+              </button>
+            </div>
           </div>
-        </div>
-      </form>
+        </form>
+      )}
 
       {resetUsername && (
         <div

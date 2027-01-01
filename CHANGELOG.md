@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- `local_user_creation_enabled` (`LOCAL_USER_CREATION_ENABLED`,
+  `config.localUserCreationEnabled`) can be set to `false` to stop new local
+  accounts from being created, on the People page and through the API. Existing
+  local accounts keep working.
+
+### Removed
+
+- The People page no longer shows the three boxes explaining local accounts,
+  roles and automation agents.
+
 ## [3.3.0] - 2027-01-01
 
 ### Changed

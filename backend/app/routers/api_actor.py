@@ -56,6 +56,11 @@ def require_api_admin(actor: ApiActor) -> None:
         raise HTTPException(status_code=403, detail="Administrator access required")
 
 
+def require_local_user_creation() -> None:
+    if not settings.local_user_creation_enabled:
+        raise HTTPException(status_code=403, detail="Creating local accounts is turned off")
+
+
 async def record_audit(actor: ApiActor, action: str, target: str, *, outcome: str = "success", details: Optional[dict] = None) -> None:
     await asyncio.to_thread(
         audit.record, actor_id=actor.user.user_id, actor_email=actor.user.email, action=action, target=target, outcome=outcome, details=details

@@ -88,3 +88,25 @@ async def test_account_mutations_are_audited_on_both_route_families(prefix):
     assert [event["action"] for event in events] == ["local_user.update", "local_user.create"]
     assert all(event["actor_id"] == "operator" and event["target"] == "local:reviewer" for event in events)
     assert "ordinary-password" not in str(events)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefix", ["/api/users", "/api/v1/users"])
+async def test_creation_can_be_turned_off_while_existing_accounts_keep_working(monkeypatch, prefix):
+    local_users.create_user("reviewer", "person@example.com", "ordinary-password", "user")
+    monkeypatch.setattr(settings, "local_user_creation_enabled", False)
+    token = auth._make_jwt("operator", "operator@example.com", "admin")
+    async with client(headers={"Authorization": f"Bearer {token}"}) as browser:
+        blocked = await browser.post(prefix, json={"username": "newcomer", "email": "new@example.com", "password": "ordinary-password"})
+        assert blocked.status_code == 403
+        assert blocked.json()["detail"] == "Creating local accounts is turned off"
+        litellm.ensure_user_exists.assert_not_awaited()
+        assert (await browser.patch(f"{prefix}/reviewer", json={"password": "replacement-password"})).status_code == 200
+        assert (await browser.get("/api/portal-config")).json()["local_user_creation_enabled"] is False
+    async with client() as browser:
+        assert (await browser.post("/api/auth/local", data={"username": "reviewer", "password": "replacement-password"})).status_code == 200
+    assert local_users.get_user("newcomer") is None
+    member = auth._make_jwt("member", "member@example.com", "user")
+    async with client(headers={"Authorization": f"Bearer {member}"}) as browser:
+        refused = await browser.post(prefix, json={"username": "newcomer", "email": "new@example.com", "password": "ordinary-password"})
+    assert refused.json()["detail"] != "Creating local accounts is turned off"

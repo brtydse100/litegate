@@ -10,6 +10,11 @@ administrator. After signing in, an administrator can use the **People** page to
 create persistent local accounts, assign `user` or `admin`, reset passwords, and
 enable or disable accounts.
 
+Set `local_user_creation_enabled` to `false` to stop new local accounts from
+being created, on the page and through the API. Existing accounts can still sign
+in and be managed. To turn off local accounts entirely, including their sign-in,
+set `local_users_enabled` to `false`; the bootstrap administrator still works.
+
 Password-reset dialogs keep errors and action cooldowns visible until corrected
 or dismissed. Local passwords accept at most 256 characters. Dialogs support
 keyboard focus containment, Escape dismissal when idle, and focus restoration.
