@@ -280,7 +280,8 @@ curl "https://litegate.example.com/api/v1/keys?all=true&page=1&size=50" \
 ```
 
 Add `search`, `team_id`, or `blocked=true|false` to scope the installation
-before pagination. The same filters work on the identifier endpoint, so an
+before pagination. `search` matches text anywhere in an owner, alias, team, or key
+ID; add `starts_with=true` to match only the beginning. The same filters work on the identifier endpoint, so an
 administrator can select every matching result without selecting unrelated
 keys:
 
@@ -626,7 +627,9 @@ These reads use SQLite snapshots only and do not trigger remote aggregation.
 ## Registered people directory
 
 `GET /api/v1/people?page=1&size=25&search=<email substring>` is read-only and
-system-admin only. Page size is 1–100. Rows contain only `user_id`, `email`, and
+system-admin only. Add `starts_with=true` to match the beginning of the email
+instead; LiteGate then reads up to 5,000 people once and reuses that list for a
+minute, and larger installations keep the substring search. Page size is 1–100. Rows contain only `user_id`, `email`, and
 `upstream_role`; response metadata is `page`, `size`, `total`, and `total_pages`.
 This includes registered SSO/no-key users and preserves the separate local-user
 API contract. Invalid or oversized upstream pages return a sanitized 502 error.

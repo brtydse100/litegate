@@ -1,9 +1,8 @@
-import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
-import AdminAudit from "./AdminAudit";
 import AdminStatus from "./AdminStatus";
 
 vi.mock("../api/client", () => ({
@@ -74,7 +73,7 @@ describe("administrator status contract", () => {
   });
 });
 
-describe("separate Status and Audit log pages", () => {
+describe("Status and audit log on one page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api.getSystemStatus).mockResolvedValue({
@@ -100,48 +99,25 @@ describe("separate Status and Audit log pages", () => {
     } as never);
   });
 
-  function renderAt(entry: string) {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={[entry]}>
-          <Routes>
-            <Route path="/status" element={<AdminStatus />} />
-            <Route path="/audit" element={<AdminAudit />} />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-  }
-
-  it("shows readiness on Status without the audit history", async () => {
-    renderAt("/status");
+  it("shows readiness and the audit history, refreshed by one button", async () => {
+    renderStatus();
+    expect(
+      await screen.findByRole("heading", {
+        name: "Status & audit log",
+        level: 1,
+      }),
+    ).toBeVisible();
     expect(
       await screen.findByText("LiteGate is ready to serve requests.", {
         exact: false,
       }),
     ).toBeVisible();
-    expect(
-      screen.queryByRole("region", { name: "Administrator audit history" }),
-    ).not.toBeInTheDocument();
-    expect(api.listAuditEvents).not.toHaveBeenCalled();
-  });
-
-  it("shows the audit history on its own page", async () => {
-    renderAt("/audit");
-    expect(
-      await screen.findByRole("heading", { name: "Audit log", level: 1 }),
-    ).toBeVisible();
     expect(await screen.findByText("key.regenerate")).toBeVisible();
-    expect(api.getSystemStatus).not.toHaveBeenCalled();
-  });
 
-  it("sends old Status #audit links to the Audit log page", async () => {
-    renderAt("/status#audit");
-    expect(
-      await screen.findByRole("heading", { name: "Audit log", level: 1 }),
-    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => {
+      expect(api.getSystemStatus).toHaveBeenCalledTimes(2);
+      expect(api.listAuditEvents).toHaveBeenCalledTimes(2);
+    });
   });
 });

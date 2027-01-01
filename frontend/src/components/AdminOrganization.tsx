@@ -239,6 +239,10 @@ export default function AdminOrganization({
         ...(isExpanded(item.id) ? treeOrder(groups, isExpanded, item.id) : []),
       ]);
 
+  const canExpand = rows.some(
+    (group) => group.has_children && depth(group) < MAX_DEPTH - 1,
+  );
+
   // Load the table root's children and, in expand-all mode, every visible branch.
   const wanted = [
     tableRoot?.has_children ? tableRoot.id : null,
@@ -1084,16 +1088,18 @@ export default function AdminOrganization({
                 </nav>
               </div>
               <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (expandAll) setExpanded(new Set());
-                    setExpandAll((value) => !value);
-                  }}
-                  className="min-h-10 rounded-lg bg-ink/[0.06] px-3 text-sm text-ink hover:bg-ink/10"
-                >
-                  {expandAll ? "Collapse all" : "Expand all"}
-                </button>
+                {canExpand && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (expandAll) setExpanded(new Set());
+                      setExpandAll((value) => !value);
+                    }}
+                    className="min-h-10 rounded-lg bg-ink/[0.06] px-3 text-sm text-ink hover:bg-ink/10"
+                  >
+                    {expandAll ? "Collapse all" : "Expand all"}
+                  </button>
+                )}
                 {!selected && reportToggle}
               </div>
             </div>

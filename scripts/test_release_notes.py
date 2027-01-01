@@ -9,11 +9,67 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-NOTES = sorted((ROOT / "docs/releases").glob("v*.md"))
+ALL_NOTES = sorted((ROOT / "docs/releases").glob("v*.md"))
+LAST_OLD_FORMAT = (3, 2, 3)
+
+
+def version(note):
+    return tuple(int(part) for part in note.stem[1:].split("."))
+
+
+NOTES = [note for note in ALL_NOTES if version(note) <= LAST_OLD_FORMAT]
+NEW_NOTES = [note for note in ALL_NOTES if version(note) > LAST_OLD_FORMAT]
+SECTIONS = ["Breaking changes", "Features", "Bug fixes", "Internal changes"]
+REPO = "https://github.com/brtydse100/litegate"
+SAMPLE = f"""# [9.1.0]({REPO}/compare/v9.0.0...v9.1.0) (2030-01-02)
+
+### Features
+
+- Something new. ([#1]({REPO}/pull/1))
+
+### Bug fixes
+
+- Something fixed, and
+  explained on two lines. ([#2]({REPO}/pull/2), [#3]({REPO}/pull/3))
+
+**Docker image:** `docker pull ghcr.io/brtydse100/litegate:9.1.0`
+"""
 
 
 class ReleaseNotesTests(unittest.TestCase):
-    def test_every_release_uses_the_shared_structure_and_versioned_image(self):
+    def check_format(self, text, tag):
+        number = re.escape(tag[1:])
+        self.assertRegex(text, rf"\A# \[{number}\]\({REPO}/compare/v[\d.]+\.\.\.v{number}\) \(\d{{4}}-\d\d-\d\d\)\n")
+        headings = re.findall(r"^#{2,} (.*)$", text, re.MULTILINE)
+        self.assertTrue(headings)
+        self.assertEqual(headings, [name for name in SECTIONS if name in headings])
+        image = f"**Docker image:** `docker pull ghcr.io/brtydse100/litegate:{tag[1:]}`"
+        self.assertTrue(text.rstrip().endswith(image))
+        for section in re.split(r"^### .*$", text.replace(image, ""), flags=re.MULTILINE)[1:]:
+            bullets = re.split(r"^- ", section, flags=re.MULTILINE)
+            self.assertFalse(bullets[0].strip(), "Sections contain only bullets")
+            self.assertGreater(len(bullets), 1, "Leave out empty sections")
+            for bullet in bullets[1:]:
+                link = rf"\[(?:#\d+|`?[0-9a-f]{{7,}}`?)\]\({REPO}/(?:pull|commit)/\w+\)"
+                self.assertRegex(" ".join(bullet.split()), rf"\({link}(?:, {link})*\)$")
+
+    def test_new_releases_use_the_sectioned_format(self):
+        self.check_format(SAMPLE, "v9.1.0")
+        for broken in (SAMPLE.replace("Features", "Highlights"), SAMPLE.replace(" ([#1]", " (#1 ["), SAMPLE.replace("litegate:9.1.0", "litegate:9.0.0")):
+            with self.assertRaises(AssertionError):
+                self.check_format(broken, "v9.1.0")
+        for note in NEW_NOTES:
+            with self.subTest(tag=note.stem):
+                self.check_format(note.read_text(encoding="utf-8"), note.stem)
+
+    def test_new_release_bodies_keep_their_heading(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, output = Path(directory) / "v9.1.0.md", Path(directory) / "body.md"
+            source.write_text(SAMPLE, encoding="utf-8")
+            subprocess.run([sys.executable, str(ROOT / "scripts/release_body.py"), str(source), str(output)], check=True)
+            self.assertEqual(output.read_text(encoding="utf-8"), SAMPLE)
+
+    def test_older_releases_use_the_shared_structure_and_versioned_image(self):
         for note in NOTES:
             with self.subTest(tag=note.stem):
                 text = note.read_text(encoding="utf-8")

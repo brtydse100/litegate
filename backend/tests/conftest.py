@@ -23,8 +23,10 @@ def isolated_initialized_database(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def isolated_litellm_health(monkeypatch):
-    """The last known LiteLLM status is process-wide."""
-    from app.services import litellm_client
+    """The last known LiteLLM status and people list are process-wide."""
+    from app.services import litellm_client, people
+
+    monkeypatch.setattr(people, "_everyone", None)
 
     monkeypatch.setattr(litellm_client, "_health", None)
     monkeypatch.setattr(litellm_client, "_health_check", None)

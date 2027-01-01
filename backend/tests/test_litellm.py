@@ -294,6 +294,20 @@ async def test_filtered_identifier_selection_matches_search_scope():
 
 
 @pytest.mark.asyncio
+async def test_starts_with_matches_the_beginning_of_any_key_field():
+    keys = [
+        {"token": "key-1", "key_alias": "Analytics", "user_email": "priya@example.com"},
+        {"token": "key-2", "key_alias": "research", "user_email": "maya@example.com"},
+        {"token": "key-3", "key_alias": "support", "user_email": "alex@example.com"},
+    ]
+    with patch("app.services.key_listing.list_all_keys", new=AsyncMock(return_value=keys)):
+        page = await key_listing.list_keys_filtered(search="A", starts_with=True)
+        identifiers = await key_listing.list_key_identifiers(search="a", starts_with=True)
+
+    assert [key["token"] for key in page["keys"]] == identifiers == ["key-1", "key-3"]
+
+
+@pytest.mark.asyncio
 async def test_add_user_to_team_uses_member_add_payload():
     mock_response = MagicMock(status_code=200)
     mock_response.raise_for_status = MagicMock()

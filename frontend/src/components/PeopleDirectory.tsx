@@ -2,11 +2,11 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { api } from "../api/client";
+import { useSearchText } from "../hooks/useSearchText";
 import EmailAddress from "./EmailAddress";
 import { LoadingRows } from "./LoadingBlock";
 import { Pill } from "./Page";
 import {
-  buttonSecondary,
   buttonSmall,
   card,
   cardHeader,
@@ -17,12 +17,13 @@ import {
 
 export default function PeopleDirectory() {
   const [draft, setDraft] = useState("");
-  const [search, setSearch] = useState("");
+  const search = useSearchText(draft);
   const [page, setPage] = useState(1);
   const people = useQuery({
     queryKey: ["people", page, search],
     queryFn: () => api.listPeople(page, 25, search),
     retry: false,
+    placeholderData: (previous) => previous,
   });
   return (
     <section
@@ -43,15 +44,8 @@ export default function PeopleDirectory() {
           </span>
         )}
       </div>
-      <form
-        className="flex flex-wrap items-end gap-2 border-b border-line-soft px-5 py-3.5"
-        onSubmit={(event) => {
-          event.preventDefault();
-          setSearch(draft.trim());
-          setPage(1);
-        }}
-      >
-        <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-[13px] font-semibold text-ink-2">
+      <div className="border-b border-line-soft px-5 py-3.5">
+        <label className="flex flex-col gap-1.5 text-[13px] font-semibold text-ink-2">
           <span>Search people by email</span>
           <span className="relative">
             <Search
@@ -62,17 +56,17 @@ export default function PeopleDirectory() {
             <input
               type="search"
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                setPage(1);
+              }}
               maxLength={200}
-              placeholder="Email contains..."
+              placeholder="Email starts with..."
               className={`${fieldInput} pl-9 font-normal`}
             />
           </span>
         </label>
-        <button type="submit" className={buttonSecondary}>
-          Search people
-        </button>
-      </form>
+      </div>
       {people.isPending && <LoadingRows label="Loading people..." />}
       {people.error && (
         <p role="alert" className="px-5 py-4 text-sm text-danger">

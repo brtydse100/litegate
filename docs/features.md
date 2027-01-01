@@ -82,9 +82,9 @@ authoritative protection.
 
 Administrators, including organization administrators, always work from a
 sidebar grouped into **Workspace** (My key, and Analytics when enabled),
-**Manage** (Organization, Teams, Keys, People) and **System** (Audit log,
-Status); ordinary users get a top bar. On phones the sidebar becomes a scrolling row at the top.
-**Audit log** and **Status** are separate pages: Status shows dependency readiness, and Audit log shows recent administrator activity. Older `/status#audit` links open Audit log. The sign-in page shows
+**Manage** (Organization, Teams, Keys, People) and **System**
+(Status & audit log); ordinary users get a top bar. On phones the sidebar becomes a scrolling row at the top.
+**Status & audit log** shows dependency readiness and recent administrator activity on one page; both refresh every 30 seconds. Older `/audit` links open it. The sign-in page shows
 the logo and custom login text above the sign-in form in one centred column.
 
 The administrator-only **People** page is useful for contractor access, SSO
@@ -139,7 +139,7 @@ LiteLLM virtual key; that key can identify and inspect only itself.
 
 The bulk editor lets an administrator:
 
-- search globally by owner, alias, team, or key ID and filter by team or blocked state;
+- search as you type by the start of an owner, alias, team, or key ID and filter by team or blocked state;
 - select individual keys, the current page, every key, or every matching result;
 - change aliases, models, budgets, reset intervals, TPM/RPM, duration, or blocked
   status;

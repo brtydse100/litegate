@@ -1,12 +1,12 @@
 # LiteGate release notes
 
-Release notes lead with short Highlights, then Release Artifacts and optional
-Upgrade Notes, followed by change links and Contributors. Detailed explanations
-live in focused guides; essential migration and security warnings remain here.
+Release notes list breaking changes, features, bug fixes and internal changes,
+each with a link to its pull request. Versions up to 3.2.3 use an older format.
 For an exhaustive history, see the [changelog](../../CHANGELOG.md).
 
 | Version | Main change |
 | --- | --- |
+| [3.3.0](v3.3.0.md) | One Status & audit log page, and Keys and People search as you type |
 | [3.2.3](v3.2.3.md) | Faster health checks that no longer count every key |
 | [3.2.2](v3.2.2.md) | Slim default Helm and Docker configuration files |
 | [3.2.1](v3.2.1.md) | Used-up allowances stay closed beside a blocked key, and a clearer owner budget card |

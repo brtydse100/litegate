@@ -41,8 +41,10 @@ administrative APIs remain system-admin only. Parent names, other users, issues,
 usage, and totals outside the authorized subtree are excluded from responses.
 
 The People directory is read-only and available to system administrators even
-when local password accounts are disabled. Search uses the upstream email
-substring contract. Local password-account APIs and actions retain their existing
+when local password accounts are disabled. Search matches the
+start of an email as you type; above 5,000 people it uses LiteLLM's own search,
+which matches text anywhere in the email. People added within the last minute may
+not show in search yet. Local password-account APIs and actions retain their existing
 contracts; SSO/no-key accounts do not become local password accounts.
 
 ## Personal analytics

@@ -151,9 +151,6 @@ for (const width of [390, 1280]) {
     await page.getByRole("link", { name: "People", exact: true }).click();
     const directory = page.getByRole("region", { name: "People directory" });
     await directory.getByLabel("Search people by email").fill("no-key");
-    await directory
-      .getByRole("button", { name: "Search people", exact: true })
-      .click();
     await expect(
       directory.getByText("no-key@example.com", { exact: true }),
     ).toBeVisible();
@@ -269,7 +266,7 @@ test("the current sidebar link is visible on phones", async ({ page }) => {
     ["teams", "Teams"],
     ["keys", "Keys"],
     ["users", "People"],
-    ["status", "Status"],
+    ["status", "Status & audit log"],
   ]) {
     await page.goto(`./${route}`);
     const nav = page.getByRole("navigation", { name: "Admin navigation" });

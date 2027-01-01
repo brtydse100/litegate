@@ -94,6 +94,30 @@ describe("BulkKeyEditor", () => {
     );
     expect(api.policySchemas).toHaveBeenCalledTimes(1);
   });
+  it("searches as you type and never selects results of an older search", async () => {
+    vi.mocked(api.listAllKeyIdentifiers).mockResolvedValue({
+      keys: ["key-1"],
+      total: 1,
+    });
+    renderEditor();
+    await screen.findByRole("checkbox", { name: "Select Alice" });
+    const selectAll = screen.getByRole("button", { name: /^Select all/ });
+    expect(selectAll).toBeEnabled();
+    const search = screen.getByLabelText("Search all keys");
+    fireEvent.change(search, { target: { value: "a" } });
+    fireEvent.change(search, { target: { value: "al" } });
+    expect(selectAll).toBeDisabled();
+    await waitFor(() =>
+      expect(api.listAllKeys).toHaveBeenLastCalledWith(1, 25, { search: "al" }),
+    );
+    expect(api.listAllKeys).not.toHaveBeenCalledWith(1, 25, { search: "a" });
+    await waitFor(() => expect(selectAll).toBeEnabled());
+    fireEvent.click(selectAll);
+    await waitFor(() =>
+      expect(api.listAllKeyIdentifiers).toHaveBeenCalledWith({ search: "al" }),
+    );
+  });
+
   it("rejects zero-dollar model limits in the editor", async () => {
     renderEditor(false, true);
     fireEvent.click(

@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import {
   Activity,
-  Clock3,
   KeyRound,
   LayoutGrid,
   List,
@@ -17,7 +16,6 @@ import { LoadingBlock, LoadingPage } from "../components/LoadingBlock";
 
 // Each page loads its code on first visit, so My key does not wait for admin pages.
 const AdminKeys = lazy(() => import("../components/AdminKeys"));
-const AdminAudit = lazy(() => import("../components/AdminAudit"));
 const AdminStatus = lazy(() => import("../components/AdminStatus"));
 const AdminUsers = lazy(() => import("../components/AdminUsers"));
 const AdminTeams = lazy(() => import("../components/AdminTeams"));
@@ -495,10 +493,9 @@ export default function Home() {
           {
             label: "System",
             items: [
-              { to: "/audit", label: "Audit log", icon: Clock3 },
               {
                 to: "/status",
-                label: "Status",
+                label: "Status & audit log",
                 icon: Activity,
                 dot: systemStatus.data
                   ? systemStatus.data.ready
@@ -552,7 +549,7 @@ export default function Home() {
                 ) : section === "/status" && isAdmin ? (
                   <AdminStatus />
                 ) : section === "/audit" && isAdmin ? (
-                  <AdminAudit />
+                  <Navigate to="/status" replace />
                 ) : null}
               </div>
             )}

@@ -203,7 +203,10 @@ export const api = {
       page: String(page),
       size: String(size),
     });
-    if (filters.search) params.set("search", filters.search);
+    if (filters.search) {
+      params.set("search", filters.search);
+      params.set("starts_with", "true");
+    }
     if (filters.team_id) params.set("team_id", filters.team_id);
     if (filters.blocked !== undefined)
       params.set("blocked", String(filters.blocked));
@@ -212,7 +215,10 @@ export const api = {
 
   listAllKeyIdentifiers: (filters: import("../types").AdminKeyFilters = {}) => {
     const params = new URLSearchParams();
-    if (filters.search) params.set("search", filters.search);
+    if (filters.search) {
+      params.set("search", filters.search);
+      params.set("starts_with", "true");
+    }
     if (filters.team_id) params.set("team_id", filters.team_id);
     if (filters.blocked !== undefined)
       params.set("blocked", String(filters.blocked));
@@ -276,6 +282,7 @@ export const api = {
       page: String(page),
       size: String(size),
       search,
+      starts_with: "true",
     });
     return peoplePage(
       await request<unknown>(`/v1/people?${params}`),

@@ -14,6 +14,23 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   needs a LiteLLM with scheduled team budgets; without it the setting is ignored
   and `groupTotal` applies.
 
+## [3.3.0] - 2027-01-01
+
+### Changed
+
+- **Status** and **Audit log** are one page, **Status & audit log**, with one
+  Refresh button. The audit history now also refreshes every 30 seconds. Older
+  `/audit` links open the combined page.
+- The Keys and People searches update as you type and match the start of a
+  value instead of text anywhere in it. `GET /api/v1/keys`,
+  `/api/v1/keys/identifiers` and `/api/v1/people` still match text anywhere
+  unless `starts_with=true` is set.
+
+### Fixed
+
+- The Organization page hides **Expand all** and **Collapse all** when no listed
+  group has sub-groups to open; the button did nothing there.
+
 ## [3.2.3] - 2026-12-28
 
 ### Fixed
@@ -981,7 +998,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - LiteGate can be built as one container containing the React frontend, Nginx, and FastAPI backend.
 - A public `linux/amd64` container package is available as `ghcr.io/brtydse100/litegate:2.0.0` and `:latest`; other architectures can build locally with the included Docker Compose configuration.
 
-[Unreleased]: https://github.com/brtydse100/litegate/compare/v3.2.3...HEAD
+[Unreleased]: https://github.com/brtydse100/litegate/compare/v3.3.0...HEAD
+[3.3.0]: https://github.com/brtydse100/litegate/compare/v3.2.3...v3.3.0
 [3.2.3]: https://github.com/brtydse100/litegate/compare/v3.2.2...v3.2.3
 [3.2.2]: https://github.com/brtydse100/litegate/compare/v3.2.1...v3.2.2
 [3.2.1]: https://github.com/brtydse100/litegate/compare/v3.2.0...v3.2.1

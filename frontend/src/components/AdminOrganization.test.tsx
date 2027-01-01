@@ -879,6 +879,43 @@ describe("organization dashboard contracts", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("expands and collapses every group that has sub-groups", async () => {
+    renderOrganization();
+    const rows = await groupList();
+    fireEvent.click(await screen.findByRole("button", { name: "Expand all" }));
+    expect(
+      await within(rows).findByRole("button", { name: "Platform, 3 users" }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(
+      within(rows).queryByRole("button", { name: "Platform, 3 users" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides Expand all when no listed group has sub-groups", async () => {
+    vi.mocked(api.organizationChildren).mockImplementation(async (parent) => {
+      const data = organizationChildren(parent);
+      return parent
+        ? {
+            ...data,
+            groups: data.groups.map((group) => ({
+              ...group,
+              has_children: false,
+            })),
+          }
+        : data;
+    });
+    renderOrganization();
+    await within(await groupList()).findByRole("button", {
+      name: "Infrastructure, 4 users",
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: /^(Expand|Collapse) all$/ }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
   it("combines several departments in the cards, table and report", async () => {
     // A third department, so two selected ones are not "all groups".
     const overview = organizationOverview();

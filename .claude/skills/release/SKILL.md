@@ -43,17 +43,15 @@ version, use it. Ask only if the impact is genuinely unclear.
    `## [X.Y.Z] - YYYY-MM-DD` section (keep `## [Unreleased]` empty above it). At
    the bottom, point `[Unreleased]` at `vX.Y.Z...HEAD` and add
    `[X.Y.Z]: .../compare/vPREV...vX.Y.Z`.
-3. `docs/releases/vX.Y.Z.md`, copying the structure of the previous release:
-   `# LiteGate vX.Y.Z`, `## Highlights` (short bold-led bullets),
-   `## Release Artifacts` (the artifact table with the versioned image, current
-   demo, `/blob/vX.Y.Z/docs/README.md`, `/tree/vX.Y.Z` and versioned license),
-   optional `## Upgrade Notes`, then `**Details:**`, `**Changes:**`,
-   `**Full Changelog**: [vPREV...vX.Y.Z](...)` and `## Contributors`. Keep prose
-   under 300 words; detail belongs in the guides.
-4. **Changes** must use verified facts only. For each merged PR in the range, take
-   the exact title and author from `gh pr view N --json title,author`. For direct
-   commits use the exact subject and author with a linked short SHA. Never invent
-   titles, authors or numbers, and do not repeat a PR's own commits.
+3. `docs/releases/vX.Y.Z.md`, in the format set in AGENTS.md (**Release notes and
+   publication**): `# [X.Y.Z](.../compare/vPREV...vX.Y.Z) (YYYY-MM-DD)`, then
+   `### Breaking changes`, `### Features`, `### Bug fixes` and
+   `### Internal changes` without the empty ones, then the
+   ``**Docker image:** `docker pull ...:X.Y.Z` `` line. Do not copy v3.2.3 or
+   older notes; they use the previous format.
+4. Each bullet must use verified facts only and end with its PR link. Check every
+   merged PR in the range with `gh pr view N --json title,body`; use a linked
+   short SHA for direct commits. Never invent changes or numbers.
 5. `docs/releases/README.md`: add a row for the version at the top of the table.
 
 ## 4. Validate
