@@ -1,8 +1,7 @@
 # LiteGate release notes
 
-Release notes lead with short Highlights, then Release Artifacts and optional
-Upgrade Notes, followed by change links and Contributors. Detailed explanations
-live in focused guides; essential migration and security warnings remain here.
+Release notes list breaking changes, features, bug fixes and internal changes,
+each with a link to its pull request. Versions up to 3.2.3 use an older format.
 For an exhaustive history, see the [changelog](../../CHANGELOG.md).
 
 | Version | Main change |
