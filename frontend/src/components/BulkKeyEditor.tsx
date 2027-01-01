@@ -30,6 +30,7 @@ import {
   NumericPolicyInput,
 } from "./PolicySettings";
 import { useDialogDismiss } from "../hooks/useDialogDismiss";
+import { useSearchText } from "../hooks/useSearchText";
 import { useOperationLimit } from "../hooks/useOperationLimit";
 import { metricValue } from "./OrganizationCharts";
 import { useKeySettingsForm } from "../hooks/useKeySettingsForm";
@@ -80,7 +81,7 @@ export default function BulkKeyEditor({
   const [editorOpen, setEditorOpen] = useState(expanded);
   const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState("");
-  const [search, setSearch] = useState("");
+  const search = useSearchText(searchInput);
   const [teamFilter, setTeamFilter] = useState("");
   const [blockedFilter, setBlockedFilter] = useState(
     initialBlocked ? "true" : "",
@@ -255,15 +256,8 @@ export default function BulkKeyEditor({
     update.mutate({ targetKeys, settings });
   }
 
-  function applySearch() {
-    setPage(1);
-    setSearch(searchInput.trim());
-    selectAll.reset();
-  }
-
   function clearFilters() {
     setSearchInput("");
-    setSearch("");
     setTeamFilter("");
     setBlockedFilter("");
     setPage(1);
@@ -397,7 +391,7 @@ export default function BulkKeyEditor({
 
           <div className="-mx-4 border-y border-line-soft">
             <div className="space-y-3 border-b border-line-soft px-4 py-3">
-              <div className="grid gap-2 sm:grid-cols-[1fr_12rem_auto]">
+              <div className="grid gap-2 sm:grid-cols-[1fr_12rem]">
                 <label className="relative">
                   <span className="sr-only">Search all keys</span>
                   <Search
@@ -407,12 +401,14 @@ export default function BulkKeyEditor({
                   <input
                     aria-label="Search all keys"
                     value={searchInput}
-                    onChange={(event) => setSearchInput(event.target.value)}
+                    onChange={(event) => {
+                      setSearchInput(event.target.value);
+                      setPage(1);
+                      selectAll.reset();
+                    }}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        applySearch();
-                      }
+                      // Enter must not submit the settings form around it.
+                      if (event.key === "Enter") event.preventDefault();
                     }}
                     className={`${inputClass} w-full pl-9`}
                     placeholder="User, alias, team, or key ID"
@@ -429,13 +425,6 @@ export default function BulkKeyEditor({
                   className={inputClass}
                   placeholder="Exact team ID"
                 />
-                <button
-                  type="button"
-                  onClick={applySearch}
-                  className="rounded-lg bg-line px-3 py-2 text-xs font-medium text-ink hover:bg-line-input"
-                >
-                  Search
-                </button>
               </div>
               <div
                 role="group"
@@ -507,7 +496,12 @@ export default function BulkKeyEditor({
                   <button
                     type="button"
                     onClick={toggleAllKeys}
-                    disabled={!adminKeys.data?.total || selectAll.isPending}
+                    disabled={
+                      !adminKeys.data?.total ||
+                      adminKeys.isPlaceholderData ||
+                      search !== searchInput.trim() ||
+                      selectAll.isPending
+                    }
                     className="rounded-lg bg-blue-tint px-2.5 py-1.5 text-xs font-medium text-blue-ink hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-35"
                   >
                     {selectAll.isPending

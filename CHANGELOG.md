@@ -7,6 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- **Status** and **Audit log** are one page, **Status & audit log**, with one
+  Refresh button. The audit history now also refreshes every 30 seconds. Older
+  `/audit` links open the combined page.
+- The Keys and People searches update as you type and match the start of a
+  value instead of text anywhere in it. `GET /api/v1/keys`,
+  `/api/v1/keys/identifiers` and `/api/v1/people` still match text anywhere
+  unless `starts_with=true` is set.
+
 ## [3.2.3] - 2026-12-28
 
 ### Fixed

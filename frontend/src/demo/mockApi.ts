@@ -289,12 +289,16 @@ function matchesKey(
   teamId: string,
   blocked: string | null,
 ) {
-  const haystack = [key.key_alias, key.user_email, key.user_id, key.team_id]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
+  const text = search.trim().toLowerCase();
+  const fields = [
+    key.key_alias,
+    key.user_email,
+    key.user_id,
+    key.team_id,
+    key.token,
+  ];
   return (
-    (!search || haystack.includes(search.toLowerCase())) &&
+    (!text || fields.some((field) => field?.toLowerCase().startsWith(text))) &&
     (!teamId || key.team_id === teamId) &&
     (blocked === null || Boolean(key.blocked) === (blocked === "true"))
   );
@@ -689,7 +693,7 @@ async function mockResponse(request: Request): Promise<Response> {
         email: user.email,
         upstream_role: "internal_user",
       })),
-    ].filter((person) => person.email.toLowerCase().includes(search));
+    ].filter((person) => person.email.toLowerCase().startsWith(search));
     return json({
       users: people.slice((page - 1) * size, page * size),
       page,

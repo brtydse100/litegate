@@ -64,6 +64,7 @@ async def api_list_keys(
     page: int = Query(default=1, ge=1),
     size: int = Query(default=50, ge=1, le=100),
     search: str = Query(default="", max_length=128),
+    starts_with: bool = Query(default=False),
     team_id: str = Query(default="", max_length=128),
     blocked: Optional[bool] = Query(default=None),
     actor: ApiActor = Depends(get_api_actor),
@@ -74,6 +75,7 @@ async def api_list_keys(
             page=page,
             size=size,
             search=search,
+            starts_with=starts_with,
             team_id=team_id,
             blocked=blocked,
         )
@@ -91,12 +93,13 @@ async def api_list_keys(
 async def api_list_key_identifiers(
     actor: ApiActor = Depends(get_api_actor),
     search: str = Query(default="", max_length=128),
+    starts_with: bool = Query(default=False),
     team_id: str = Query(default="", max_length=128),
     blocked: Optional[bool] = Query(default=None),
 ):
     """List every key identifier for the administrator select-all control."""
     _require_api_admin(actor)
-    keys = await key_listing.list_key_identifiers(search=search, team_id=team_id, blocked=blocked)
+    keys = await key_listing.list_key_identifiers(search=search, starts_with=starts_with, team_id=team_id, blocked=blocked)
     return {"keys": keys, "total": len(keys)}
 
 
