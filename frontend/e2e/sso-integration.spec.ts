@@ -105,7 +105,6 @@ test("registered SSO people include a person who has never created a key", async
   ).toBeVisible();
   const directory = page.getByRole("region", { name: "People directory" });
   await directory.getByLabel("Search people by email").fill("no-key-user");
-  await directory.getByRole("button", { name: "Search people" }).click();
   await expect(
     directory.getByText("no-key-user@litegate.example.invalid", {
       exact: true,

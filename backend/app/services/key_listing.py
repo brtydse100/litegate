@@ -160,6 +160,7 @@ def _filter_keys(
     keys: list[dict],
     *,
     search: str = "",
+    starts_with: bool = False,
     team_id: str = "",
     blocked: bool | None = None,
 ) -> list[dict]:
@@ -177,7 +178,8 @@ def _filter_keys(
                 key.get("api_key"),
                 key.get("key"),
             )
-            if not any(normalized_search in str(value).casefold() for value in values if value):
+            texts = [str(value).casefold() for value in values if value]
+            if not any(text.startswith(normalized_search) if starts_with else normalized_search in text for text in texts):
                 continue
         if normalized_team and str(key.get("team_id") or "").casefold() != normalized_team:
             continue
@@ -192,6 +194,7 @@ async def list_keys_filtered(
     page: int = 1,
     size: int = 50,
     search: str = "",
+    starts_with: bool = False,
     team_id: str = "",
     blocked: bool | None = None,
     max_keys: int = 5000,
@@ -199,7 +202,7 @@ async def list_keys_filtered(
     """Return a global filtered page; unfiltered requests stay natively paginated."""
     if not search.strip() and not team_id.strip() and blocked is None:
         return await litellm.list_keys(page=page, size=size)
-    filtered = _filter_keys(await _cached_keys(max_keys), search=search, team_id=team_id, blocked=blocked)
+    filtered = _filter_keys(await _cached_keys(max_keys), search=search, starts_with=starts_with, team_id=team_id, blocked=blocked)
     start = (page - 1) * size
     total = len(filtered)
     return {
@@ -215,13 +218,14 @@ async def list_key_identifiers(
     max_keys: int = 5000,
     *,
     search: str = "",
+    starts_with: bool = False,
     team_id: str = "",
     blocked: bool | None = None,
 ) -> list[str]:
     """Return every matching key identifier."""
     identifiers: list[str] = []
     seen: set[str] = set()
-    for key in _filter_keys(await _cached_keys(max_keys), search=search, team_id=team_id, blocked=blocked):
+    for key in _filter_keys(await _cached_keys(max_keys), search=search, starts_with=starts_with, team_id=team_id, blocked=blocked):
         identifier = key.get("token") or key.get("api_key") or key.get("key")
         if identifier and str(identifier) not in seen:
             seen.add(str(identifier))

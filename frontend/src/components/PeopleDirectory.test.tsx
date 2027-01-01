@@ -43,7 +43,6 @@ it("lists SSO/no-key people read-only and searches and paginates on the server",
   fireEvent.change(screen.getByLabelText("Search people by email"), {
     target: { value: "person@example.com" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Search people" }));
   expect(await screen.findByText("person@example.com")).toBeVisible();
   expect(list).toHaveBeenLastCalledWith(1, 25, "person@example.com");
 });

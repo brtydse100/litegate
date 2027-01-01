@@ -1,7 +1,7 @@
-import { Navigate, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, RefreshCw, XCircle } from "lucide-react";
 import { api } from "../api/client";
+import AdminAudit from "./AdminAudit";
 import DismissibleMessage from "./DismissibleMessage";
 import { PageHeader } from "./Page";
 import { buttonSecondary, card } from "./ui";
@@ -48,21 +48,26 @@ export default function AdminStatus() {
     queryFn: api.getSystemStatus,
     refetchInterval: 30_000,
   });
-  const refreshing = status.isFetching;
-  // Old "Audit log" links pointed at this page's #audit section.
-  const location = useLocation();
-  if (location.hash === "#audit") return <Navigate to="/audit" replace />;
+  const audit = useQuery({
+    queryKey: ["audit-events"],
+    queryFn: () => api.listAuditEvents(100),
+    refetchInterval: 30_000,
+  });
+  const refreshing = status.isFetching || audit.isFetching;
   const warnings = status.data?.security_warnings ?? [];
 
   return (
     <section className="flex w-full flex-col gap-6">
       <PageHeader
-        title="System status"
-        description="Dependency readiness for LiteGate and LiteLLM."
+        title="Status & audit log"
+        description="Service health and recent administrator activity."
         actions={
           <button
             type="button"
-            onClick={() => void status.refetch()}
+            onClick={() => {
+              void status.refetch();
+              void audit.refetch();
+            }}
             disabled={refreshing}
             className={buttonSecondary}
           >
@@ -148,6 +153,8 @@ export default function AdminStatus() {
           </ul>
         </div>
       )}
+
+      <AdminAudit audit={audit} />
     </section>
   );
 }

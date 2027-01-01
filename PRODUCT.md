@@ -42,7 +42,7 @@ and spend carries over when a key is replaced.
 ## Capabilities and Constraints
 
 - Screens: Sign in, My key, Analytics, Organization, Teams, Keys, People,
-  Audit log, Status.
+  Status & audit log.
 - A new key secret is shown only in its creation response.
 - Ordinary users and LiteLLM-key identities never see administrative or bulk
   key operations.
