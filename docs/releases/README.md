@@ -6,6 +6,7 @@ For an exhaustive history, see the [changelog](../../CHANGELOG.md).
 
 | Version | Main change |
 | --- | --- |
+| [3.3.0](v3.3.0.md) | One Status & audit log page, and Keys and People search as you type |
 | [3.2.3](v3.2.3.md) | Faster health checks that no longer count every key |
 | [3.2.2](v3.2.2.md) | Slim default Helm and Docker configuration files |
 | [3.2.1](v3.2.1.md) | Used-up allowances stay closed beside a blocked key, and a clearer owner budget card |
