@@ -142,25 +142,20 @@ is available.
   Verify its Docker image and shared release aliases are published before
   reporting release completion. Preview images do not update `latest` and do not
   replace the post-merge release requirement.
-- Use the concise structure of [vLLM v0.33.0rc3](https://github.com/vllm-project/vllm/releases/tag/v0.33.0rc3)
-  for `docs/releases/vX.Y.Z.md` and the corresponding GitHub release body:
-  1. `# LiteGate vX.Y.Z` in the Markdown file (the GitHub release title provides
-     this heading; `scripts/release_body.py` removes it from the release body).
-  2. `## Highlights` with short, grouped user-visible bullets. Keep narrative,
-     implementation details and validation reports in focused guides or PRs.
-  3. `## Release Artifacts` with an `Artifact | Get it` table for the versioned GHCR
-     Docker pull command, current live demo, versioned docs, source, and license.
-  4. Optional `## Upgrade Notes` with concise configuration, migration, security
-     and breaking-change bullets. Preserve essential warnings and commands;
-     link detailed guides. Keep non-artifact content within 300 words.
-  5. Compact `**Changes:**` links with verified author/PR or commit attribution,
-     then a `**Full Changelog**` link comparing the previous release tag to this tag.
-     For the first release, link to its commit history instead.
-  6. `## Contributors` thanking verified GitHub contributors.
-- Include only artifacts LiteGate actually ships. Docker image tags are `X.Y.Z`,
-  while Git tags are `vX.Y.Z`. Mark the live demo as current; do not imply it
-  represents a historical release. Verify versioned artifact links exist; use
-  an explicitly current license link when an old tag has no license file.
+- Use the structure of [docs-mcp-server v3.8.0](https://github.com/arabold/docs-mcp-server/releases/tag/v3.8.0)
+  for `docs/releases/vX.Y.Z.md` and the corresponding GitHub release body.
+  Releases up to v3.2.3 keep their older format.
+  1. `# X.Y.Z (YYYY-MM-DD)`, with the version linked to the comparison with the
+     previous release tag.
+  2. `### Breaking changes`, `### Features`, `### Bug fixes` and
+     `### Internal changes`, in that order, leaving out empty sections.
+  3. One bullet per change: one or two plain sentences on what changed for the
+     user, ending with verified PR links such as `([#85](https://github.com/brtydse100/litegate/pull/85))`, or a linked short
+     SHA for a direct commit. Put upgrade steps, commands and security warnings
+     in the bullet they belong to; link detailed guides.
+  4. A last line with the image:
+     ``**Docker image:** `docker pull ghcr.io/brtydse100/litegate:X.Y.Z` ``.
+- Docker image tags are `X.Y.Z`, while Git tags are `vX.Y.Z`.
 - When reformatting historical notes, preserve release-specific facts, upgrade
   instructions, and existing PR/commit references. Keep checked-in notes and
   GitHub descriptions synchronized using `scripts/release_body.py`.

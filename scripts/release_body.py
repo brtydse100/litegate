@@ -1,4 +1,4 @@
-"""Extract a GitHub release body while avoiding duplicate Markdown titles."""
+"""Extract a GitHub release body, without the plain title older notes start with."""
 
 import sys
 import re
@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 source, destination = map(Path, sys.argv[1:3])
 lines = source.read_text(encoding="utf-8").splitlines()
-if lines and lines[0].startswith("# "):
+if lines and lines[0].startswith("# LiteGate "):
     lines = lines[1:]
 while lines and not lines[0].strip():
     lines.pop(0)
