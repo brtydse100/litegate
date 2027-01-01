@@ -172,6 +172,9 @@
           "type": "boolean",
           "default": false
         },
+        "localUserCreationEnabled": {
+          "type": "boolean"
+        },
         "analyticsEnabled": {
           "type": "boolean"
         },

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.models import LocalUserCreate, LocalUserInfo, LocalUserUpdate
 from app.rate_limit import check_key_rate_limit
-from app.routers.api_actor import ApiActor, get_api_actor, record_audit, require_api_admin
+from app.routers.api_actor import ApiActor, get_api_actor, record_audit, require_api_admin, require_local_user_creation
 from app.services import litellm as llm, local_users
 
 router = APIRouter()
@@ -21,6 +21,7 @@ async def api_list_users(actor: ApiActor = Depends(get_api_actor)):
 @router.post("/users", response_model=LocalUserInfo, status_code=status.HTTP_201_CREATED)
 async def api_create_user(payload: LocalUserCreate, actor: ApiActor = Depends(get_api_actor)):
     require_api_admin(actor)
+    require_local_user_creation()
     check_key_rate_limit(actor.user.user_id)
     try:
         user = await asyncio.to_thread(local_users.create_user, payload.username, payload.email, payload.password, payload.role)

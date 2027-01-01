@@ -522,7 +522,7 @@ curl https://litegate.example.com/api/v1/users \
   -H "X-API-Key: $LITEGATE_MANAGEMENT_KEY"
 ```
 
-Create a local user:
+Create a local user (returns `403` when `local_user_creation_enabled` is `false`):
 
 ```bash
 curl -X POST https://litegate.example.com/api/v1/users \

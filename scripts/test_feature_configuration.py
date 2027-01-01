@@ -171,6 +171,16 @@ class FeatureConfiguration(unittest.TestCase):
                     env["LOCAL_USERS_DB_PATH"], "/app/backend/data/litegate.db"
                 )
 
+    def test_local_user_creation_is_sent_only_when_set(self):
+        for arguments, expected in (
+            ((), None),
+            (("--set", "config.localUserCreationEnabled=false"), "false"),
+        ):
+            env = next(
+                doc["data"] for doc in render(*arguments) if doc["kind"] == "ConfigMap"
+            )
+            self.assertEqual(env.get("LOCAL_USER_CREATION_ENABLED"), expected)
+
     def test_both_admin_group_names_reach_the_backend_which_compares_them(self):
         for arguments, current, earlier in (
             ("config.adminGroups=Admins", "", "Admins"),

@@ -9,6 +9,7 @@ afterEach(() => vi.restoreAllMocks());
 function setup(
   localUsersEnabled = true,
   accounts?: Awaited<ReturnType<typeof api.listUsers>>,
+  localUserCreationEnabled?: boolean,
 ) {
   vi.spyOn(api, "listPeople").mockResolvedValue({
     users: [],
@@ -40,7 +41,10 @@ function setup(
   });
   render(
     <QueryClientProvider client={client}>
-      <AdminUsers localUsersEnabled={localUsersEnabled} />
+      <AdminUsers
+        localUsersEnabled={localUsersEnabled}
+        localUserCreationEnabled={localUserCreationEnabled}
+      />
     </QueryClientProvider>,
   );
   return client;
@@ -55,6 +59,23 @@ it("keeps the read-only people directory available when local accounts are disab
     screen.queryByRole("button", { name: "Add user" }),
   ).not.toBeInTheDocument();
   expect(api.listUsers).not.toHaveBeenCalled();
+});
+
+it("hides only the add form when creating local accounts is turned off", async () => {
+  setup(true, undefined, false);
+  expect(
+    await screen.findByRole("button", { name: "Reset password" }),
+  ).toBeEnabled();
+  expect(screen.getByRole("region", { name: "Local accounts" })).toBeVisible();
+  expect(
+    screen.queryByRole("heading", { name: "Add local user" }),
+  ).not.toBeInTheDocument();
+});
+
+it("offers the add form by default, without instruction boxes", async () => {
+  setup();
+  expect(await screen.findByRole("button", { name: "Add user" })).toBeEnabled();
+  expect(screen.queryByText("When to use this")).not.toBeInTheDocument();
 });
 
 it("shows reset errors in the modal, enforces the length limit and clears errors on reopening", async () => {

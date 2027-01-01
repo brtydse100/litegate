@@ -54,6 +54,7 @@ interface PortalConfig {
   api_docs_url: string;
   setup_guide_url?: string;
   local_users_enabled: boolean;
+  local_user_creation_enabled?: boolean;
   save_api_keys_in_db: boolean;
   analytics_enabled?: boolean;
   organization_delegation_enabled?: boolean;
@@ -538,7 +539,12 @@ export default function Home() {
             ) : (
               <div className="mx-auto w-full max-w-6xl px-4 py-7 sm:px-8">
                 {section === "/users" && isAdmin ? (
-                  <AdminUsers localUsersEnabled={localUsersEnabled} />
+                  <AdminUsers
+                    localUsersEnabled={localUsersEnabled}
+                    localUserCreationEnabled={
+                      config?.local_user_creation_enabled ?? true
+                    }
+                  />
                 ) : section === "/teams" && isAdmin ? (
                   <AdminTeams />
                 ) : section === "/keys" && isAdmin ? (

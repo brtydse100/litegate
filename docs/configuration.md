@@ -76,6 +76,7 @@ The chart also accepts these top-level values, which its `values.yaml` does not 
 | `local_auth_username` | empty | Bootstrap administrator username |
 | `local_auth_password` | empty | Bootstrap administrator password |
 | `local_users_enabled` | `true` | Allow administrator-created local accounts and show their administration page |
+| `local_user_creation_enabled` | `true` | Allow administrators and the management API to create local accounts. When `false`, existing local accounts keep working and can still be managed |
 | `local_users_db_path` | `data/litegate.db` | SQLite account database path |
 | `audit_retention_days` | `90` | Days to retain audit events before automatic cleanup |
 | `audit_cleanup_batch_size` | `1000` | Maximum expired audit rows removed per new audit event |

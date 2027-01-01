@@ -40,7 +40,7 @@ data:
   ORGANIZATION_HIERARCHY: {{ .Values.organizationHierarchy | default (dict "levels" (list)) | toJson | quote }}
   {{- end }}
   {{- /* Settings left out are not sent, so the backend's own defaults apply. */}}
-  {{- range $name := list "litellmUrl" "litellmEnterpriseEnabled" "litellmUiUrl" "sslVerify" "rootUrl" "logoUrl" "loginText" "myKeyText" "setupGuideUrl" "supportTicketUrl" "localUsersEnabled" "saveApiKeysInDb" "organizationSyncIntervalSeconds" "analyticsEnabled" "analyticsRetentionDays" "analyticsBatchConcurrency" "keyRotationSettleSeconds" "auditRetentionDays" "auditCleanupBatchSize" "adminEmails" "inheritLitellmAdmin" "ssoDefaultTeamId" }}
+  {{- range $name := list "litellmUrl" "litellmEnterpriseEnabled" "litellmUiUrl" "sslVerify" "rootUrl" "logoUrl" "loginText" "myKeyText" "setupGuideUrl" "supportTicketUrl" "localUsersEnabled" "localUserCreationEnabled" "saveApiKeysInDb" "organizationSyncIntervalSeconds" "analyticsEnabled" "analyticsRetentionDays" "analyticsBatchConcurrency" "keyRotationSettleSeconds" "auditRetentionDays" "auditCleanupBatchSize" "adminEmails" "inheritLitellmAdmin" "ssoDefaultTeamId" }}
   {{- $value := index $.Values.config $name }}
   {{- if not (kindIs "invalid" $value) }}
   {{ $name | snakecase | upper }}: {{ $value | quote }}

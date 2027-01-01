@@ -123,6 +123,7 @@ async def portal_config():
         "setup_guide_url": settings.setup_guide_url.strip(),
         "api_docs_url": "/api/docs",
         "local_users_enabled": settings.local_users_enabled,
+        "local_user_creation_enabled": settings.local_user_creation_enabled,
         "save_api_keys_in_db": settings.save_api_keys_in_db,
         "analytics_enabled": settings.analytics_enabled,
         "organization_delegation_enabled": any(node.member.owners for node in settings.organization_hierarchy.nodes.values()),
