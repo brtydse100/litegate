@@ -6,6 +6,7 @@ For an exhaustive history, see the [changelog](../../CHANGELOG.md).
 
 | Version | Main change |
 | --- | --- |
+| [3.4.0](v3.4.0.md) | A setting to stop creating local accounts, and a shorter People page |
 | [3.3.0](v3.3.0.md) | One Status & audit log page, and Keys and People search as you type |
 | [3.2.3](v3.2.3.md) | Faster health checks that no longer count every key |
 | [3.2.2](v3.2.2.md) | Slim default Helm and Docker configuration files |
