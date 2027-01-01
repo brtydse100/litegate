@@ -17,6 +17,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   `/api/v1/keys/identifiers` and `/api/v1/people` still match text anywhere
   unless `starts_with=true` is set.
 
+### Fixed
+
+- The Organization page hides **Expand all** and **Collapse all** when no listed
+  group has sub-groups to open; the button did nothing there.
+
 ## [3.2.3] - 2026-12-28
 
 ### Fixed
